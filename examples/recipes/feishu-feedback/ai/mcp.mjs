@@ -7,6 +7,7 @@ import { Inbox } from "./intake.mjs";
 import { FeedbackTools } from "./tools.mjs";
 import { PullRequests } from "./pull-requests.mjs";
 import { Documents } from "./documents.mjs";
+import { queryNewUserDrag } from "./new-user-drag.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/feishu-a2ui";
 
 process.umask(0o077);
@@ -56,6 +57,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
                         "read_issue",
                         "read_context",
                         "list_pull_requests",
+                        "get_new_user_drag_report",
                         "read_shared_document",
                         "plan_actions",
                       ].includes(name)
@@ -200,6 +202,15 @@ if (prQueries) {
         uiCards: pullRequestViews(result).map((view) => ({ title: view.title, text: saveView(config.stateDir, view) })),
       };
     },
+    true,
+  );
+}
+if (config.newUserDrag) {
+  register(
+    "get_new_user_drag_report",
+    "Read today's Asia/Shanghai creation users and all pet/device details. Success means only a device drag after creation, even with absent pet_id. Includes reported OS, App version, count and last time. Optional pet name or no-drag filter. No SQL, writes, generation or diagnosis.",
+    { petName: z.string().max(120).optional(), onlyWithoutDrag: z.boolean().optional() },
+    (args, extra) => queryNewUserDrag(config.newUserDrag, args, extra?.signal),
     true,
   );
 }

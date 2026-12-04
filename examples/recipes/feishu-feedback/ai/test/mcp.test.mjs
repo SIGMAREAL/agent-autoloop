@@ -8,6 +8,39 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Inbox } from "../intake.mjs";
 
+test("operator-enabled operations lookup is read-only and accepts no arbitrary SQL or SSH target", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ops-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      contextRoot: dir,
+      allowedConversations: ["b".repeat(64)],
+      repo: "example/app",
+      newUserDrag: { sshHost: "invalid host" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "ops-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_new_user_drag_report");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["onlyWithoutDrag", "petName"]);
+  const result = await client.callTool({ name: tool.name, arguments: {} });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_ops_host/);
+});
+
 test("meeting tools bind reads to shared links and retain every planned decision on the real MCP transport", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "meeting-mcp-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

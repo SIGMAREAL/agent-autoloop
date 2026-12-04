@@ -27,6 +27,7 @@ if (args[0] === "exec") {
       "find_issues",
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
+      ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
       ...(config.documents?.enabled ? ["read_shared_document"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
       "create_issue",
