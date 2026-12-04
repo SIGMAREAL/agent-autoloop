@@ -51,7 +51,8 @@ test("feedback Codex preauthorizes only the two approved writes while retaining 
       prRepositoriesFile: join(dir, "private-repos.json"),
       documents: { enabled: true },
       multiIssue: true,
-      newUserDrag: { sshHost: "production-example" },
+      newUserDrag: { sshHost: "production-example", readonlyRole: "readonly_test" },
+      rawProductionData: true,
     }),
     { mode: 0o600 },
   );
@@ -70,6 +71,8 @@ test("feedback Codex preauthorizes only the two approved writes while retaining 
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("read_shared_document"));
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("plan_actions"));
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("get_new_user_drag_report"));
+  assert.ok(JSON.parse(enabled.split("=")[1]).includes("query_production_data"));
+  assert.ok(!configured.some((v) => v.includes("tools.query_production_data.approval_mode")));
   assert.ok(configured.includes('mcp_servers.feedback.tools.plan_actions.approval_mode="approve"'));
   assert.ok(!configured.some((v) => v.includes("tools.read_shared_document.approval_mode")));
   assert.ok(

@@ -8,6 +8,7 @@ import { FeedbackTools } from "./tools.mjs";
 import { PullRequests } from "./pull-requests.mjs";
 import { Documents } from "./documents.mjs";
 import { queryNewUserDrag } from "./new-user-drag.mjs";
+import { queryProductionData } from "./production-data.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/feishu-a2ui";
 
 process.umask(0o077);
@@ -208,9 +209,27 @@ if (prQueries) {
 if (config.newUserDrag) {
   register(
     "get_new_user_drag_report",
-    "Read today's Asia/Shanghai creation users and all pet/device details. Success means only a device drag after creation, even with absent pet_id. Includes reported OS, App version, count and last time. Optional pet name or no-drag filter. No SQL, writes, generation or diagnosis.",
-    { petName: z.string().max(120).optional(), onlyWithoutDrag: z.boolean().optional() },
+    "Read creation users over any requested period (default Shanghai today). Date-only from/to include both calendar dates; timestamps allow exact hours, end exclusive. Filter by reported channel (website/app-store/other), pet name or people without drag. Returns all details, counts, OS/App/channel evidence. Success only device drag after creation within the period, pet_id optional. No writes or generation.",
+    {
+      from: z.string().max(40).optional(),
+      to: z.string().max(40).optional(),
+      channel: z.string().max(80).optional(),
+      petName: z.string().max(120).optional(),
+      onlyWithoutDrag: z.boolean().optional(),
+    },
     (args, extra) => queryNewUserDrag(config.newUserDrag, args, extra?.signal),
+    true,
+  );
+}
+if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
+  register(
+    "query_production_data",
+    "Query original production PostgreSQL data or information_schema with one SELECT/WITH statement. Ordinary quoted literals and -- comments supported; backslashes, dollar syntax and block comments excluded. Dedicated read-only DB login, no admin session/server shell. Joins, any dates and aggregates supported. At most limit rows(default100,max1000); complete=false means paginate/refine. Never expose credentials/private contacts.",
+    { sql: z.string().min(1).max(20000), limit: z.number().int().min(1).max(1000).optional() },
+    async (args, extra) => {
+      const result = await queryProductionData(config.newUserDrag, args, extra?.signal);
+      return { ...(result.error ? { isError: true } : {}), content: [{ type: "text", text: JSON.stringify(result) }] };
+    },
     true,
   );
 }

@@ -28,6 +28,7 @@ if (args[0] === "exec") {
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
+      ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
       ...(config.documents?.enabled ? ["read_shared_document"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
       "create_issue",

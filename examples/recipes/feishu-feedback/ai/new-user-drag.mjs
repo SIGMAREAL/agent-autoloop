@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readProduction } from "./production-data.mjs";
 
 const local = (value) => new Date(value).toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
 const cell = (value) =>
@@ -8,51 +7,82 @@ const cell = (value) =>
     .replaceAll("|", "\\|")
     .replace(/[\r\n]/g, " ");
 
-export function newUserDragReport(snapshot, { petName = "", onlyWithoutDrag = false } = {}) {
+export function queryWindow({ from, to } = {}, at = new Date().toISOString()) {
+  const now = Date.parse(at);
+  const parse = (value, end = false) => {
+    if (typeof value !== "string") throw new Error("invalid_date_range");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const n = Date.parse(value + "T00:00:00+08:00");
+      if (!Number.isFinite(n) || local(n).slice(0, 10) !== value) throw new Error("invalid_date_range");
+      return n + (end ? 86400000 : 0);
+    }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value))
+      throw new Error("invalid_date_range");
+    const n = Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + "+08:00");
+    if (!Number.isFinite(n)) throw new Error("invalid_date_range");
+    return n;
+  };
+  const start = from ? parse(from) : parse(to ? local(parse(to)).slice(0, 10) : local(now).slice(0, 10));
+  const end = Math.min(to ? parse(to, true) : now, now);
+  if (!Number.isFinite(now) || start >= end) throw new Error("invalid_date_range");
+  return { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
+}
+
+function channelCode(value) {
+  const v = String(value || "")
+    .trim()
+    .toLowerCase();
+  if (["官网", "website", "direct", "standalone"].includes(v)) return "website";
+  if (["应用商店", "app store", "app-store", "appstore", "mas"].includes(v)) return "app-store";
+  if (!v || ["unknown", "未上报"].includes(v)) return "unknown";
+  return v;
+}
+const channelName = (value) => ({ website: "官网", "app-store": "应用商店", unknown: "未上报" })[value] || value;
+
+export function newUserDragReport(snapshot, args = {}) {
+  const { petName = "", onlyWithoutDrag = false, channel } = args;
   const now = Date.parse(snapshot.at);
-  if (!Number.isFinite(now)) throw new Error("invalid_ops_snapshot");
-  const date = local(now).slice(0, 10);
-  const start = Date.parse(`${date}T00:00:00+08:00`);
-  const known = new Map(
-    snapshot.users.filter((u) => !u.isTest && Date.parse(u.createdAt) <= now).map((u) => [u.id, u]),
-  );
+  const range = snapshot.range || queryWindow(args, snapshot.at);
+  const start = Date.parse(range.from),
+    end = Date.parse(range.to);
   const users = new Map(
     snapshot.users
-      .filter((u) => !u.isTest && Date.parse(u.createdAt) >= start && Date.parse(u.createdAt) <= now)
+      .filter((u) => !u.isTest && Date.parse(u.createdAt) >= start && Date.parse(u.createdAt) < end)
       .map((u) => [u.id, u]),
   );
   const sessions = new Map();
   for (const s of snapshot.sessions) {
-    if (!known.has(s.userId) || !Number.isFinite(Date.parse(s.createdAt)) || Date.parse(s.createdAt) > now) continue;
+    if (!users.has(s.userId) || !(Date.parse(s.createdAt) >= start && Date.parse(s.createdAt) < end)) continue;
     const key = JSON.stringify([s.userId, s.deviceId, s.localPetId || s.sessionId]);
     if (!sessions.has(key) || Date.parse(sessions.get(key).createdAt) > Date.parse(s.createdAt)) sessions.set(key, s);
   }
+  const stats = new Map((snapshot.dragStats || []).map((s) => [JSON.stringify([s.userId, s.deviceId, s.petKey]), s]));
   const identities = new Map(snapshot.identities.map((i) => [i.deviceId, i]));
-  const successful = new Set();
-  const rows = [];
-  const rowUsers = new Map();
-  for (const [id] of petName ? known : users) {
+  const rowUsers = new Map(),
+    rows = [];
+  for (const [id] of users) {
     const mine = [...sessions.values()].filter((s) => s.userId === id);
     const devices = (snapshot.devices || []).filter((d) => d.userId === id).map((d) => ({ ...d, createdAt: null }));
     for (const s of mine.length ? mine : devices.length ? devices : [{ createdAt: null }]) {
+      const stat = stats.get(JSON.stringify([id, s.deviceId, s.localPetId || s.sessionId]));
       const drags = new Map(
-        snapshot.drags
+        (snapshot.drags || [])
           .filter(
             (e) =>
               s.deviceId &&
               e.deviceId === s.deviceId &&
               Date.parse(e.receivedAt) > Date.parse(s.createdAt) &&
               Date.parse(e.receivedAt) >= start &&
-              Date.parse(e.receivedAt) <= now,
+              Date.parse(e.receivedAt) < end,
           )
           .map((e) => [e.id, e]),
       );
-      if (drags.size && users.has(id)) successful.add(id);
-      const identity = identities.get(s.deviceId) || {};
-      const os = identity.osVersion || "未上报";
+      const identity = identities.get(s.deviceId) || {},
+        os = identity.osVersion || "未上报";
+      const code = channelCode(identity.distribution);
       const row = {
         user: `用户${createHash("sha256").update(id).digest("hex").slice(0, 8)}`,
-        newUser: users.has(id),
+        newUser: true,
         pet: s.createdAt ? s.petName || "未命名" : "未创建",
         os:
           os === "未上报"
@@ -63,85 +93,80 @@ export function newUserDragReport(snapshot, { petName = "", onlyWithoutDrag = fa
                 ? `Windows ${os}`
                 : os,
         app: identity.appVersion || "未上报",
+        channel: channelName(code),
+        channelCode: code,
+        channelEvidence: {
+          distribution: identity.distribution || null,
+          observedAt: identity.distributionObservedAt || null,
+        },
         createdAt: s.createdAt,
-        dragCount: drags.size,
-        lastDragAt:
-          [...drags.values()].map((e) => e.receivedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null,
+        dragCount: stat?.count ?? drags.size,
+        lastDragAt: stat
+          ? stat.lastAt
+          : [...drags.values()].map((e) => e.receivedAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null,
       };
       rows.push(row);
       rowUsers.set(row, id);
     }
   }
-  const summary = { newUsers: users.size, withDrag: successful.size, withoutDrag: users.size - successful.size };
-  const selected = rows.filter(
+  const summarize = (items) => {
+    const all = new Set(items.map((r) => rowUsers.get(r))),
+      success = new Set(items.filter((r) => r.dragCount > 0).map((r) => rowUsers.get(r)));
+    return { newUsers: all.size, withDrag: success.size, withoutDrag: all.size - success.size };
+  };
+  const allChannels = !channel || ["all", "全部"].includes(channel.toLowerCase());
+  const population = rows.filter((r) => allChannels || r.channelCode === channelCode(channel));
+  const successful = new Set(population.filter((r) => r.dragCount > 0).map((r) => rowUsers.get(r)));
+  const selected = population.filter(
     (r) =>
-      (!petName || r.pet.toLocaleLowerCase().includes(petName.toLocaleLowerCase())) &&
+      (!petName || r.pet.toLowerCase().includes(petName.toLowerCase())) &&
       (!onlyWithoutDrag || !successful.has(rowUsers.get(r))),
   );
+  const summary = summarize(population);
+  const channels = Object.fromEntries(
+    [...new Set(rows.map((r) => r.channelCode))].map((c) => [c, summarize(rows.filter((r) => r.channelCode === c))]),
+  );
+  const period =
+    args.from || args.to
+      ? `${local(start)} 至 ${local(end)}（结束不含）`
+      : `${local(now).slice(0, 10)} 截至北京时间 ${local(now).slice(11, 16)}`;
   const text = [
-    `${date} 截至北京时间 ${local(now).slice(11, 16)}，新增 ${summary.newUsers} 人；已有拖拽 ${summary.withDrag} 人，尚无拖拽 ${summary.withoutDrag} 人。`,
-    "口径：北京时间今天有宠物创建记录的用户，排除标记测试用户，按用户去重；成功仅看对应设备在创建后的拖拽。",
+    `${period}${allChannels ? "" : "，渠道：" + channelName(channelCode(channel))}，新增创建用户 ${summary.newUsers} 人；已有拖拽 ${summary.withDrag} 人，尚无拖拽 ${summary.withoutDrag} 人。`,
+    "口径：所选时段有宠物创建记录的用户，排除标记测试用户，按用户去重；成功仅看对应设备在创建后、所选时段内的拖拽。渠道取时段内最近一次客户端明确上报。",
     "",
-    "| 宠物 | 系统版本 | APP | 是否成功拖拽 |",
-    "| --- | --- | --- | --- |",
+    "| 宠物 | 系统版本 | APP | 渠道 | 是否成功拖拽 |",
+    "| --- | --- | --- | --- | --- |",
     ...selected.map(
-      (r) => `| ${cell(r.pet)} | ${cell(r.os)} | ${cell(r.app)} | ${r.dragCount ? `有（${r.dragCount} 次）` : "无"} |`,
+      (r) =>
+        `| ${cell(r.pet)} | ${cell(r.os)} | ${cell(r.app)} | ${cell(r.channel)} | ${r.dragCount ? `有（${r.dragCount} 次）` : "无"} |`,
     ),
     ...(selected.length ? [] : ["未找到匹配记录。"]),
     ...selected
       .filter((r) => !r.dragCount || petName)
       .map(
         (r) =>
-          `${cell(r.pet)}（${r.user}${r.newUser ? "" : "，非今日创建用户"}）：创建 ${r.createdAt ? local(r.createdAt) : "尚无记录"}；最后拖拽 ${r.lastDragAt ? local(r.lastDragAt) : "无"}。`,
+          `${cell(r.pet)}（${r.user}）：创建 ${r.createdAt ? local(r.createdAt) : "尚无记录"}；最后拖拽 ${r.lastDragAt ? local(r.lastDragAt) : "无"}。`,
       ),
   ].join("\n");
-  return { date, asOf: snapshot.at, timezone: "Asia/Shanghai", summary, rows: selected, text };
+  return {
+    date: local(start).slice(0, 10),
+    asOf: snapshot.at,
+    timezone: "Asia/Shanghai",
+    range,
+    summary,
+    channels,
+    rows: selected,
+    text,
+  };
 }
 
 export async function queryNewUserDrag(config, args = {}, signal) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/.test(config?.sshHost || "")) throw new Error("invalid_ops_host");
-  if (args.petName !== undefined && (typeof args.petName !== "string" || args.petName.length > 120))
-    throw new Error("invalid_pet_name");
-  const source = readFileSync(new URL("./new-user-drag-reader.py", import.meta.url));
-  const raw = await new Promise((resolve, reject) => {
-    const child = spawn(
-      "/usr/bin/ssh",
-      [
-        "-T",
-        "-S",
-        "none",
-        "-o",
-        "ControlMaster=no",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "ConnectTimeout=10",
-        config.sshHost,
-        "python3 -B -",
-      ],
-      {
-        stdio: ["pipe", "pipe", "pipe"],
-        signal: AbortSignal.any([AbortSignal.timeout(45_000), ...(signal ? [signal] : [])]),
-      },
-    );
-    const chunks = [];
-    let size = 0;
-    child.stdout.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > 4 * 1024 * 1024) child.kill();
-      else chunks.push(chunk);
-    });
-    child.stderr.resume();
-    child.once("error", () => reject(new Error("ops_query_unavailable")));
-    child.once("close", (code) =>
-      code === 0 && size <= 4 * 1024 * 1024
-        ? resolve(Buffer.concat(chunks))
-        : reject(new Error("ops_query_unavailable")),
-    );
-    child.stdin.on("error", () => {});
-    child.stdin.end(source);
-  });
-  return newUserDragReport(JSON.parse(raw), args);
+  const window = queryWindow(args);
+  const snapshot = await readProduction(
+    config,
+    { mode: "report", from: args.from || args.to ? window.from : "", to: args.to ? window.to : "" },
+    signal,
+  );
+  if (snapshot.error) throw new Error("ops_query_unavailable");
+  return newUserDragReport(snapshot, args);
 }

@@ -8,6 +8,40 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Inbox } from "../intake.mjs";
 
+test("explicit raw access exposes only a read query and rejects writes before SSH", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "raw-ops-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      contextRoot: dir,
+      allowedConversations: ["b".repeat(64)],
+      repo: "example/app",
+      rawProductionData: true,
+      newUserDrag: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "raw-ops-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "query_production_data");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["limit", "sql"]);
+  const result = await client.callTool({ name: tool.name, arguments: { sql: "DELETE FROM public.petwins_users" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /read_query_required/);
+});
+
 test("operator-enabled operations lookup is read-only and accepts no arbitrary SQL or SSH target", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ops-mcp-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -35,7 +69,13 @@ test("operator-enabled operations lookup is read-only and accepts no arbitrary S
   const { tools } = await client.listTools();
   const tool = tools.find((x) => x.name === "get_new_user_drag_report");
   assert.equal(tool?.annotations.readOnlyHint, true);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["onlyWithoutDrag", "petName"]);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    "channel",
+    "from",
+    "onlyWithoutDrag",
+    "petName",
+    "to",
+  ]);
   const result = await client.callTool({ name: tool.name, arguments: {} });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /invalid_ops_host/);
