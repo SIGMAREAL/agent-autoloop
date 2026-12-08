@@ -11,6 +11,7 @@ type Card = {
   title: string;
   text: string;
   rule?: string;
+  result?: string | null;
 };
 type Context = {
   options: Record<string, unknown>;
@@ -29,7 +30,8 @@ export async function renderReply(
   stateDir?: string,
   image?: (url: string) => Promise<string | null>,
 ) {
-  if (card.rule !== rule || card.kind !== "notice" || card.state !== "closed") throw new Error("reply_fyi_required");
+  if (card.rule !== rule || card.kind !== "notice" || !["open", "closed"].includes(card.state))
+    throw new Error("reply_fyi_required");
   const { renderA2ui, loadView } = await import("./ui.mjs");
   const view = card.text.startsWith("a2ui:")
     ? loadView(stateDir, card.text)
@@ -45,7 +47,12 @@ export async function renderReply(
                 { id: "root", component: "Column", children: ["answer"] },
                 { id: "answer", component: "Text", text: { "@path": "/answer" } },
               ],
-              dataModel: { answer: card.text },
+              dataModel: {
+                answer:
+                  card.state === "closed" && card.result
+                    ? `处理结果：${card.result}\n\n原通知：${card.text}`
+                    : card.text,
+              },
             },
           },
         ],
@@ -83,12 +90,39 @@ export default async function replies({ hub, options, signal, log }: Context) {
     if (!card) continue;
     try {
       const c = settings(String(options.config));
-      if (card.ref) {
+      if (card.ref && !card.result) {
         await hub.delivered(card.id, card.version, card.ref);
         continue;
       }
       const avatars = new Avatars({ ...c, signal, log });
       const content = JSON.stringify(await renderReply(card, c.rule, c.stateDir, (url) => avatars.resolve(url)));
+      if (card.ref) {
+        if (!/^om_[\w-]+$/.test(card.ref)) throw new Error("reply_message_ref_required");
+        const patched = JSON.parse(
+          await run(
+            c.command,
+            [
+              "im",
+              "messages",
+              "patch",
+              "--profile",
+              c.profile,
+              "--as",
+              "bot",
+              "--message-id",
+              card.ref,
+              "--data",
+              "-",
+              "--json",
+            ],
+            JSON.stringify({ content }),
+            signal,
+          ),
+        );
+        if (patched.ok !== true || patched.identity !== "bot") throw new Error("reply_update_unconfirmed");
+        await hub.delivered(card.id, card.version, card.ref);
+        continue;
+      }
       const result = JSON.parse(
         await run(
           c.command,
