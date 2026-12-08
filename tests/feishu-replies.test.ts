@@ -57,7 +57,7 @@ function settings(dir: string, command: string[], chats = ["oc_test"]) {
   return config;
 }
 
-test("A2UI preserves plain text and only the configured rule's closed FYI is eligible", async () => {
+test("A2UI preserves plain text for configured-rule answers and open failure notices", async () => {
   const { renderReply } = await load();
   const payload = await renderReply(card, rule);
   assert.equal(payload.schema, "2.0");
@@ -65,7 +65,7 @@ test("A2UI preserves plain text and only the configured rule's closed FYI is eli
   assert.equal(payload.body.elements[0].text.content, card.text);
   await assert.rejects(renderReply({ ...card, rule: "other" }, rule));
   await assert.rejects(renderReply({ ...card, kind: "ask", state: "open" }, rule));
-  await assert.rejects(renderReply({ ...card, state: "open" }, rule));
+  assert.equal((await renderReply({ ...card, state: "open" }, rule)).body.elements[0].text.content, card.text);
 });
 
 test("native redelivery keeps one bot message in the existing group using the same idempotency key", async () => {
