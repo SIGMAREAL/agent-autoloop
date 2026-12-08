@@ -216,54 +216,62 @@ test("a rule's open failure notice reaches the group while asks and unrelated ca
   await assert.rejects(renderReply({ ...notice, kind: "ask" }, "feedback"), /reply_fyi_required/);
 });
 
-test("a recovered failure updates its existing group card instead of leaving a stale retry warning", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "feishu-recovery-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const relay = join(dir, "relay.json"),
-    config = join(dir, "config.json"),
-    capture = join(dir, "sent.jsonl"),
-    cli = join(dir, "cli.mjs");
-  writeFileSync(relay, JSON.stringify({ chatIds: ["oc_test"] }));
-  writeFileSync(
-    config,
-    JSON.stringify({
-      stateDir: dir,
-      rule: "feedback",
-      cardNotifications: { enabled: true, profile: "test", relayConfig: relay, command: [process.execPath, cli] },
-    }),
-  );
-  writeFileSync(
-    cli,
-    `import {appendFileSync} from 'node:fs';let s='';for await(const c of process.stdin)s+=c;appendFileSync(${JSON.stringify(capture)},JSON.stringify({args:process.argv.slice(2),body:JSON.parse(s)})+'\\n');console.log(JSON.stringify({ok:true,identity:'bot',data:{message_id:'om_warning'}}));`,
-  );
-  const open = {
-    id: 201,
-    version: 1,
-    ref: null,
-    kind: "notice",
-    state: "open",
-    title: "连接失败",
-    text: "16:03 自动再试",
-    rule: "feedback",
-  };
-  const queue = [open, { ...open, version: 2, ref: "om_warning", state: "closed", result: "后来跑成了" }],
-    stop = new AbortController();
-  await channel({
-    options: { config },
-    signal: stop.signal,
-    log: () => {},
-    hub: {
-      nextCard: async () => {
-        if (!queue.length) stop.abort();
-        return { card: queue.shift() ?? null };
-      },
-      delivered: async () => {},
-      failed: async (_id, _v, e) => assert.fail(e),
+for (const lostAck of [false, true]) {
+  test(
+    lostAck
+      ? "recovery patches the original warning after its send acknowledgement was lost"
+      : "a recovered failure updates its existing group card instead of leaving a stale retry warning",
+    async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "feishu-recovery-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const relay = join(dir, "relay.json"),
+        config = join(dir, "config.json"),
+        capture = join(dir, "sent.jsonl"),
+        cli = join(dir, "cli.mjs");
+      writeFileSync(relay, JSON.stringify({ chatIds: ["oc_test"] }));
+      writeFileSync(
+        config,
+        JSON.stringify({
+          stateDir: dir,
+          rule: "feedback",
+          cardNotifications: { enabled: true, profile: "test", relayConfig: relay, command: [process.execPath, cli] },
+        }),
+      );
+      writeFileSync(
+        cli,
+        `import {appendFileSync} from 'node:fs';let s='';for await(const c of process.stdin)s+=c;appendFileSync(${JSON.stringify(capture)},JSON.stringify({args:process.argv.slice(2),body:JSON.parse(s)})+'\\n');console.log(JSON.stringify({ok:true,identity:'bot',data:{message_id:'om_warning'}}));`,
+      );
+      const open = {
+        id: 201,
+        version: 1,
+        ref: null,
+        kind: "notice",
+        state: "open",
+        title: "连接失败",
+        text: "16:03 自动再试",
+        rule: "feedback",
+      };
+      const closed = { ...open, version: 2, ref: "om_warning", state: "closed", result: "后来跑成了" };
+      const queue = lostAck ? [{ ...closed, ref: null }] : [open, closed],
+        stop = new AbortController();
+      await channel({
+        options: { config },
+        signal: stop.signal,
+        log: () => {},
+        hub: {
+          nextCard: async () => {
+            if (!queue.length) stop.abort();
+            return { card: queue.shift() ?? null };
+          },
+          delivered: async () => {},
+          failed: async (_id, _v, e) => assert.fail(e),
+        },
+      });
+      const sent = readFileSync(capture, "utf8").trim().split("\n").map(JSON.parse);
+      assert.equal(sent.length, 2);
+      assert.ok(sent[1].args.includes("patch"));
+      assert.ok(sent[1].args.includes("om_warning"));
+      assert.match(sent[1].body.content, /后来跑成了/);
     },
-  });
-  const sent = readFileSync(capture, "utf8").trim().split("\n").map(JSON.parse);
-  assert.equal(sent.length, 2);
-  assert.ok(sent[1].args.includes("patch"));
-  assert.ok(sent[1].args.includes("om_warning"));
-  assert.match(sent[1].body.content, /后来跑成了/);
-});
+  );
+}
