@@ -1,6 +1,7 @@
 import { MessageProcessor, NodeResolver, ResolvedBinding, getValue } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { isAvatarUrl } from "./avatar-url.mjs";
+import { renderReportText } from "./tables.mjs";
 export { pullRequestViews } from "./pr-view.mjs";
 export { pullRequestNotice, issueCreatedView, issueResultView } from "./github-view.mjs";
 export { saveView, loadView } from "./artifacts.mjs";
@@ -61,12 +62,13 @@ export async function renderA2ui(view, { image } = {}) {
     await processor.processMessages(view.messages);
     resolver = new NodeResolver(processor.model.getSurface(surface.surfaceId));
     const definitions = new Map(surface.components.map((c) => [c.id, c]));
-    const render = async (node) => {
+    let tables = 0;
+    const render = async (node, allowTables = true) => {
       if (!node || node.state !== "resolved") throw new Error("unresolved_a2ui_component");
       const p = getValue(node.props);
       switch (node.type) {
         case "Column":
-          return (await Promise.all(p.children.map(render))).flat();
+          return (await Promise.all(p.children.map((child) => render(child, allowTables)))).flat();
         case "Row":
           return [
             {
@@ -80,7 +82,7 @@ export async function renderA2ui(view, { image } = {}) {
                     width: child.type === "Image" ? "auto" : "weighted",
                     weight: 1,
                     vertical_align: "center",
-                    elements: await render(child),
+                    elements: await render(child, false),
                   })),
                 )
               ).filter((c) => c.elements.length),
@@ -91,6 +93,12 @@ export async function renderA2ui(view, { image } = {}) {
         case "Text": {
           const text = p.text instanceof ResolvedBinding ? p.text.value : p.text;
           if (typeof text !== "string") throw new Error("unresolved_a2ui_text");
+          if (allowTables)
+            return renderReportText(
+              text,
+              p.variant === "caption" ? "notation" : "normal",
+              () => tables < 5 && ++tables,
+            );
           return [
             {
               tag: "div",
@@ -99,7 +107,7 @@ export async function renderA2ui(view, { image } = {}) {
           ];
         }
         case "Button": {
-          const label = await render(p.child);
+          const label = await render(p.child, false);
           if (label.length !== 1 || label[0].tag !== "div") throw new Error("unsupported_button_child");
           const raw = definitions.get(node.componentId).action.functionCall.args.url;
           const url = navigation(node.context.dataContext.resolveDynamicValue(raw));

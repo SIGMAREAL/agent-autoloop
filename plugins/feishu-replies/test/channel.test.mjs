@@ -4,7 +4,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import channel from "../channel.ts";
+import channel, { renderReply } from "../channel.ts";
 import { saveView, pullRequestViews } from "../ui.mjs";
 import { Avatars } from "../avatars.mjs";
 
@@ -107,4 +107,94 @@ test("the send-only channel resolves a private A2UI artifact and sends bot navig
   assert.ok(JSON.stringify(sent.card).includes('"img_key":"img_v3_avatar"'));
   assert.ok(sent.args.includes("feedback-reply-12"));
   assert.ok(!JSON.stringify(sent.card).includes(ref));
+});
+
+test("ordinary answers render multiple Markdown tables between their surrounding paragraphs", async () => {
+  const card = await renderReply(
+    {
+      kind: "notice",
+      state: "closed",
+      rule: "feedback",
+      title: "用户漏斗与留存",
+      text: [
+        "截至北京时间 14:25。",
+        "",
+        "| 环节 | 数量 | 说明 |",
+        "| --- | ---: | --- |",
+        "| 有效注册 | 105 | 排除测试账号 |",
+        "| 有互动 | 51 | 48.6% |",
+        "",
+        "留存按自然日计算。",
+        "",
+        "留存观察日 | 满足观察期 | 当天运行",
+        "--- | ---: | :---:",
+        "次日 | 99 | 45（45.5%）",
+        "第 7 日 | 51 | 7（13.7%）",
+        "",
+        "缺失字段待核实。",
+      ].join("\n"),
+    },
+    "feedback",
+  );
+  assert.deepEqual(
+    card.body.elements.map((e) => e.tag),
+    ["div", "table", "div", "table", "div"],
+  );
+  const tables = card.body.elements.filter((e) => e.tag === "table");
+  assert.deepEqual(
+    tables[0].columns.map((c) => [c.display_name, c.data_type, c.horizontal_align]),
+    [
+      ["环节", "text", "left"],
+      ["数量", "text", "right"],
+      ["说明", "text", "left"],
+    ],
+  );
+  assert.deepEqual(Object.values(tables[0].rows[0]), ["有效注册", "105", "排除测试账号"]);
+  assert.deepEqual(Object.values(tables[1].rows[1]), ["第 7 日", "51", "7（13.7%）"]);
+  assert.equal(card.body.elements[2].text.content.trim(), "留存按自然日计算。");
+});
+
+test("escaped pipes stay inside cells, while code fences and ordinary pipe text remain literal", async () => {
+  const text = [
+    "\x60\x60\x60md",
+    "| 名称 | 数量 |",
+    "| --- | --- |",
+    "| 示例 | 1 |",
+    "\x60\x60\x60",
+    "",
+    "a | b",
+    "",
+    "| 名称 | 数量 |",
+    "| --- | --- |",
+    "| 猫\\|狗 | <at id=all>2</at> |",
+  ].join("\n");
+  const card = await renderReply(
+    { kind: "notice", state: "closed", rule: "feedback", title: "转义", text },
+    "feedback",
+  );
+  assert.equal(card.body.elements.filter((e) => e.tag === "table").length, 1);
+  assert.ok(card.body.elements[0].text.content.includes("| 示例 | 1 |"));
+  assert.deepEqual(Object.values(card.body.elements[1].rows[0]), ["猫|狗", "<at id=all>2</at>"]);
+  assert.ok(card.body.elements[1].columns.every((c) => c.data_type === "text"));
+});
+
+test("long tables keep every row behind native pagination and excess tables remain readable", async () => {
+  const table = (n) =>
+    "| 宠物 | 次数 |\n| --- | ---: |\n" + Array.from({ length: n }, (_, i) => `| 猫${i} | ${i} |`).join("\n");
+  const card = await renderReply(
+    {
+      kind: "notice",
+      state: "closed",
+      rule: "feedback",
+      title: "分页",
+      text: Array.from({ length: 6 }, () => table(12)).join("\n\n"),
+    },
+    "feedback",
+  );
+  const tables = card.body.elements.filter((e) => e.tag === "table");
+  assert.equal(tables.length, 5);
+  assert.equal(tables[0].page_size, 10);
+  assert.equal(tables[0].rows.length, 12);
+  assert.ok(card.body.elements.at(-1).text.content.includes("宠物：猫11"));
+  assert.ok(!card.body.elements.at(-1).text.content.includes("| ---"));
 });
