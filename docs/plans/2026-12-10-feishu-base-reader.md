@@ -25,4 +25,10 @@
 
 ## Evidence
 
-Pending implementation and live verification. A passing fixture or granted scope is not proof of a real image read.
+- Source commit `b3596c7`: 23 focused tests pass, including real MCP stdio image content, old Wiki Docx permissions, bounded coverage and the official CLI's bare binary-download receipt. Independent review found no remaining P1/P2 issues after fixing the Wiki compatibility regression.
+- Repository quick checks: 824 pass, 21 skip. Feedback tests, typecheck and formatting pass.
+- The application identity really read the authorized Base and downloaded all four attachments. Their SHA256 hashes match the four images extracted from the source workbook. A `.jpeg` filename contained PNG bytes; image content uses the actual file signature.
+- A real Codex run used one document read and four image reads, completed successfully and identified image-only facts including Surface Pro and the birthday menu missing day 24. This was an isolated operator probe, not a new group message; it sent no messages and created no Issues.
+- Only `bitable:app:readonly` and `wiki:node:read` needed opening. The platform's exempt-scope flow activated them immediately; downloads worked with the existing read permissions. The target Base grants the application `view`; the human collaborator's management role is unchanged.
+- Runtime source `7b9866cc7b7e79d0c26de9593efd5bd78949c0a0` retains the previous operations-query source `7fee44a` and applies this feature. Its complete AI test suite passes 75 tests. The fixed Codex wrapper path and only the document-reading section of the live trusted rule were updated; rule validation passes. No listener was added or restarted.
+- Final three-platform CI and main integration are recorded in the PR checks and deployment receipt.
