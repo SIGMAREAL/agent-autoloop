@@ -77,9 +77,15 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
                     requiredScopes: error.requiredScopes || [],
                     identity: documents.identity,
                   })
-                : /^[a-z_]+$/.test(error.message)
-                  ? error.message
-                  : "feedback_tool_failed",
+                : error.diagnostics
+                  ? JSON.stringify({
+                      error: /^[a-z_]+$/.test(error.message) ? error.message : "github_request_failed",
+                      outcome: error.outcome,
+                      diagnostics: error.diagnostics,
+                    })
+                  : /^[a-z_]+$/.test(error.message)
+                    ? error.message
+                    : "feedback_tool_failed",
             },
           ],
         };

@@ -1,7 +1,7 @@
 import { readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { verifyDecisions } from "./completion.mjs";
+import { verifyDecisions, partialReceipt } from "./completion.mjs";
 
 const configPath = process.env.PETWINS_FEEDBACK_AI_CONFIG;
 if (!configPath) throw new Error("feedback_config_required");
@@ -72,13 +72,51 @@ if (args[0] === "exec") {
 ) {
   throw new Error("feedback_codex_command_not_allowed");
 }
-const child = spawn(config.codexProgram, args, { stdio: "inherit" });
+const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
+let pendingLine = "",
+  lastMessage = "",
+  dropping = false;
+child.stdout.setEncoding("utf8");
+child.stdout.on("data", (part) => {
+  writeSync(1, part);
+  for (const [index, fragment] of part.split("\n").entries()) {
+    if (index) {
+      if (!dropping && pendingLine.includes('"agent_message"')) {
+        try {
+          const event = JSON.parse(pendingLine);
+          if (event.type === "item.completed" && event.item?.type === "agent_message") lastMessage = event.item.text;
+        } catch {}
+      }
+      pendingLine = "";
+      dropping = false;
+    }
+    if (!dropping) {
+      pendingLine += fragment;
+      if (pendingLine.length > 16 * 1024 * 1024) {
+        pendingLine = "";
+        dropping = true;
+      }
+    }
+  }
+});
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
 child.once("error", () => process.exit(1));
-child.once("exit", (code) => {
+child.once("close", (code) => {
   if (code === 0 && args[0] === "exec") {
     try {
-      verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);
+      const result = verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);
+      if (result.partialResults.length)
+        writeSync(
+          1,
+          JSON.stringify({
+            type: "item.completed",
+            item: {
+              id: "feedback-partial",
+              type: "agent_message",
+              text: partialReceipt(config, result.partialResults, lastMessage),
+            },
+          }) + "\n",
+        );
     } catch {
       // Autoloop's Codex adapter trusts turn.completed even with a later nonzero exit.
       // A terminal failure event preserves the session while making the business failure visible.

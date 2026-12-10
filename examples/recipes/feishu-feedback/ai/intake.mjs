@@ -40,7 +40,13 @@ export class Inbox {
         issue INTEGER,creation_state TEXT,PRIMARY KEY(feedback_id,action_key));
       CREATE TABLE IF NOT EXISTS action_issue_cards(feedback_id TEXT NOT NULL,action_key TEXT NOT NULL,
         issue INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'pending',payload TEXT,message_id TEXT,
-        PRIMARY KEY(feedback_id,action_key));`);
+        PRIMARY KEY(feedback_id,action_key));
+      CREATE TABLE IF NOT EXISTS issue_write_attempts(
+        id INTEGER PRIMARY KEY,feedback_id TEXT NOT NULL,action_key TEXT NOT NULL,
+        started_at TEXT NOT NULL,finished_at TEXT,state TEXT NOT NULL,draft TEXT,error TEXT,issue INTEGER);
+      CREATE INDEX IF NOT EXISTS issue_write_attempt_scope ON issue_write_attempts(feedback_id,action_key,id);
+      CREATE TABLE IF NOT EXISTS issue_write_recoveries(
+        feedback_id TEXT NOT NULL,action_key TEXT NOT NULL,at TEXT NOT NULL,reason TEXT NOT NULL,checked INTEGER NOT NULL);`);
   }
   get(id) {
     if (!isId(id)) throw new Error("invalid_feedback_id");
@@ -57,6 +63,7 @@ export class Inbox {
         reason: a.reason,
         issueNumber: a.issue,
         creationState: a.creation_state,
+        ...(a.decision ? {} : { writeFailure: this.writeFailure(id, a.action_key) }),
       }));
     const envelope = JSON.parse(r.envelope);
     for (const recovery of this.db
@@ -73,6 +80,7 @@ export class Inbox {
       reason: r.reason,
       issueNumber: r.issue,
       creationState: r.creation_state,
+      ...(r.decision ? {} : { writeFailure: this.writeFailure(id) }),
       actionPlan,
       issueNumbers: actionPlan.length
         ? [...new Set(actionPlan.map((a) => a.issueNumber).filter((n) => n !== null))]
@@ -426,15 +434,102 @@ export class Inbox {
         .map((r) => [r.state, r.count]),
     );
   }
-  claimCreate(id, actionKey = null) {
+  claimCreate(id, actionKey = null, draft = null) {
     const s = this.scope(id, actionKey);
-    return (
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const claimed =
+        this.db
+          .prepare(
+            `UPDATE ${s.table} SET creation_state='creating' WHERE ${s.where} AND creation_state IS NULL AND decision IS NULL`,
+          )
+          .run(...s.params).changes > 0;
+      if (claimed)
+        this.db
+          .prepare(
+            "INSERT INTO issue_write_attempts(feedback_id,action_key,started_at,state,draft) VALUES (?,?,?,'started',?)",
+          )
+          .run(id, actionKey ?? "", new Date().toISOString(), draft ? JSON.stringify(draft) : null);
+      this.db.exec("COMMIT");
+      return claimed;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  writeAttempt(id, actionKey = null) {
+    return this.db
+      .prepare("SELECT * FROM issue_write_attempts WHERE feedback_id=? AND action_key=? ORDER BY id DESC LIMIT 1")
+      .get(id, actionKey ?? "");
+  }
+  writeFailure(id, actionKey = null) {
+    const a = this.writeAttempt(id, actionKey);
+    return a && ["uncertain", "rejected"].includes(a.state)
+      ? { outcome: a.state, attemptedAt: a.started_at, diagnostics: JSON.parse(a.error || "{}") }
+      : null;
+  }
+  issueDraft(id, actionKey = null) {
+    const a = this.db
+      .prepare(
+        "SELECT draft FROM issue_write_attempts WHERE feedback_id=? AND action_key=? AND draft IS NOT NULL ORDER BY id DESC LIMIT 1",
+      )
+      .get(id, actionKey ?? "");
+    return a ? JSON.parse(a.draft) : null;
+  }
+  writeFailed(id, actionKey, failure) {
+    const s = this.scope(id, actionKey);
+    if (s.row.decision) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      let attempt = this.writeAttempt(id, actionKey);
+      if (!attempt) {
+        this.db
+          .prepare("INSERT INTO issue_write_attempts(feedback_id,action_key,started_at,state) VALUES (?,?,?,'started')")
+          .run(id, actionKey ?? "", new Date().toISOString());
+        attempt = this.writeAttempt(id, actionKey);
+      }
       this.db
+        .prepare("UPDATE issue_write_attempts SET state=?,error=?,finished_at=? WHERE id=?")
+        .run(failure.outcome, JSON.stringify(failure.diagnostics), new Date().toISOString(), attempt.id);
+      this.db
+        .prepare(`UPDATE ${s.table} SET creation_state=? WHERE ${s.where} AND decision IS NULL`)
+        .run(failure.outcome === "rejected" ? null : "uncertain", ...s.params);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  writeSucceeded(id, actionKey, number) {
+    const attempt = this.writeAttempt(id, actionKey);
+    if (attempt)
+      this.db
+        .prepare("UPDATE issue_write_attempts SET state='created',issue=?,finished_at=? WHERE id=?")
+        .run(number, new Date().toISOString(), attempt.id);
+  }
+  authorizeIssueRetry(id, actionKey, reason, checked) {
+    const s = this.scope(id, actionKey);
+    if (s.row.decision || s.row.creationState !== "uncertain") throw new Error("issue_recovery_not_allowed");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const changed = this.db
         .prepare(
-          `UPDATE ${s.table} SET creation_state='creating' WHERE ${s.where} AND creation_state IS NULL AND decision IS NULL`,
+          `UPDATE ${s.table} SET creation_state=NULL WHERE ${s.where} AND decision IS NULL AND creation_state='uncertain'`,
         )
-        .run(...s.params).changes > 0
-    );
+        .run(...s.params).changes;
+      if (!changed) throw new Error("issue_recovery_not_allowed");
+      this.db
+        .prepare("INSERT INTO issue_write_recoveries(feedback_id,action_key,at,reason,checked) VALUES (?,?,?,?,?)")
+        .run(id, actionKey ?? "", new Date().toISOString(), reason, checked);
+      const attempt = this.writeAttempt(id, actionKey);
+      if (attempt)
+        this.db.prepare("UPDATE issue_write_attempts SET state='retry_authorized' WHERE id=?").run(attempt.id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return { retryAuthorized: true, deliveryId: id, actionKey };
   }
   uncertain(id, actionKey = null) {
     const s = this.scope(id, actionKey);
