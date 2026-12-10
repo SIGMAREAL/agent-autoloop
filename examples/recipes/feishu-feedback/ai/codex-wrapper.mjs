@@ -27,7 +27,7 @@ if (args[0] === "exec") {
       "find_issues",
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
-      ...(config.documents?.enabled ? ["read_shared_document"] : []),
+      ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
       "create_issue",
       "record_decision",

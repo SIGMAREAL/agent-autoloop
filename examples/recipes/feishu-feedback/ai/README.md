@@ -142,7 +142,7 @@ record_decision。没有任意路径、仓库或 API 参数。GitHub 写入仅�
 上限会明确标记 `complete:false`，不能把部分结果说成全量。原有两个写工具的授权保持不变。
 更新 wrapper/MCP 固定代码路径后，下一轮会加载工具；无需另开飞书监听。
 
-### 可选的会议纪要与多任务
+### 可选的会议纪要、多维表格与多任务
 
 ```json
 {
@@ -157,19 +157,29 @@ record_decision。没有任意路径、仓库或 API 参数。GitHub 写入仅�
 ```
 
 `documents` 开启只读 `read_shared_document`，只接受授权群中该条原消息分享的飞书
-`/docx/`、`/wiki/` 或 `/minutes/` 链接。复用官方 CLI 的 `docs +fetch` 和
-`minutes +detail`，身份必须明确配置，不会因无权限自动换成个人身份。
+`/docx/`、`/wiki/`、`/minutes/` 或 `/base/` 链接。复用官方 CLI 的 `docs +fetch`、
+`minutes +detail` 和只读 Base API；Wiki 保留原 Docx 路径，仅在返回不支持的 bitable 类型时
+用 `drive +inspect` 解析实际 Base，旧 Wiki Docx 不增加权限要求。
+身份必须明确配置，不会因无权限自动换成个人身份。
 应用只读 scope 与资源分享权限都须满足；权限错误原样报告所缺 scope 的名称，
 不开启全文搜索、编辑、权限申请或音视频下载能力。
 官方 CLI 1.0.100 的这组调用使用 `docx:document:readonly`、`minutes:minutes.basic:read`、
-`minutes:minutes.artifacts:read`；Wiki 链接由同一文档读取入口解析，逐字稿由同一产物入口取得，
-无需额外开启知识库搜索、媒体或编辑权限。妙记尚在生成时明确报告未就绪。
+`minutes:minutes.artifacts:read`；逐字稿由同一产物入口取得。Base 使用
+`bitable:app:readonly` 读取元数据、表、字段和记录；Wiki 节点解析使用 `wiki:node:read`，
+图片使用下载素材的只读权限。资源本身还必须分享给配置的身份。妙记尚在生成时明确报告未就绪。
 
 正文保存在 `stateDir/document-snapshots` 的私有快照，绑定原消息与链接；分页和重试读取同一版本，
 返回 revision、snapshotId、coverage、partial 与 nextOffset。AI 必须读完分页再判断覆盖范围。
 文档读取可见 Markdown 和评论；妙记读取摘要、待办、章节与可用逐字稿。缺逐字稿时明确为部分资料，
-不把摘要当整场会议。不自动读取嵌入图片、子文档或关联的其他资源。
+不把摘要当整场会议。Docx 不自动读取嵌入图片、子文档或关联的其他资源。
 快照与原反馈同属私有资料，备份及保留时一起管理，不写进公开 Issue。
+
+Base 保留链接中指定的 `table`/`view`，按 API 分页读取最多 50 张表、每表 500 个字段、
+合计 2000 条记录；达到上限时明确 `partial:true`。返回字段类型、记录值及图片索引。
+`read_shared_document_image` 只接受当前原消息已读取快照中的 `imageIndex`，返回真正的 MCP 图片内容，
+支持 PNG/JPEG/GIF/WebP，单图最多 10 MiB；不接受模型提供的文件路径、素材 token 或下载网址。
+图片按记录与字段绑定，下载时携带 Base 权限上下文；只保存在私有目录，并核对实际文件类型。
+后续分页及图片重读复用本条消息的快照和已下载图片。新的群消息重新读取当前数据。
 
 `multiIssue` 开启本地写工具 `plan_actions`。AI 在任何分项写入前冻结 1–50 项任务清单，
 每项用稳定 actionKey 独立查重、记录判断和创建 Issue；中断后读取 actionPlan 续办。
