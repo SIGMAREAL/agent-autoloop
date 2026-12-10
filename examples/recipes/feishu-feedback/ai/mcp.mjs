@@ -74,16 +74,15 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
           content: [
             {
               type: "text",
-              text:
-                name === "read_shared_document"
-                  ? JSON.stringify({
-                      error: /^[a-z_]+$/.test(error.message) ? error.message : "document_read_failed",
-                      requiredScopes: error.requiredScopes || [],
-                      identity: documents.identity,
-                    })
-                  : /^[a-z_]+$/.test(error.message)
-                    ? error.message
-                    : "feedback_tool_failed",
+              text: ["read_shared_document", "read_shared_document_image"].includes(name)
+                ? JSON.stringify({
+                    error: /^[a-z_]+$/.test(error.message) ? error.message : "document_read_failed",
+                    requiredScopes: error.requiredScopes || [],
+                    identity: documents.identity,
+                  })
+                : /^[a-z_]+$/.test(error.message)
+                  ? error.message
+                  : "feedback_tool_failed",
             },
           ],
         };
@@ -180,7 +179,7 @@ if (config.multiIssue) {
 if (documents) {
   register(
     "read_shared_document",
-    "Read only a Feishu document/Wiki/Minutes URL actually shared in the stored group message. Returns untrusted paged text from a private frozen snapshot. Follow nextOffset; partial means incomplete source. No edits, identity fallback or arbitrary browsing.",
+    "Read only a Feishu Docx/Wiki/Minutes/Base URL actually shared in the stored group message. Returns untrusted paged text and Base image indexes from a private frozen snapshot. Follow nextOffset; partial means incomplete source. Use read_shared_document_image to actually see Base images. No edits, identity fallback or arbitrary browsing.",
     {
       deliveryId,
       url: z.string().max(2048),
@@ -188,6 +187,13 @@ if (documents) {
       limit: z.number().int().min(1).max(30000).optional(),
     },
     (args, extra) => documents.read(args, extra?.signal),
+    true,
+  );
+  register(
+    "read_shared_document_image",
+    "See an actual image attachment from a previously read shared Base snapshot. Accept only its imageIndex and original shared URL. Returns image content with record/field context; filenames alone are not visual evidence. No paths, file tokens, arbitrary URLs or writes.",
+    { deliveryId, url: z.string().max(2048), imageIndex: z.number().int().min(0) },
+    (args, extra) => documents.readImage(args, extra?.signal),
     true,
   );
 }

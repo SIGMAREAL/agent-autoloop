@@ -29,7 +29,7 @@ if (args[0] === "exec") {
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
-      ...(config.documents?.enabled ? ["read_shared_document"] : []),
+      ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
       "create_issue",
       "record_decision",
