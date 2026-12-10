@@ -1,31 +1,120 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
+import { receiptBlock } from "../../../../worker/contract.ts";
 
 export function verifyDecisions(config, contextPath) {
-  if (!contextPath) return;
+  if (!contextPath) return { partialResults: [] };
   const path = realpathSync(contextPath);
   if (!path.startsWith(realpathSync(config.contextRoot) + sep)) throw new Error("invalid_context_path");
   const context = JSON.parse(readFileSync(path, "utf8"));
   const ids = (context.events || [])
     .filter((event) => event.type === "feishu.feedback")
     .map((event) => JSON.parse(event.detail).deliveryId);
-  if (!ids.length) return;
+  if (!ids.length) return { partialResults: [] };
   const db = new DatabaseSync(join(config.stateDir, "feedback.sqlite"), {
     readOnly: true,
   });
   try {
+    const partialResults = [];
+    const hasAttempts = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issue_write_attempts'")
+      .get();
     for (const id of ids) {
       if (!/^[a-f0-9]{64}$/.test(id || "")) throw new Error("invalid_feedback_id");
-      const row = db.prepare("SELECT decision FROM feedback WHERE id=?").get(id);
-      if (!row?.decision) throw new Error("feedback_decision_missing");
-      if (
-        config.multiIssue &&
-        db.prepare("SELECT 1 FROM feedback_actions WHERE feedback_id=? AND decision IS NULL LIMIT 1").get(id)
-      )
-        throw new Error("feedback_action_incomplete");
+      const row = db.prepare("SELECT decision,reason,issue FROM feedback WHERE id=?").get(id);
+      if (!row) throw new Error("feedback_decision_missing");
+      const actions = config.multiIssue
+        ? db.prepare("SELECT * FROM feedback_actions WHERE feedback_id=? ORDER BY rowid").all(id)
+        : [];
+      const items = actions.length ? actions : [{ ...row, action_key: "", description: "当前反馈" }];
+      const completed = [],
+        blocked = [];
+      for (const item of items) {
+        const entry = {
+          actionKey: item.action_key,
+          description: item.description,
+          decision: item.decision,
+          issueNumber: item.issue,
+          reason: item.reason,
+        };
+        if (item.decision) {
+          completed.push(entry);
+          continue;
+        }
+        const failure =
+          hasAttempts &&
+          db
+            .prepare(
+              "SELECT state,error FROM issue_write_attempts WHERE feedback_id=? AND action_key=? ORDER BY id DESC LIMIT 1",
+            )
+            .get(id, item.action_key);
+        if (!failure || !["rejected", "uncertain"].includes(failure.state))
+          throw new Error(row.decision ? "feedback_action_incomplete" : "feedback_decision_missing");
+        blocked.push({ ...entry, outcome: failure.state, diagnostics: JSON.parse(failure.error || "{}") });
+      }
+      if (blocked.length) partialResults.push({ deliveryId: id, completed, blocked });
+      else if (!row.decision) throw new Error("feedback_decision_missing");
     }
+    return { partialResults };
   } finally {
     db.close();
   }
+}
+
+export function partialReceipt(config, partialResults, originalText = "") {
+  const ids = new Set(partialResults.map((r) => r.deliveryId));
+  let originalNotices = [];
+  const block = receiptBlock(originalText);
+  if (block) {
+    try {
+      const receipt = JSON.parse(block.slice(block.indexOf("\n") + 1, block.lastIndexOf("```")));
+      if (Array.isArray(receipt.notice))
+        originalNotices = receipt.notice.filter(
+          (n) => n && typeof n.key === "string" && ![...ids].some((id) => n.key === id || n.key.startsWith(id + "-")),
+        );
+    } catch {}
+  }
+  const lines = [];
+  for (const result of partialResults) {
+    lines.push(
+      `已处理 ${result.completed.length}/${result.completed.length + result.blocked.length} 项，${result.blocked.length} 项建单未完成。`,
+    );
+    for (const item of result.completed) {
+      const issue = Number.isSafeInteger(item.issueNumber)
+        ? `[#${item.issueNumber}](https://github.com/${config.repo}/issues/${item.issueNumber})`
+        : "";
+      const status =
+        item.decision === "created"
+          ? `已创建 ${issue}`
+          : item.decision === "duplicate"
+            ? `已有关联 ${issue}`
+            : item.decision === "needs_info"
+              ? `待补信息：${item.reason || "请补充问题细节"}`
+              : "无需建单";
+      lines.push(`- ${(item.description || "反馈").slice(0, 100)}：${status}`);
+    }
+    for (const item of result.blocked) {
+      const status =
+        item.outcome === "rejected"
+          ? "GitHub 明确拒绝了本次创建，可在原因解决后重试"
+          : "创建结果尚未确认，保留原请求等待核对，未重复建单";
+      const error = item.diagnostics.httpStatus ? `HTTP ${item.diagnostics.httpStatus}；` : "";
+      lines.push(
+        `- ${(item.description || "反馈").slice(0, 100)}：${status}。${error}${item.diagnostics.message || "原始错误未记录"}`,
+      );
+    }
+  }
+  const text = lines.join("\n");
+  const notice = {
+    title: "反馈部分完成",
+    text: text.length <= 3900 ? text : text.slice(0, 3800) + "\n（明细较长，以上仅展示部分；未完成项保留在原反馈中。）",
+    key: partialResults[0].deliveryId + "-partial",
+    fyi: true,
+  };
+  return (
+    "反馈部分完成，已保留完成项与未完成原因。\n\n```agent-autoloop\n" +
+    JSON.stringify({ notice: [...originalNotices, notice] }) +
+    "\n```"
+  );
 }
