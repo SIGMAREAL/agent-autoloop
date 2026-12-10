@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, lstatSync, readFileSync, writeFileSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
+import { captureBase, downloadBaseImage, imageBytes } from "./base-documents.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const MAX_OUTPUT = 2 * 1024 * 1024,
@@ -11,7 +12,7 @@ export function documentLink(value) {
   try {
     if (typeof value !== "string" || value.length > 2048) throw Error();
     const u = new URL(value),
-      match = u.pathname.match(/^\/(docx|wiki|minutes)\/([A-Za-z0-9]{10,128})\/?$/);
+      match = u.pathname.match(/^\/(docx|wiki|minutes|base)\/([A-Za-z0-9]{10,128})\/?$/);
     if (
       u.protocol !== "https:" ||
       u.port ||
@@ -23,11 +24,26 @@ export function documentLink(value) {
       throw Error();
     if (match[1] === "minutes" && !/^[a-z0-9]+$/.test(match[2])) throw Error();
     const anchor = /^#share-[A-Za-z0-9_-]{1,200}$/.test(u.hash) ? u.hash : "";
+    const selectors = new URLSearchParams();
+    if (["base", "wiki"].includes(match[1]))
+      for (const [key, prefix] of [
+        ["table", "tbl"],
+        ["view", "vew"],
+      ]) {
+        const value = u.searchParams.get(key);
+        if (value !== null) {
+          if (!new RegExp("^" + prefix + "[A-Za-z0-9]{5,128}$").test(value)) throw Error();
+          selectors.set(key, value);
+        }
+      }
+    if (selectors.has("view") && !selectors.has("table")) throw Error();
     return {
       kind: match[1],
       token: match[2],
-      url: u.origin + "/" + match[1] + "/" + match[2] + anchor,
+      url: u.origin + "/" + match[1] + "/" + match[2] + (selectors.size ? "?" + selectors : "") + anchor,
       selection: Boolean(anchor),
+      ...(selectors.has("table") ? { tableId: selectors.get("table") } : {}),
+      ...(selectors.has("view") ? { viewId: selectors.get("view") } : {}),
     };
   } catch {
     throw new Error("invalid_document_link");
@@ -175,6 +191,8 @@ export class Documents {
     const base = ["--profile", this.profile, "--as", this.identity];
     const output = mkdtempSync(join(this.directory, ".read-"));
     try {
+      const invoke = (args) => this.invoke(args, signal, output);
+      if (link.kind === "base") return await captureBase(link, link.token, invoke);
       const args =
         link.kind === "minutes"
           ? [
@@ -193,6 +211,16 @@ export class Documents {
           : ["docs", "+fetch", ...base, "--doc", link.url, "--doc-format", "markdown"];
       const raw = await run(this.command, args, signal, output);
       if (raw.identity && raw.identity !== this.identity) throw new Error("document_identity_mismatch");
+      if (
+        link.kind === "wiki" &&
+        raw.ok !== true &&
+        /Unsupported document type ['"]bitable['"]/i.test(raw.error?.message || "")
+      ) {
+        if (link.selection) throw new Error("document_type_unsupported");
+        const resolved = await invoke(["drive", "+inspect", "--url", link.url]);
+        if (resolved.type !== "bitable") throw new Error("document_type_unsupported");
+        return await captureBase(link, resolved.token, invoke);
+      }
       if (raw.ok !== true) {
         const e = raw.error || {};
         const minute = link.kind === "minutes" ? raw.data?.minutes?.[0] : null;
@@ -270,11 +298,46 @@ export class Documents {
       rmSync(output, { recursive: true, force: true });
     }
   }
-  async read({ deliveryId, url, offset = 0, limit = 20000 }, externalSignal) {
+  authorize(deliveryId, url) {
     const link = documentLink(url),
       row = this.inbox.get(deliveryId);
     if (!this.inbox.allowed.has(row.envelope.source.conversationId)) throw new Error("unauthorized_conversation");
     if (!sharedLinks(row.envelope.message).has(link.url)) throw new Error("document_not_shared");
+    return link;
+  }
+  async invoke(args, signal, cwd) {
+    const raw = await run(this.command, [...args, "--profile", this.profile, "--as", this.identity], signal, cwd);
+    if (raw.identity && raw.identity !== this.identity) throw new Error("document_identity_mismatch");
+    // Binary API downloads have a bare receipt, unlike normal CLI JSON envelopes.
+    if (
+      args[0] === "api" &&
+      args[1] === "GET" &&
+      /^\/open-apis\/drive\/v1\/medias\/[A-Za-z0-9]+\/download$/.test(args[2]) &&
+      args.includes("--output") &&
+      typeof raw.saved_path === "string" &&
+      typeof raw.content_type === "string" &&
+      Number.isSafeInteger(raw.size_bytes) &&
+      raw.size_bytes > 0 &&
+      !raw.error &&
+      raw.ok === undefined
+    )
+      return raw;
+    if (raw.ok !== true) {
+      const e = raw.error || {};
+      if (e.type === "authorization" || [1254302, 1254303, 1254304, 1069902].includes(e.code))
+        throw Object.assign(new Error("document_permission_required"), {
+          requiredScopes: (e.missing_scopes || []).filter(
+            (s) => typeof s === "string" && /^[a-z0-9_:.-]{1,150}$/.test(s),
+          ),
+          identity: this.identity,
+        });
+      throw new Error("document_read_failed");
+    }
+    if (raw.identity !== this.identity) throw new Error("document_identity_mismatch");
+    return raw.data;
+  }
+  async read({ deliveryId, url, offset = 0, limit = 20000 }, externalSignal) {
+    const link = this.authorize(deliveryId, url);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 30000)
       throw new Error("invalid_document_range");
     this.directoryReady();
@@ -305,6 +368,53 @@ export class Documents {
       offset,
       totalChars: text.length,
       nextOffset: end < text.length ? end : null,
+    };
+  }
+  async readImage({ deliveryId, url, imageIndex }, externalSignal) {
+    const link = this.authorize(deliveryId, url);
+    this.directoryReady();
+    const snapshot = this.load(
+      join(this.directory, hash(deliveryId + "\0" + link.url) + ".json"),
+      deliveryId,
+      link.url,
+    );
+    if (!snapshot) throw new Error("document_snapshot_required");
+    const attachment = snapshot.data.raw?.attachments?.[imageIndex];
+    if (!Number.isSafeInteger(imageIndex) || imageIndex < 0 || !attachment) throw new Error("document_image_not_found");
+    const cached = join(this.directory, snapshot.snapshotId + "-" + imageIndex + ".image");
+    let image;
+    try {
+      image = imageBytes(cached, this.directory);
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    if (!image) {
+      const directory = mkdtempSync(join(this.directory, ".image-"));
+      try {
+        const signal = AbortSignal.any([...(externalSignal ? [externalSignal] : []), AbortSignal.timeout(45000)]);
+        image = await downloadBaseImage(attachment, (args) => this.invoke(args, signal, directory), directory);
+        try {
+          writeFileSync(cached, image.bytes, { mode: 0o600, flag: "wx" });
+        } catch (e) {
+          if (e.code !== "EEXIST") throw e;
+        }
+        image = imageBytes(cached, this.directory);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            untrustedDocument: true,
+            snapshotId: snapshot.snapshotId,
+            ...snapshot.data.images[imageIndex],
+          }),
+        },
+        { type: "image", mimeType: image.mimeType, data: image.bytes.toString("base64") },
+      ],
     };
   }
 }

@@ -85,6 +85,18 @@ test("Wiki links use the same document reader; a shared selection retains its sc
   assert.ok(readFileSync(calls, "utf8").includes("#share-abc123"));
 });
 
+test("an existing Wiki Docx remains readable without adding Wiki node permissions", async (t) => {
+  const { reader } = await fixture(
+    t,
+    `console.log(JSON.stringify(args.includes('+inspect')
+    ? {ok:false,identity:'bot',error:{type:'authorization',missing_scopes:['wiki:node:read']}}
+    : {ok:true,identity:'bot',data:{document:{content:'# 现有文档\\n旧权限可读'}}}));`,
+    wiki,
+  );
+  const result = await reader.read({ deliveryId: id, url: wiki });
+  assert.match(result.text, /旧权限可读/);
+});
+
 test("unshared links, other hosts, credentials and revoked conversations never reach the CLI", async (t) => {
   const { reader, calls, inbox } = await fixture(t);
   for (const url of [
