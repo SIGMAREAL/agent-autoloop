@@ -1,48 +1,11 @@
-import { spawn } from "node:child_process";
 import { createMediaIssue, readVideoFrames, mediaExtensions, checkMediaProgram } from "./media.mjs";
+import { ghRequest, githubFailure } from "./github.mjs";
+export { ghRequest } from "./github.mjs";
 
 const privateData = (value) =>
   /(?:\b(?:cli|oc|ou|om)_[A-Za-z0-9_]+\b|https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/|https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/(?:docx|wiki|minutes|notes|doc)\/|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)1[3-9]\d{9}(?!\d)|\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._-]{12,})/i.test(
     value,
   );
-
-export async function ghRequest(
-  method,
-  path,
-  data,
-  { program = "/opt/homebrew/bin/gh", signal, timeoutMs = 120_000 } = {},
-) {
-  const args = ["api", "--method", method, path];
-  if (method === "GET" && data)
-    for (const [key, value] of Object.entries(data)) args.push("--raw-field", `${key}=${value}`);
-  else if (data) args.push("--input", "-");
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, {
-      stdio: ["pipe", "pipe", "pipe"],
-      signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]),
-    });
-    let stdout = "",
-      bytes = 0;
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (part) => {
-      bytes += Buffer.byteLength(part);
-      if (bytes > 4 * 1024 * 1024) child.kill();
-      else stdout += part;
-    });
-    child.stderr.resume();
-    child.on("error", () => reject(new Error("github_request_failed")));
-    child.on("close", (code) => {
-      if (code !== 0) return reject(new Error("github_request_failed"));
-      try {
-        resolve(JSON.parse(stdout));
-      } catch {
-        reject(new Error("github_invalid_response"));
-      }
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(method !== "GET" && data ? JSON.stringify(data) : undefined);
-  });
-}
 
 export class FeedbackTools {
   constructor(inbox, { repo, github = ghRequest, multiIssue = false, media, mediaCreate = createMediaIssue }) {
@@ -78,6 +41,8 @@ export class FeedbackTools {
           issueNumber: row.issueNumber,
           issueNumbers: row.issueNumbers,
           actionPlan: row.actionPlan,
+          creationState: row.creationState,
+          writeFailure: row.writeFailure,
         }),
       },
     ];
@@ -147,9 +112,11 @@ export class FeedbackTools {
       body: String(issue.body || "").slice(0, 30_000),
     };
   }
-  async reconcile(deliveryId, actionKey = null) {
+  async scanWrite(deliveryId, actionKey = null) {
     const marker = `<!-- petwins-feedback:${deliveryId}${actionKey === null ? "" : ":" + actionKey} -->`;
-    for (let page = 1; page <= 2; page++) {
+    const sourceTime = Number(this.inbox.get(deliveryId).envelope.source.createdAt);
+    let checked = 0;
+    for (let page = 1; page <= 20; page++) {
       const issues = await this.github("GET", this.path, {
         state: "all",
         sort: "created",
@@ -157,11 +124,46 @@ export class FeedbackTools {
         per_page: "100",
         page: String(page),
       });
+      if (!Array.isArray(issues)) throw new Error("github_invalid_response");
+      checked += issues.length;
       const match = issues.find((i) => !i.pull_request && String(i.body || "").includes(marker));
-      if (match) return this.inbox.decide(deliveryId, "created", "Confirmed GitHub write", match.number, actionKey);
-      if (issues.length < 100) break;
+      if (match) return { match, checked, complete: true };
+      if (issues.length < 100 || (sourceTime > 0 && Date.parse(issues.at(-1)?.created_at) < sourceTime))
+        return { match: null, checked, complete: true };
+    }
+    return { match: null, checked, complete: false };
+  }
+  async reconcile(deliveryId, actionKey = null) {
+    const { match } = await this.scanWrite(deliveryId, actionKey);
+    if (match) {
+      this.inbox.writeSucceeded(deliveryId, actionKey, match.number);
+      return this.inbox.decide(deliveryId, "created", "Confirmed GitHub write", match.number, actionKey);
     }
     throw new Error("issue_write_uncertain");
+  }
+  // Operator-only entry: deliberately not registered as a model tool.
+  async recoverIssue({ deliveryId, actionKey = null, retryAbsent = false, reason }) {
+    const row = this.scope(deliveryId, actionKey);
+    if (!this.inbox.allowed.has(this.inbox.get(deliveryId).envelope.source.conversationId))
+      throw new Error("unauthorized_conversation");
+    if (row.decision === "created") return row;
+    if (row.decision || row.creationState !== "uncertain") throw new Error("issue_recovery_not_allowed");
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 1500)
+      throw new Error("recovery_reason_required");
+    const { match, checked, complete } = await this.scanWrite(deliveryId, actionKey);
+    if (match) {
+      this.inbox.writeSucceeded(deliveryId, actionKey, match.number);
+      return this.inbox.decide(
+        deliveryId,
+        "created",
+        "Confirmed GitHub write during recovery",
+        match.number,
+        actionKey,
+      );
+    }
+    if (!complete) throw new Error("issue_readback_incomplete");
+    if (retryAbsent !== true) throw new Error("operator_retry_confirmation_required");
+    return this.inbox.authorizeIssueRetry(deliveryId, actionKey, reason, checked);
   }
   async createIssue({ deliveryId, title, body, actionKey = null, attachments = [] }) {
     const row = this.scope(deliveryId, actionKey);
@@ -197,7 +199,24 @@ export class FeedbackTools {
       })
       .filter(Boolean);
     if (files.length && this.mediaCreate === createMediaIssue) await checkMediaProgram(this.media);
-    if (!this.inbox.claimCreate(deliveryId, actionKey)) return this.reconcile(deliveryId, actionKey);
+    if (
+      !this.inbox.claimCreate(deliveryId, actionKey, {
+        title,
+        body,
+        attachments: attachments.map((ref) => ({ deliveryId: ref.deliveryId, index: ref.index })),
+      })
+    ) {
+      try {
+        return await this.reconcile(deliveryId, actionKey);
+      } catch (error) {
+        if (row.creationState === "uncertain" && !row.writeFailure)
+          this.inbox.writeFailed(deliveryId, actionKey, { ...githubFailure(error), outcome: "uncertain" });
+        throw Object.assign(new Error("issue_write_uncertain"), {
+          outcome: "uncertain",
+          diagnostics: this.scope(deliveryId, actionKey).writeFailure?.diagnostics,
+        });
+      }
+    }
     try {
       const draft = {
         title,
@@ -207,6 +226,7 @@ export class FeedbackTools {
         ? await this.mediaCreate({ repo: this.repo, ...draft, files }, this.media)
         : await this.github("POST", this.path, draft);
       if (!Number.isSafeInteger(issue.number) || issue.number < 1) throw new Error("github_invalid_response");
+      this.inbox.writeSucceeded(deliveryId, actionKey, issue.number);
       const result = this.inbox.decide(
         deliveryId,
         "created",
@@ -220,9 +240,13 @@ export class FeedbackTools {
         ...result,
         ...(files.length ? { attachmentStatus: issue.attachmentsComplete ? "uploaded" : "incomplete" } : {}),
       };
-    } catch {
-      this.inbox.uncertain(deliveryId, actionKey);
-      throw new Error("issue_write_uncertain");
+    } catch (error) {
+      const failure = githubFailure(error);
+      this.inbox.writeFailed(deliveryId, actionKey, failure);
+      throw Object.assign(
+        new Error(failure.outcome === "rejected" ? "issue_write_rejected" : "issue_write_uncertain"),
+        failure,
+      );
     }
   }
   async decide({ deliveryId, decision, reason, issueNumber = null, actionKey = null }) {

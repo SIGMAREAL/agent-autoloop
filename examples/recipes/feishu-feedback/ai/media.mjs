@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
+import { safeDiagnostic } from "./github.mjs";
 
 export const mediaExtensions = {
   "image/png": "png",
@@ -23,7 +24,8 @@ function run(program, args, { maxBytes = 1024 * 1024, timeoutMs = 120_000 } = {}
     });
     let chunks = [],
       size = 0,
-      overflow = false;
+      overflow = false,
+      stderr = "";
     child.stdout.on("data", (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
@@ -31,10 +33,20 @@ function run(program, args, { maxBytes = 1024 * 1024, timeoutMs = 120_000 } = {}
         child.kill();
       } else chunks.push(chunk);
     });
-    child.stderr.resume();
-    child.once("error", () => reject(new Error("media_command_failed")));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (part) => {
+      stderr = (stderr + part).slice(0, 8000);
+    });
+    child.once("error", (error) =>
+      reject(
+        Object.assign(new Error("media_command_failed"), {
+          outcome: "uncertain",
+          diagnostics: { message: safeDiagnostic(stderr || error.message), transport: error.code || "cancelled" },
+        }),
+      ),
+    );
     child.once("close", (code) =>
-      overflow ? reject(new Error("media_output_too_large")) : resolve({ code, output: Buffer.concat(chunks) }),
+      overflow ? reject(new Error("media_output_too_large")) : resolve({ code, output: Buffer.concat(chunks), stderr }),
     );
   });
 }
@@ -130,7 +142,11 @@ export async function createMediaIssue({ repo, title, body, files }, { ghProgram
     const url = r.output.toString("utf8").trim();
     const prefix = `https://github.com/${repo}/issues/`;
     const number = url.startsWith(prefix) ? Number(url.slice(prefix.length)) : NaN;
-    if (!Number.isSafeInteger(number) || number < 1) throw new Error("issue_write_uncertain");
+    if (!Number.isSafeInteger(number) || number < 1)
+      throw Object.assign(new Error("issue_write_uncertain"), {
+        outcome: "uncertain",
+        diagnostics: { message: safeDiagnostic(r.stderr || "GitHub did not return an Issue URL"), exitCode: r.code },
+      });
     return { number, attachmentsComplete: r.code === 0 };
   } finally {
     await rm(dir, { recursive: true, force: true });
