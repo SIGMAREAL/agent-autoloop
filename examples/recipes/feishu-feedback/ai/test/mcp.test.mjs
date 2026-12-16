@@ -36,6 +36,8 @@ test("explicit raw access exposes only a read query and rejects writes before SS
   const { tools } = await client.listTools();
   const tool = tools.find((x) => x.name === "query_production_data");
   assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.match(tool.description, /[Cc]ontact disclosure follows trusted rules/);
+  assert.doesNotMatch(tool.description, /[Nn]ever expose credentials\/private contacts/);
   assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["limit", "sql"]);
   const result = await client.callTool({ name: tool.name, arguments: { sql: "DELETE FROM public.petwins_users" } });
   assert.equal(result.isError, true);

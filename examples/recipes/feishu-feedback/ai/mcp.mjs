@@ -236,7 +236,7 @@ if (config.newUserDrag) {
 if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
   register(
     "query_production_data",
-    "Query original production PostgreSQL data or information_schema with one SELECT/WITH statement. Ordinary quoted literals and -- comments supported; backslashes, dollar syntax and block comments excluded. Dedicated read-only DB login, no admin session/server shell. Joins, any dates and aggregates supported. At most limit rows(default100,max1000); complete=false means paginate/refine. Never expose credentials/private contacts.",
+    "Query original production PostgreSQL data or information_schema with one SELECT/WITH statement. Ordinary quoted literals and -- comments supported; backslashes, dollar syntax and block comments excluded. Dedicated read-only DB login, no admin session/server shell. Joins, any dates and aggregates supported. At most limit rows(default100,max1000); complete=false means paginate/refine. Contact disclosure follows trusted rules for the configured conversation; never expose credentials.",
     { sql: z.string().min(1).max(20000), limit: z.number().int().min(1).max(1000).optional() },
     async (args, extra) => {
       const result = await queryProductionData(config.newUserDrag, args, extra?.signal);
