@@ -275,3 +275,5 @@ Start reading at `bin/agent-autoloop.ts` → `cli/main.ts`, then follow the feat
 </details>
 
 [MIT License](LICENSE)
+
+[Two-way Slack bot](examples/recipes/slack-feedback/README.md): reuse Codex feedback handling, read-only operations queries and A2UI result cards.

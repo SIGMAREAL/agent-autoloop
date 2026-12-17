@@ -167,7 +167,7 @@ export class Inbox {
   }
   accept(e) {
     if (
-      e?.schema !== "petwins.feishu.message.v1" ||
+      !["petwins.feishu.message.v1", "petwins.slack.message.v1"].includes(e?.schema) ||
       !isId(e.deliveryId) ||
       typeof e.message?.type !== "string" ||
       typeof e.message?.text !== "string" ||
@@ -221,6 +221,9 @@ export class Inbox {
       schema: e.schema,
       deliveryId: e.deliveryId,
       source: {
+        ...(e.schema === "petwins.slack.message.v1"
+          ? { platform: "slack", actorId: String(e.source.actorId || "").slice(0, 100) }
+          : {}),
         messageId: String(e.source.messageId || "").slice(0, 500),
         conversationId: e.source.conversationId,
         rootId: String(e.source.rootId || "").slice(0, 500),
@@ -418,6 +421,13 @@ export class Inbox {
     this.db.prepare("UPDATE issue_cards SET state='uncertain' WHERE state='sending'").run();
     this.db.prepare("UPDATE action_issue_cards SET state='uncertain' WHERE state='sending'").run();
   }
+  // Only transports that reconcile durable receipts before posting may retry uncertain sends.
+  retryUnknownCards() {
+    return (
+      this.db.prepare("UPDATE issue_cards SET state='pending' WHERE state='uncertain'").run().changes +
+      this.db.prepare("UPDATE action_issue_cards SET state='pending' WHERE state='uncertain'").run().changes
+    );
+  }
   retryRejectedCards() {
     return (
       this.db.prepare("UPDATE issue_cards SET state='pending' WHERE state='rejected'").run().changes +
@@ -561,9 +571,9 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
     },
     body: JSON.stringify({
       id: row.deliveryId,
-      type: "feishu.feedback",
+      type: config.eventType || "feishu.feedback",
       subject: row.envelope.source.conversationId,
-      summary: "飞书群反馈，等待 AI 判断",
+      summary: config.eventType === "slack.feedback" ? "Slack 反馈，等待 AI 判断" : "飞书群反馈，等待 AI 判断",
       detail: JSON.stringify({ deliveryId: row.deliveryId }),
     }),
     signal: AbortSignal.timeout(10_000),

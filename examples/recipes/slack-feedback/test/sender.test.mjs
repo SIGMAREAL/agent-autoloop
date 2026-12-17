@@ -1,0 +1,66 @@
+// Prevent duplicates when a Slack send succeeds but its response or Hub receipt is lost.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { SlackSender } from "../../../../plugins/slack-replies/api.mjs";
+const payload = { text: "test", blocks: [{ type: "section", text: { type: "plain_text", text: "hello" } }] };
+test("successful receipts survive retries and later versions update the same message", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-send-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  const sender = new SlackSender({
+    stateDir: dir,
+    channelId: "C12345678",
+    api: async (method, data) => {
+      calls.push({ method, data });
+      return { ok: true, ts: "1797500000.123456" };
+    },
+  });
+  const a = await sender.send("notice-1", payload);
+  assert.equal(await sender.send("notice-1", payload), a);
+  assert.equal(calls.length, 1);
+  await sender.send("notice-1", { ...payload, text: "updated" });
+  assert.equal(calls[1].method, "chat.update");
+  assert.equal(calls[1].data.ts, "1797500000.123456");
+});
+test("unknown sends are read back by their original metadata before any duplicate post", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-unknown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let posted;
+  let posts = 0;
+  const api = async (method, data) => {
+    if (method === "chat.postMessage") {
+      posts++;
+      posted = data;
+      throw Error("network");
+    }
+    if (method === "conversations.history")
+      return { messages: [{ ts: "1797500001.123456", metadata: posted.metadata }] };
+    throw Error(method);
+  };
+  await assert.rejects(() => new SlackSender({ stateDir: dir, channelId: "C12345678", api }).send("notice-2", payload));
+  const ref = await new SlackSender({ stateDir: dir, channelId: "C12345678", api }).send("notice-2", payload);
+  assert.match(ref, /1797500001/);
+  assert.equal(posts, 1);
+});
+test("long A2UI cards paginate all blocks without exceeding Slack limits", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-pages-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pages = [];
+  const s = new SlackSender({
+    stateDir: dir,
+    channelId: "C12345678",
+    api: async (m, d) => {
+      pages.push(d);
+      return { ts: `1797500000.${String(pages.length).padStart(6, "0")}` };
+    },
+  });
+  await s.send("notice-3", {
+    text: "long",
+    blocks: Array.from({ length: 95 }, (_, i) => ({ type: "section", text: { type: "plain_text", text: String(i) } })),
+  });
+  assert.ok(pages.every((p) => p.blocks.length <= 50));
+  assert.equal(pages.flatMap((p) => p.blocks).length, 95);
+});
