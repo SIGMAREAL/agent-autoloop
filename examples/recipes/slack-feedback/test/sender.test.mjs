@@ -94,3 +94,21 @@ test("metadata on another author's message cannot confirm this bot's send", asyn
   assert.match(ref, /999999/);
   assert.doesNotMatch(ref, /111111/);
 });
+
+test("Slack read methods receive form parameters while rich message writes retain JSON", async () => {
+  const { slackApi } = await import("../../../../plugins/slack-replies/api.mjs");
+  const api = slackApi("xoxb-" + "test".repeat(8), async (url, options) => {
+    if (url.endsWith("conversations.history")) {
+      assert.match(options.headers["content-type"], /application\/x-www-form-urlencoded/);
+      const form = new URLSearchParams(options.body);
+      assert.equal(form.get("channel"), "C12345678");
+      assert.equal(form.get("include_all_metadata"), "true");
+    } else {
+      assert.match(options.headers["content-type"], /application\/json/);
+      assert.deepEqual(JSON.parse(options.body).blocks, payload.blocks);
+    }
+    return Response.json({ ok: true });
+  });
+  await api("conversations.history", { channel: "C12345678", include_all_metadata: true });
+  await api("chat.postMessage", payload);
+});

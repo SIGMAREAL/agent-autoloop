@@ -10,10 +10,21 @@ export function slackApi(token, fetchImpl = fetch) {
   if (typeof token !== "string" || !token.startsWith("xoxb-")) throw Error("slack_bot_token_required");
   return async (method, data = {}) => {
     if (!/^[a-zA-Z]+\.[a-zA-Z]+$/.test(method)) throw Error("invalid_slack_method");
+    const json = ["chat.postMessage", "chat.update"].includes(method);
+    const body = json
+      ? JSON.stringify(data)
+      : new URLSearchParams(
+          Object.entries(data)
+            .filter(([, v]) => v !== undefined && v !== null)
+            .map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)]),
+        ).toString();
     const response = await fetchImpl(`https://slack.com/api/${method}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify(data),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": json ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
+      },
+      body,
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
