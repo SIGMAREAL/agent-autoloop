@@ -43,7 +43,10 @@ function pages(payload) {
   return result.length ? result : [payload];
 }
 export class SlackSender {
-  constructor({ stateDir, channelId, api }) {
+  constructor({ stateDir, channelId, botUserId, botId, api }) {
+    if (!/^U[A-Z0-9]{7,}$/.test(botUserId || "")) throw Error("slack_bot_identity_required");
+    this.botUserId = botUserId;
+    this.botId = botId;
     if (!/^[CG][A-Z0-9]{7,}$/.test(channelId)) throw Error("invalid_slack_channel");
     this.channel = channelId;
     this.api = api;
@@ -53,8 +56,11 @@ export class SlackSender {
   async send(key, payload, ref = null) {
     const marker = hash(key),
       file = join(this.dir, marker + ".json");
-    let state = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { channel: this.channel, parts: [] };
-    if (state.channel !== this.channel) throw Error("slack_receipt_channel_mismatch");
+    let state = existsSync(file)
+      ? JSON.parse(readFileSync(file, "utf8"))
+      : { channel: this.channel, botUserId: this.botUserId, parts: [] };
+    if (state.channel !== this.channel || state.botUserId !== this.botUserId)
+      throw Error("slack_receipt_identity_mismatch");
     if (ref && !state.parts.length) {
       const [channel, ...ids] = ref.split(":");
       if (channel !== this.channel || !ids.length || ids.some((ts) => !/^\d+\.\d+$/.test(ts)))
@@ -84,6 +90,7 @@ export class SlackSender {
           });
           found = history.messages?.find(
             (m) =>
+              (m.user === this.botUserId || (!m.user && this.botId && m.bot_id === this.botId)) &&
               m.metadata?.event_type === "autoloop_reply" &&
               m.metadata.event_payload?.key === marker &&
               m.metadata.event_payload?.part === i,

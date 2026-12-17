@@ -24,10 +24,16 @@ type Context = {
 export default async function channel({ options, hub, signal, log }: Context) {
   const c = privateConfig(String(options.config)),
     credentials = privateConfig(c.slack.credentialsFile);
+  const api = slackApi(credentials.SLACK_BOT_TOKEN);
+  const identity = await api("auth.test");
+  if (identity.team_id !== c.slack.teamId || identity.user_id !== c.slack.botUserId)
+    throw Error("slack_identity_mismatch");
   const sender = new SlackSender({
     stateDir: c.stateDir,
     channelId: c.slack.channelId,
-    api: slackApi(credentials.SLACK_BOT_TOKEN),
+    botUserId: identity.user_id,
+    botId: identity.bot_id,
+    api,
   });
   while (!signal.aborted) {
     const { card } = await hub.nextCard(50);

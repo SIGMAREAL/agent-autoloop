@@ -21,10 +21,16 @@ const release = acquireLock(config.stateDir),
   inbox = new Inbox(config.stateDir, config.allowedConversations);
 const incoming = join(config.stateDir, "incoming");
 mkdirSync(incoming, { recursive: true, mode: 0o700 });
-const api = slackApi(credentials.SLACK_BOT_TOKEN),
-  sender = new SlackSender({ stateDir: config.stateDir, channelId: slack.channelId, api });
+const api = slackApi(credentials.SLACK_BOT_TOKEN);
 const identity = await api("auth.test");
 if (identity.team_id !== slack.teamId || identity.user_id !== slack.botUserId) throw Error("slack_identity_mismatch");
+const sender = new SlackSender({
+  stateDir: config.stateDir,
+  channelId: slack.channelId,
+  botUserId: identity.user_id,
+  botId: identity.bot_id,
+  api,
+});
 const source = { teamId: slack.teamId, channelIds: [slack.channelId], botUserId: slack.botUserId };
 const known = (id) => {
   try {

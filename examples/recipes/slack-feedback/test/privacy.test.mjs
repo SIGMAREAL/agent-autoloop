@@ -35,4 +35,11 @@ test("Slack transport data never enters an Issue body", async (t) => {
     "U12345678",
   ])
     await assert.rejects(() => tools.createIssue({ deliveryId: id, title: "example", body }), /private_data_in_issue/);
+  const ordinary = new FeedbackTools(inbox, { repo: "example/app", github: async () => ({ number: 12 }) });
+  const created = await ordinary.createIssue({
+    deliveryId: id,
+    title: "BACKGROUND GENERATION TIMESTAMP",
+    body: "Background generation timestamp handling fails.",
+  });
+  assert.equal(created.issueNumber, 12);
 });
