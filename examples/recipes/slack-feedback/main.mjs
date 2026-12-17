@@ -1,5 +1,5 @@
 import { App, LogLevel } from "@slack/bolt";
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
+import { writeFileSync, renameSync, mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Inbox, dispatchOne } from "../feishu-feedback/ai/intake.mjs";
 import { notifyOne } from "../feishu-feedback/ai/notifications.mjs";
@@ -7,6 +7,7 @@ import { acquireLock } from "../feishu-feedback/src/runtime.mjs";
 import { renderSlackA2ui } from "@agent-autoloop/feishu-a2ui";
 import { privateConfig, slackApi, SlackSender } from "../../../plugins/slack-replies/api.mjs";
 import { normalizeMessage, downloadAttachments, conversationId } from "./relay.mjs";
+import { nextIncoming } from "./queue.mjs";
 process.umask(0o077);
 const config = privateConfig(process.argv[process.argv.indexOf("--config") + 1]);
 const slack = config.slack,
@@ -59,17 +60,13 @@ const tick = async () => {
   if (busy) return;
   busy = true;
   try {
-    const file = readdirSync(incoming)
-      .filter((x) => /^[a-f0-9]{64}\.json$/.test(x))
-      .sort()[0];
-    if (file) {
-      const path = join(incoming, file),
-        raw = JSON.parse(readFileSync(path, "utf8"));
+    const raw = nextIncoming(incoming);
+    if (raw) {
       if (!known(raw.normalized.deliveryId)) {
         raw.normalized.attachments = await downloadAttachments(raw.files, credentials.SLACK_BOT_TOKEN);
         inbox.accept(raw.normalized);
       }
-      unlinkSync(path);
+      unlinkSync(raw.path);
     }
     if (Date.now() >= retryAt)
       try {
