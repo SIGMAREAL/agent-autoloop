@@ -273,3 +273,5 @@ Apple M5 Pro、24 GB、Node 24.21.0。写入逐条提交，事务落盘后才应
 </details>
 
 [MIT License](LICENSE)
+
+[Slack 双向机器人](examples/recipes/slack-feedback/README.md)：复用 Codex 反馈处理、只读运营查询和 A2UI 结果卡片。

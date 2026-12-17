@@ -16,3 +16,7 @@ export function pullRequestNotice(pr: {
 }): any;
 export function issueCreatedView(repository: string, issue: any): any;
 export function issueResultView(result: any): any;
+
+export function renderSlackA2ui(
+  view: unknown,
+): Promise<{ text: string; blocks: any[]; unfurl_links: boolean; unfurl_media: boolean }>;

@@ -9,7 +9,7 @@ export function verifyDecisions(config, contextPath) {
   if (!path.startsWith(realpathSync(config.contextRoot) + sep)) throw new Error("invalid_context_path");
   const context = JSON.parse(readFileSync(path, "utf8"));
   const ids = (context.events || [])
-    .filter((event) => event.type === "feishu.feedback")
+    .filter((event) => event.type === (config.eventType || "feishu.feedback"))
     .map((event) => JSON.parse(event.detail).deliveryId);
   if (!ids.length) return { partialResults: [] };
   const db = new DatabaseSync(join(config.stateDir, "feedback.sqlite"), {
