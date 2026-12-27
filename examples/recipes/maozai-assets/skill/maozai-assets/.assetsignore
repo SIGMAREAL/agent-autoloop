@@ -1,0 +1,6 @@
+*
+!SKILL.md
+!scripts/
+!scripts/cli.mjs
+!agents/
+!agents/openai.yaml

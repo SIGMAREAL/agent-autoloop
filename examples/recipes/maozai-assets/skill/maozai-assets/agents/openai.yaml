@@ -1,0 +1,4 @@
+interface:
+  display_name: "猫在素材库"
+  short_description: "在飞书绑定本机，检索和下载猫在团队素材，按需新增文件"
+  default_prompt: "用 $maozai-assets 帮我配置猫在素材库，查找 Logo 并确认可以读取。"

@@ -6,3 +6,11 @@ preview_urls = false
 [[r2_buckets]]
 binding = "ASSETS"
 bucket_name = "maozai-assets-private"
+
+[[r2_buckets]]
+binding = "ACCESS"
+bucket_name = "maozai-assets-access"
+
+[assets]
+directory = "./skill/maozai-assets"
+binding = "SKILL"

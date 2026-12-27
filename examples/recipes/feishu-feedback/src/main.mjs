@@ -42,6 +42,14 @@ try {
     if (forward) forwardPrivate = createForwarder(direct.target, { signal: shutdown.signal });
   }
   const databasePath = join(config.stateDir, "relay.sqlite");
+  const enrollment = config.assetSetup;
+  let setupApi, publish;
+  if (enrollment && !connectOnly) {
+    if (config.chatIds.length !== 1 || config.chatIds[0] !== enrollment.chatId)
+      throw Error("asset_setup_chat_mismatch");
+    setupApi = await import("./asset-setup.mjs");
+    publish = setupApi.publisher(enrollment.keyFile, shutdown.signal);
+  }
   if (statusOnly) {
     log("queue_status", {
       allowedChats: config.chatIds.length,
@@ -104,12 +112,26 @@ try {
     onError: () => log("websocket_failed"),
   });
   const store = connectOnly ? null : new Store(databasePath);
+  const setup =
+    store && publish
+      ? new setupApi.AssetSetup({
+          db: store.db,
+          chat: enrollment.chatId,
+          publish,
+          members: () => setupApi.groupMembers(client, enrollment.chatId),
+          reply: (...args) => setupApi.setupReply(client, ...args),
+        })
+      : null;
+  const sync = () => setup.refresh().catch(() => log("asset_membership_sync_failed"));
+  const refresh = setup ? setInterval(sync, 900000) : null;
+  if (setup) void sync();
   const bot = store
     ? new Relay({
         store,
         allowedChats: config.chatIds,
         directUser: direct?.directUser,
         io: {
+          setup,
           download: createMediaReader(client, { signal: shutdown.signal }),
           forward: forwardPrivate
             ? (envelope) => (envelope.source.conversationId === privateHash ? forwardPrivate : forward)(envelope)
@@ -163,9 +185,11 @@ try {
     if (stopping) return;
     stopping = true;
     if (timer) clearInterval(timer);
+    if (refresh) clearInterval(refresh);
     shutdown.abort();
     ws.close({ force: true });
     await current;
+    await setup?.pending;
     store?.close();
     release();
     log("stopped");

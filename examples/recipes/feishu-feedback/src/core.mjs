@@ -110,6 +110,9 @@ export class Relay {
       m.content.length > 100_000
     )
       return false;
+    // Retain an authenticated sender only while processing a device command. It never enters an AI envelope.
+    if (this.io.setup?.command(m))
+      return this.store.receive({ ...m, deviceSender: event.sender.sender_id?.open_id || null });
     // Bind private routing to the authenticated sender, never to message content.
     return this.store.receive(m.chat_type === "p2p" ? { ...m, chat_id: this.directUser } : m);
   }
@@ -126,6 +129,11 @@ export class Relay {
         ) {
           this.store.status(pending.id, "withheld");
           return { status: "withheld" };
+        }
+        if (this.io.setup?.command(m)) {
+          const handled = await this.io.setup.handle(m, m.deviceSender);
+          this.store.complete(pending.id);
+          return { status: handled || "asset_setup_withheld" };
         }
         let content;
         try {

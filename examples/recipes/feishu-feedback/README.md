@@ -3,7 +3,7 @@
 群内问题可由 Codex 直接回答，答案通过框架原生 notice FYI 回执显示为卡片；配置见
 [AI 侧说明](ai/README.md)与[只发送回复通道](../../../plugins/feishu-replies/README.md)。
 
-应用机器人只接收、保存和转发授权群的消息与附件。独立的 [AI 接收端](ai/README.md) 通过 Autoloop
+应用机器人接收、保存和转发授权群的消息与附件。启用[素材库自助配置](../maozai-assets/README.md)后，安装指引和设备绑定由接收端核验并直接回卡片，凭据不进入 AI。独立的 [AI 接收端](ai/README.md) 通过 Autoloop
 调用 Codex 判断、查重和创建指定仓库的 Issue，成功后发送原群卡片。转发端没有模型、OpenClaw 或 GitHub 依赖。
 
 可选读取群里分享的飞书文档、知识库和妙记；AI 可总结、追问，或拆成多个独立查重的 Issue。

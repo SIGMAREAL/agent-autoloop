@@ -2,12 +2,41 @@ const headers = { "cache-control": "private, no-store", "x-content-type-options"
 const reply = (body, status = 200) => Response.json(body, { status, headers });
 const project = (o) => ({ path: o.key, size: o.size, sha256: o.customMetadata?.sha256 });
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+const unauthorized = () => reply({ error: "unauthorized" }, 401);
 async function handle(request, env) {
-  const token = /^Bearer (ma_[a-zA-Z0-9_-]{43})$/.exec(request.headers.get("authorization") || "")?.[1];
-  if (!token || !env.KEYS) return reply({ error: "unauthorized" }, 401);
-  const actor = JSON.parse(env.KEYS)[hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)))];
-  if (!actor) return reply({ error: "unauthorized" }, 401);
+  const token = /^Bearer ((?:m[ab]_|md_\d{10}_)[a-zA-Z0-9_-]{43})$/.exec(
+    request.headers.get("authorization") || "",
+  )?.[1];
+  if (!token) return unauthorized();
   const { pathname, searchParams: q } = new URL(request.url);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  if (pathname === "/v1/devices") {
+    if (request.method !== "PUT" || !token.startsWith("mb_") || hex(digest) !== env.BINDER_HASH) return unauthorized();
+    const { devices } = await request.json();
+    if (
+      !Array.isArray(devices) ||
+      devices.length > 2000 ||
+      devices.some((id) => typeof id !== "string" || !/^\d{10}\.[\w-]{43}$/.test(id))
+    )
+      return reply({ error: "invalid_devices" }, 400);
+    // No Feishu identities or recoverable credentials are stored in the cloud.
+    await env.ACCESS.put("devices.json", JSON.stringify({ devices, expires: Date.now() + 86400000 }));
+    return reply({ active: devices.length });
+  }
+  let actor;
+  if (token.startsWith("md_") && env.ACCESS) {
+    const id =
+      token.slice(3, 13) +
+      "." +
+      btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replace(/=+$/, "");
+    const grants = await (await env.ACCESS.get("devices.json"))?.json();
+    if (grants?.expires > Date.now() && grants.devices.includes(id)) actor = "device:" + hex(digest).slice(0, 16);
+  } else if (token.startsWith("ma_") && env.KEYS) actor = JSON.parse(env.KEYS)[hex(digest)];
+  if (!actor) return unauthorized();
+  if (pathname === "/v1/status" && request.method === "GET") return reply({ configured: true });
   if (pathname === "/v1/assets" && request.method === "GET") {
     const page = await env.ASSETS.list({
       prefix: q.get("prefix") || "",
