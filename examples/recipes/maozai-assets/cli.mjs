@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Keep existing CLI callers and MCP imports on the same implementation as the installable Skill.
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
