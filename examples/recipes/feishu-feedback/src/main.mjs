@@ -1,4 +1,5 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { Relay, Store } from "./core.mjs";
@@ -27,6 +28,19 @@ try {
   const shutdown = new AbortController();
   const forward =
     connectOnly || statusOnly || operatorCommand ? null : createForwarder(config.target, { signal: shutdown.signal });
+  let direct, forwardPrivate, privateHash;
+  if (config.directConfig && !connectOnly) {
+    direct = loadConfig(config.directConfig, { connectOnly: true });
+    if (
+      direct.appId !== config.appId ||
+      direct.chatIds.length ||
+      !/^ou_[a-zA-Z0-9_]+$/.test(direct.directUser || "") ||
+      direct.target?.url === config.target?.url
+    )
+      throw Error("invalid_direct_config");
+    privateHash = createHash("sha256").update(direct.directUser).digest("hex");
+    if (forward) forwardPrivate = createForwarder(direct.target, { signal: shutdown.signal });
+  }
   const databasePath = join(config.stateDir, "relay.sqlite");
   if (statusOnly) {
     log("queue_status", {
@@ -94,9 +108,12 @@ try {
     ? new Relay({
         store,
         allowedChats: config.chatIds,
+        directUser: direct?.directUser,
         io: {
           download: createMediaReader(client, { signal: shutdown.signal }),
-          forward,
+          forward: forwardPrivate
+            ? (envelope) => (envelope.source.conversationId === privateHash ? forwardPrivate : forward)(envelope)
+            : forward,
         },
       })
     : null;
@@ -140,7 +157,7 @@ try {
           .finally(() => {
             current = null;
           });
-      }, 1000)
+      }, 180)
     : null;
   const stop = async () => {
     if (stopping) return;

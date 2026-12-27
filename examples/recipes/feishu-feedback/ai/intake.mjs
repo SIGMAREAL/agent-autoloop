@@ -563,7 +563,7 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
       id: row.deliveryId,
       type: "feishu.feedback",
       subject: row.envelope.source.conversationId,
-      summary: "飞书群反馈，等待 AI 判断",
+      summary: "飞书反馈，等待 AI 判断",
       detail: JSON.stringify({ deliveryId: row.deliveryId }),
     }),
     signal: AbortSignal.timeout(10_000),

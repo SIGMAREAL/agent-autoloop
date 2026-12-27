@@ -47,6 +47,7 @@ if (config.cardNotifications?.enabled) {
     program: config.cardNotifications.program,
     profile: config.cardNotifications.profile,
     chatIds: relay.chatIds,
+    directUser: relay.directUser,
   });
   renderView = (view) => {
     const avatars = new Avatars({
@@ -92,7 +93,7 @@ const timer = setInterval(async () => {
   } finally {
     busy = false;
   }
-}, 1000);
+}, 220);
 async function stop() {
   clearInterval(timer);
   server.closeAllConnections();

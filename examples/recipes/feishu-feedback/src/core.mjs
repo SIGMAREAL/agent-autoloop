@@ -86,25 +86,32 @@ export class Store {
   }
 }
 export class Relay {
-  constructor({ store, allowedChats, io }) {
+  constructor({ store, allowedChats, directUser, io }) {
     if (!allowedChats.length) throw new Error("chat_allowlist_required");
     Object.assign(this, { store, allowedChats: new Set(allowedChats), io });
+    this.directUser = directUser;
     this.allowedConversations = new Set(allowedChats.map(hash));
+    if (directUser) this.allowedConversations.add(hash(directUser));
     this.running = false;
   }
   receive(event) {
     const m = event?.message;
     if (
       !m ||
-      m.chat_type !== "group" ||
-      !this.allowedChats.has(m.chat_id) ||
+      !(m.chat_type === "group"
+        ? this.allowedChats.has(m.chat_id)
+        : m.chat_type === "p2p" &&
+          this.directUser &&
+          event.sender?.sender_id?.open_id === this.directUser &&
+          /^oc_[\w]+$/.test(m.chat_id)) ||
       event.sender?.sender_type !== "user" ||
       typeof m.message_id !== "string" ||
       typeof m.content !== "string" ||
       m.content.length > 100_000
     )
       return false;
-    return this.store.receive(m);
+    // Bind private routing to the authenticated sender, never to message content.
+    return this.store.receive(m.chat_type === "p2p" ? { ...m, chat_id: this.directUser } : m);
   }
   async tick() {
     if (this.running) return { status: "busy" };
@@ -114,7 +121,9 @@ export class Relay {
       const pending = row ? null : this.store.uncached();
       if (pending) {
         const m = JSON.parse(pending.payload);
-        if (!this.allowedChats.has(m.chat_id)) {
+        if (
+          m.chat_type === "p2p" ? !this.directUser || m.chat_id !== this.directUser : !this.allowedChats.has(m.chat_id)
+        ) {
           this.store.status(pending.id, "withheld");
           return { status: "withheld" };
         }

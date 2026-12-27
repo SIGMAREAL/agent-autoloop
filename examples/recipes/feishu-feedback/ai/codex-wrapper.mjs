@@ -22,6 +22,7 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.tool_timeout_sec": 180,
     "mcp_servers.feedback.enabled_tools": [
       "read_context",
+      ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
       "read_feedback",
       ...(config.media?.ffmpegProgram ? ["read_video_frames"] : []),
       "find_issues",
@@ -35,6 +36,7 @@ if (args[0] === "exec") {
       "record_decision",
     ],
     // Issue writes and optional local task planning have explicit operator authorization.
+    ...(config.assets ? { "mcp_servers.feedback.tools.save_asset.approval_mode": "approve" } : {}),
     "mcp_servers.feedback.tools.create_issue.approval_mode": "approve",
     "mcp_servers.feedback.tools.record_decision.approval_mode": "approve",
     ...(config.multiIssue ? { "mcp_servers.feedback.tools.plan_actions.approval_mode": "approve" } : {}),

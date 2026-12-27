@@ -26,7 +26,12 @@ function run(program, args, input) {
   });
 }
 
-export function createCardSender({ program, profile, chatIds }, execute = run) {
+export function createCardSender({ program, profile, chatIds, directUser }, execute = run) {
+  if (directUser) {
+    if (!/^ou_[a-zA-Z0-9_]+$/.test(directUser) || !Array.isArray(chatIds) || chatIds.length)
+      throw Error("invalid_card_config");
+    chatIds = [directUser];
+  }
   if (!program || !/^[\w-]+$/.test(profile || "") || !Array.isArray(chatIds) || !chatIds.length)
     throw new Error("invalid_card_config");
   const destinations = new Map(chatIds.map((id) => [createHash("sha256").update(id).digest("hex"), id]));
@@ -42,7 +47,7 @@ export function createCardSender({ program, profile, chatIds }, execute = run) {
         profile,
         "--as",
         "bot",
-        "--chat-id",
+        directUser ? "--user-id" : "--chat-id",
         chatId,
         "--msg-type",
         "interactive",

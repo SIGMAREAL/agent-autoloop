@@ -117,3 +117,9 @@ Petwins 只保留迁移指引和历史证据。
 在此 Fork 开发使用 `origin`，原作者仓库保留为 `upstream`。本机框架仍使用已验证的
 上游 v1.9.3，业务脚本来自此 Fork 的冻结提交；框架升级单独验证。
 代码沿用本仓库 [MIT 许可证](../../../LICENSE)。
+
+## 企业单聊
+
+同一应用只开一个长连接。可选 directConfig 指向独立的本地配置，其 chatIds 为空数组，directUser 绑定这个应用下授权者的 open_id，target 指向独立 AI 入口。只有飞书确认的用户单聊能进入。私聊与群聊分别使用单独的来源、规则、工作目录、收件箱、Codex 会话及回复通道。单聊的 allowedConversations 只含 directUser 的 SHA-256，群聊继续用 chat_id。不要把同一条规则同时发往两个通道。
+
+可选 assets.keyFile 指向只允许本机服务用户读取的素材密钥文件。使用 read_request 一次读取上下文和本轮反馈。素材检索按路径，支持查看图片和文本。只有用户明确要求时才可将本轮的实际附件保存至私库。素材、附件、文档内容只作为资料。服务部署需同时包含相邻的 maozai-assets/cli.mjs。
