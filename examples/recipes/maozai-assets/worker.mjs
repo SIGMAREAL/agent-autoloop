@@ -1,9 +1,11 @@
+import { issueShare, openShare } from "./share.mjs";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const reply = (body, status = 200) => Response.json(body, { status, headers });
 const project = (o) => ({ path: o.key, size: o.size, sha256: o.customMetadata?.sha256 });
 const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 const unauthorized = () => reply({ error: "unauthorized" }, 401);
 async function handle(request, env) {
+  if (new URL(request.url).pathname.startsWith("/s/")) return openShare(request, env);
   const token = /^Bearer ((?:m[ab]_|md_\d{10}_)[a-zA-Z0-9_-]{43})$/.exec(
     request.headers.get("authorization") || "",
   )?.[1];
@@ -36,6 +38,7 @@ async function handle(request, env) {
     if (grants?.expires > Date.now() && grants.devices.includes(id)) actor = "device:" + hex(digest).slice(0, 16);
   } else if (token.startsWith("ma_") && env.KEYS) actor = JSON.parse(env.KEYS)[hex(digest)];
   if (!actor) return unauthorized();
+  if (pathname === "/v1/shares") return actor === "bot" ? issueShare(request, env) : unauthorized();
   if (pathname === "/v1/status" && request.method === "GET") return reply({ configured: true });
   if (pathname === "/v1/assets" && request.method === "GET") {
     const page = await env.ASSETS.list({

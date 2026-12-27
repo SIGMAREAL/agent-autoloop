@@ -13,6 +13,7 @@ if (args[0] === "exec") {
   // Auth remains in the user's own Codex home; unrelated configuration/tools are not loaded.
   const options = {
     model: config.model,
+    ...(config.modelCatalog ? { model_catalog_json: config.modelCatalog } : {}),
     model_reasoning_effort: config.effort,
     sandbox_mode: "read-only",
     approval_policy: "never",
@@ -25,6 +26,7 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.enabled_tools": [
       "read_context",
       ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
+      ...(config.assets?.history ? ["search_chat_history", "save_history_assets"] : []),
       "read_feedback",
       ...(config.media?.ffmpegProgram ? ["read_video_frames"] : []),
       "find_issues",
@@ -39,6 +41,8 @@ if (args[0] === "exec") {
     ],
     // Issue writes and optional local task planning have explicit operator authorization.
     ...(config.assets ? { "mcp_servers.feedback.tools.save_asset.approval_mode": "approve" } : {}),
+    ...(config.assets ? { "mcp_servers.feedback.tools.search_assets.approval_mode": "approve" } : {}),
+    ...(config.assets?.history ? { "mcp_servers.feedback.tools.save_history_assets.approval_mode": "approve" } : {}),
     "mcp_servers.feedback.tools.create_issue.approval_mode": "approve",
     "mcp_servers.feedback.tools.record_decision.approval_mode": "approve",
     ...(config.multiIssue ? { "mcp_servers.feedback.tools.plan_actions.approval_mode": "approve" } : {}),
@@ -79,6 +83,8 @@ if (args[0] === "exec") {
   throw new Error("feedback_codex_command_not_allowed");
 }
 const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
+let cleanup,
+  ending = false;
 let pendingLine = "",
   lastMessage = "",
   dropping = false;
@@ -87,10 +93,18 @@ child.stdout.on("data", (part) => {
   writeSync(1, part);
   for (const [index, fragment] of part.split("\n").entries()) {
     if (index) {
-      if (!dropping && pendingLine.includes('"agent_message"')) {
+      if (!dropping && (pendingLine.includes('"agent_message"') || pendingLine.includes('"turn.'))) {
         try {
           const event = JSON.parse(pendingLine);
           if (event.type === "item.completed" && event.item?.type === "agent_message") lastMessage = event.item.text;
+          if (config.fastFinish && event.type === "turn.completed" && lastMessage && args[0] === "exec") {
+            // The CLI may linger after its terminal event. Never interrupt a turn still producing a response.
+            clearTimeout(cleanup);
+            cleanup = setTimeout(() => {
+              ending = child.kill("SIGTERM");
+            }, 2000);
+          }
+          if (event.type === "turn.failed" || event.type === "turn.started") clearTimeout(cleanup);
         } catch {}
       }
       pendingLine = "";
@@ -107,7 +121,9 @@ child.stdout.on("data", (part) => {
 });
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
 child.once("error", () => process.exit(1));
-child.once("close", (code) => {
+child.once("close", (code, signal) => {
+  clearTimeout(cleanup);
+  if (ending && (signal === "SIGTERM" || code === 143)) code = 0;
   if (code === 0 && args[0] === "exec") {
     try {
       const result = verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);

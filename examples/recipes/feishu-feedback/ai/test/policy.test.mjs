@@ -158,3 +158,30 @@ test("a successful model exit is not completion until every feedback has a recor
   assert.match(complete, /done/);
   assert.equal(adapter.read(complete, 0, "").error, undefined);
 });
+
+test("a completed Codex process stuck in cleanup releases the slot and preserves the final reply", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "feedback-exit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = join(dir, "codex"),
+    cfg = join(dir, "cfg.json");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env node
+ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"ok"}}))
+ console.log(JSON.stringify({type:"turn.completed",usage:{}}))
+ setTimeout(()=>process.exit(9),6500)`,
+    { mode: 0o700 },
+  );
+  writeFileSync(cfg, JSON.stringify({ codexProgram: fake, model: "test", effort: "medium", fastFinish: true }));
+  const out = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("../codex-wrapper.mjs", import.meta.url)), "exec", "--json", "task"],
+    {
+      env: { ...process.env, AGENT_AUTOLOOP_CONTEXT: "", PETWINS_FEEDBACK_AI_CONFIG: cfg },
+      encoding: "utf8",
+      timeout: 12000,
+    },
+  );
+  assert.match(out, /turn.completed/);
+  assert.match(out, /"text":"ok"/);
+});

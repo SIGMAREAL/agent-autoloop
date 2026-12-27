@@ -1,12 +1,23 @@
+import { assetView, categories } from "./asset-view.mjs";
+import { saveView } from "@agent-autoloop/feishu-a2ui";
 const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 export class AssetTools {
   constructor(inbox, client, current) {
     Object.assign(this, { inbox, client, current });
   }
-  async search({ query, offset }) {
-    const items = await this.client.list(query);
+  async card(items, saved = false) {
+    const grant = await this.client.share(items.map((i) => i.path));
+    const view = assetView(items, grant, saved);
+    return { title: view.title, text: saveView(this.inbox.dir, view) };
+  }
+  async search({ query, offset = 0, share = false, paths }) {
+    const list = await this.client.list(query);
+    const items = paths ? list.filter((i) => paths.includes(i.path)) : list;
+    if (paths && items.length !== new Set(paths).size) throw Error("unknown_asset_path");
     return text({
       total: items.length,
+      categories: categories(items),
+      ...(items.length && share ? { uiCard: await this.card(items) } : {}),
       items: items.slice(offset, offset + 40).map(({ path, size }) => ({ path, size })),
       nextOffset: offset + 40 < items.length ? offset + 40 : null,
     });

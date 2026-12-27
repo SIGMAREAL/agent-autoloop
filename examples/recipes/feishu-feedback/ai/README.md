@@ -294,3 +294,11 @@ node main.mjs --config /private/ai.json --reconcile-routing
 不以本地合成测试代替真实链路证据。不为验证创建用户未授权的公开测试 Issue。
 
 PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次查询生成的官方 A2UI 1.0 文件，存放在本配置 `stateDir/a2ui`；中台只传短引用，由只发送通道校验并渲染，不增加 MCP 工具或任意群发送能力。布局、样式与支持范围见[官方 A2UI 适配说明](../../../../plugins/feishu-replies/README.md#官方-a2ui-与飞书映射)。普通答案同样经过官方 A2UI Text surface，保持原有纯文本内容安全边界。
+
+### 私有素材的历史附件与分享
+
+为已授权的企业会话配置 `assets.keyFile` 和 `assets.history: true`，并复用 `cardNotifications.program`、`profile` 的飞书机器人身份。规则纳入 [素材处理说明](asset-instructions.md)。每次检索均返回全量分类和可分页的文件清单。分享必须由用户提出，卡片只用工具生成的 A2UI 引用。文件链接有效期 24 小时，可被转发，不能当作企业身份验证。
+
+收到当前会话的真实请求后，历史工具才查询飞书。同一发送者的历史附件按当前请求绑定，默认 24 小时，最多 7 天，超过查询范围会标记不完整。上传仅接受本轮搜索得到的引用，最多 10 项，每项最大 100 MB，原文件名保留。同名异内容不覆盖。群提及范围和素材库设备绑定仍由原接收端控制。
+
+后台可用 `modelCatalog` 指向与当前 Codex 版本和模型一致的本机模型目录 JSON。切换模型时同步更新。开启 `fastFinish` 后，收到 Codex 完成事件和最终答复才会收尾，仍检查持久化决策。

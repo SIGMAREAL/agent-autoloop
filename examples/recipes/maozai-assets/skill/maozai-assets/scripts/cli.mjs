@@ -80,6 +80,15 @@ export function client(keyFile, request = fetch) {
     async status() {
       return (await api("status", {})).json();
     },
+    async share(paths) {
+      return (
+        await api(
+          "shares",
+          {},
+          { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths }) },
+        )
+      ).json();
+    },
     async list(query = "", prefix = "") {
       let cursor = "",
         matches = [];
