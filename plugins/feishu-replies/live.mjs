@@ -163,3 +163,23 @@ export class LiveReplies {
     }
   }
 }
+
+// A model controls notice text and keys. Route exclusively by the hub's original authenticated events.
+export function memberSubject(db, card, rule, source) {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT e.subject,e.source,e.type FROM cards c
+    JOIN run_events r ON r.run_id=c.run_id LEFT JOIN events e ON e.id=r.event_id
+    WHERE c.id=? AND c.rule=?`,
+    )
+    .all(card, rule);
+  const [event] = rows;
+  if (
+    rows.length !== 1 ||
+    event.source !== source ||
+    event.type !== "feishu.feedback" ||
+    !/^[a-f0-9]{64}$/.test(event.subject)
+  )
+    throw Error("unbound_member_reply");
+  return event.subject;
+}

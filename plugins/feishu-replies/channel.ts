@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Avatars } from "./avatars.mjs";
-import { LiveReplies, destination } from "./live.mjs";
+import { LiveReplies, destination, memberSubject } from "./live.mjs";
 import { run } from "./cli.mjs";
 
 type Card = {
@@ -66,13 +68,24 @@ export async function renderReply(
   };
 }
 
-function settings(file: string) {
+function settings(file: string, subject?: string) {
   const config = JSON.parse(readFileSync(file, "utf8"));
   const c = config.cardNotifications;
+  if (subject) {
+    if (!config.members || !config.progress || !/^[a-f0-9]{64}$/.test(subject)) throw Error("invalid_member_reply");
+    config.stateDir = join(config.stateDir, subject);
+    config.allowedConversations = [subject];
+    c.relayConfig = join(config.stateDir, "relay.json");
+  }
   if (!c?.enabled || typeof config.rule !== "string" || !/^[\w-]+$/.test(c.profile || ""))
     throw new Error("reply_config_required");
   const relay = JSON.parse(readFileSync(c.relayConfig, "utf8"));
   const target = destination(relay);
+  if (
+    subject &&
+    (target[0] !== "--user-id" || target[1] === config.members.owner || relay.appId !== config.members.appId)
+  )
+    throw Error("invalid_member_destination");
   const command = c.command ?? [c.program];
   if (!Array.isArray(command) || !command.length || command.some((p) => typeof p !== "string" || !p))
     throw new Error("reply_command_required");
@@ -87,10 +100,9 @@ function settings(file: string) {
   };
 }
 
-// Only output is added here. The existing SDK listener still owns incoming human messages.
-export default async function replies({ hub, options, signal, log }: Context) {
-  const readSettings = () => settings(String(options.config));
-  const initial = JSON.parse(readFileSync(String(options.config), "utf8")).progress ? readSettings() : null;
+function binding(file: string, signal: AbortSignal, progress: boolean, subject?: string) {
+  const readSettings = () => settings(file, subject);
+  const initial = progress ? readSettings() : null;
   const active = () => {
     const c = readSettings();
     if (
@@ -164,19 +176,53 @@ export default async function replies({ hub, options, signal, log }: Context) {
     return id;
   };
   const live = initial ? new LiveReplies(initial.config, initial.target[1]) : null;
+  return { live, active, publish };
+}
+
+// Each DM has its own immutable Feishu destination, A2UI artifacts, and progress cursor.
+export default async function replies({ hub, options, signal, log }: Context) {
+  const file = String(options.config);
+  const root = JSON.parse(readFileSync(file, "utf8"));
+  const db = root.members ? new DatabaseSync(root.progress.hubDb, { readOnly: true }) : null;
+  const bindings = new Map<string, ReturnType<typeof binding>>();
+  function get(subject?: string) {
+    const key = subject ?? "";
+    let b = bindings.get(key);
+    if (!b) {
+      b = binding(file, signal, Boolean(root.progress), subject);
+      bindings.set(key, b);
+    }
+    return b;
+  }
+  if (!db) get();
+  async function progress() {
+    if (db)
+      for (const id of readdirSync(root.stateDir)) {
+        if (/^[a-f0-9]{64}$/.test(id) && !bindings.has(id) && existsSync(join(root.stateDir, id, "relay.json"))) {
+          try {
+            get(id);
+          } catch {
+            log("invalid member progress binding");
+          }
+        }
+      }
+    await Promise.all(
+      [...bindings.values()].map(({ live, publish }) =>
+        live?.tick(publish).catch(() => log("progress update unavailable")),
+      ),
+    );
+  }
   let busy = false,
     current = Promise.resolve();
-  const timer = live
+  const timer = root.progress
     ? setInterval(() => {
-        if (!busy) {
-          busy = true;
-          current = live
-            .tick(publish)
-            .catch(() => log("progress update unavailable"))
-            .finally(() => {
-              busy = false;
-            });
-        }
+        if (busy) return;
+        busy = true;
+        current = progress()
+          .catch(() => log("progress unavailable"))
+          .finally(() => {
+            busy = false;
+          });
       }, 650)
     : null;
   try {
@@ -186,6 +232,8 @@ export default async function replies({ hub, options, signal, log }: Context) {
       await current;
       busy = true;
       try {
+        const subject = db ? memberSubject(db, card.id, root.rule, root.members.source) : undefined;
+        const { active, live, publish } = get(subject);
         const c = active();
         if (card.ref && !card.result) {
           await hub.delivered(card.id, card.version, card.ref);
@@ -222,6 +270,7 @@ export default async function replies({ hub, options, signal, log }: Context) {
   } finally {
     if (timer) clearInterval(timer);
     await current;
-    live?.close();
+    for (const b of bindings.values()) b.live?.close();
+    db?.close();
   }
 }

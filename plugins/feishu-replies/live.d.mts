@@ -5,3 +5,9 @@ export class LiveReplies {
   claim(cardId: number): string | null;
   tick(send: (payload: unknown, ref: string | null, key: string) => Promise<string>): Promise<void>;
 }
+export function memberSubject(
+  db: import("node:sqlite").DatabaseSync,
+  card: number,
+  rule: string,
+  source: string,
+): string;

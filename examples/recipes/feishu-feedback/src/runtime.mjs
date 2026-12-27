@@ -8,11 +8,28 @@ export function messageRoutes(config, direct, createForwarder) {
   const byConversation = new Map(config.chatIds.map((id) => [conversation(id), standard]));
   if (direct) byConversation.set(conversation(direct.directUser), createForwarder(direct.target));
   const mentionOnly = new Map();
+  const urls = new Set([config.target?.url, direct?.target?.url]);
+  const member = config.memberDirect;
+  let sendMember;
+  if (member) {
+    if (
+      !standard ||
+      !direct?.directUser ||
+      !config.appId ||
+      typeof member.tenantKey !== "string" ||
+      !member.tenantKey.trim() ||
+      !member.target?.token ||
+      !/^http:\/\/127\.0\.0\.1:\d+\/feishu$/.test(member.target?.url || "") ||
+      urls.has(member.target.url)
+    )
+      throw Error("invalid_member_route");
+    urls.add(member.target.url);
+    sendMember = createForwarder(member.target);
+  }
   if (config.mentionGroups) {
     const { botOpenId, groups } = config.mentionGroups;
     if (!/^ou_[\w]+$/.test(botOpenId || "") || !Array.isArray(groups) || !standard)
       throw Error("invalid_mention_config");
-    const urls = new Set([config.target.url, direct?.target?.url]);
     for (const { chatId, target } of groups) {
       if (
         !/^oc_[\w]+$/.test(chatId || "") ||
@@ -31,9 +48,10 @@ export function messageRoutes(config, direct, createForwarder) {
     allowedChats: [...config.chatIds, ...mentionOnly.keys()],
     mentionOnly,
     directUser: direct?.directUser,
+    memberTenant: member && { key: member.tenantKey, appId: config.appId },
     forward: standard
       ? (envelope) => {
-          const send = byConversation.get(envelope.source.conversationId);
+          const send = envelope.source.memberUser ? sendMember : byConversation.get(envelope.source.conversationId);
           if (!send) throw Error("unknown_destination");
           return send(envelope);
         }

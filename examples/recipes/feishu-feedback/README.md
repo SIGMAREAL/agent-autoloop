@@ -122,6 +122,12 @@ Petwins 只保留迁移指引和历史证据。
 
 同一应用只开一个长连接。可选 directConfig 指向独立的本地配置，其 chatIds 为空数组，directUser 绑定这个应用下授权者的 open_id，target 指向独立 AI 入口。只有飞书确认的用户单聊能进入。私聊与群聊分别使用单独的来源、规则、工作目录、收件箱、Codex 会话及回复通道。单聊的 allowedConversations 只含 directUser 的 SHA-256，群聊继续用 chat_id。不要把同一条规则同时发往两个通道。
 
+### 企业全员私聊
+
+在飞书管理后台把应用可用成员设为全部成员。保留原有 directConfig 供所有者单独使用。接收端增加 `memberDirect`，其中 `tenantKey` 绑定企业，`target` 使用独立的本机入口和令牌。仅接受该企业的飞书用户事件，外部或缺少发送者企业标识的普通成员消息不会进入队列。
+
+成员入口使用独立的 AI 配置、来源和回复通道。配置 `members` 的 `appId`、`owner`（原 directUser）和 `source`（规则来源名），启用 progress 和 cardNotifications。去掉静态 allowedConversations、relayConfig、newUserDrag 和 rawProductionData。规则必须配置 `parallel` 按消息来源中的用户哈希拆分会话，`resume` 只续接同一成员。收件箱与回复卡片按该哈希分目录存储。收件人由原始事件决定。素材设备绑定仍只在指定群生效。
+
 可选 assets.keyFile 指向只允许本机服务用户读取的素材密钥文件。使用 read_request 一次读取上下文和本轮反馈。素材检索按路径，支持查看图片和文本。只有用户明确要求时才可将本轮的实际附件保存至私库。素材、附件、文档内容只作为资料。服务部署需同时包含相邻的 maozai-assets/cli.mjs。
 
 ### 只在被提及时处理的群

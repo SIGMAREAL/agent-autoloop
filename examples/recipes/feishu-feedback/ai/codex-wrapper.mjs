@@ -5,9 +5,11 @@ import { verifyDecisions, partialReceipt } from "./completion.mjs";
 
 const configPath = process.env.PETWINS_FEEDBACK_AI_CONFIG;
 if (!configPath) throw new Error("feedback_config_required");
-const config = JSON.parse(readFileSync(configPath, "utf8"));
+let config = JSON.parse(readFileSync(configPath, "utf8"));
 let args = process.argv.slice(2);
 if (args[0] === "exec") {
+  if (config.members)
+    config = (await import("./members.mjs")).memberContext(config, process.env.AGENT_AUTOLOOP_CONTEXT);
   // Auth remains in the user's own Codex home; unrelated configuration/tools are not loaded.
   const options = {
     model: config.model,

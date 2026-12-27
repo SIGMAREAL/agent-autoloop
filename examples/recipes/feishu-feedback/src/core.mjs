@@ -86,10 +86,12 @@ export class Store {
   }
 }
 export class Relay {
-  constructor({ store, allowedChats, directUser, mentionOnly = new Map(), io }) {
+  constructor({ store, allowedChats, directUser, memberTenant, mentionOnly = new Map(), io }) {
     if (!allowedChats.length) throw new Error("chat_allowlist_required");
     Object.assign(this, { store, allowedChats: new Set(allowedChats), io });
     this.directUser = directUser;
+    this.memberTenant = memberTenant;
+    this.memberScope = memberTenant && hash(JSON.stringify([memberTenant.appId, memberTenant.key]));
     this.mentionOnly = mentionOnly;
     this.allowedConversations = new Set(allowedChats.map(hash));
     if (directUser) this.allowedConversations.add(hash(directUser));
@@ -105,23 +107,37 @@ export class Relay {
     const m = event?.message;
     if (
       !m ||
-      !(m.chat_type === "group"
-        ? this.acceptsGroup(m)
-        : m.chat_type === "p2p" &&
-          this.directUser &&
-          event.sender?.sender_id?.open_id === this.directUser &&
-          /^oc_[\w]+$/.test(m.chat_id)) ||
       event.sender?.sender_type !== "user" ||
       typeof m.message_id !== "string" ||
       typeof m.content !== "string" ||
       m.content.length > 100_000
     )
       return false;
+    if (m.chat_type === "p2p") {
+      const user = event.sender.sender_id?.open_id;
+      if (!/^ou_\w+$/.test(user || "") || !/^oc_\w+$/.test(m.chat_id)) return false;
+      const tenant = this.memberTenant;
+      if (
+        tenant &&
+        ((event.app_id && event.app_id !== tenant.appId) ||
+          (event.tenant_key && event.tenant_key !== tenant.key) ||
+          (event.sender.tenant_key && event.sender.tenant_key !== tenant.key))
+      )
+        return false;
+      const owner = user === this.directUser;
+      if (!owner && (!tenant || event.sender.tenant_key !== tenant.key)) return false;
+      return this.store.receive({ ...m, chat_id: user, memberScope: owner ? undefined : this.memberScope });
+    }
+    if (m.chat_type !== "group" || !this.acceptsGroup(m)) return false;
     // Retain an authenticated sender only while processing a device command. It never enters an AI envelope.
     if (this.io.setup?.command(m))
       return this.store.receive({ ...m, deviceSender: event.sender.sender_id?.open_id || null });
-    // Bind private routing to the authenticated sender, never to message content.
-    return this.store.receive(m.chat_type === "p2p" ? { ...m, chat_id: this.directUser } : m);
+    return this.store.receive(m);
+  }
+  acceptsMember(user, scope) {
+    return Boolean(
+      this.memberScope && scope === this.memberScope && /^ou_\w+$/.test(user || "") && user !== this.directUser,
+    );
   }
   async tick() {
     if (this.running) return { status: "busy" };
@@ -131,7 +147,12 @@ export class Relay {
       const pending = row ? null : this.store.uncached();
       if (pending) {
         const m = JSON.parse(pending.payload);
-        if (m.chat_type === "p2p" ? !this.directUser || m.chat_id !== this.directUser : !this.acceptsGroup(m)) {
+        const member = m.chat_type === "p2p" && this.acceptsMember(m.chat_id, m.memberScope);
+        if (
+          m.chat_type === "p2p"
+            ? !member && (!this.directUser || m.chat_id !== this.directUser || m.memberScope)
+            : !this.acceptsGroup(m)
+        ) {
           this.store.status(pending.id, "withheld");
           return { status: "withheld" };
         }
@@ -165,6 +186,7 @@ export class Relay {
           source: {
             messageId: m.message_id,
             conversationId: hash(m.chat_id),
+            ...(member ? { memberUser: m.chat_id, memberScope: m.memberScope } : {}),
             rootId: m.root_id || null,
             threadId: m.thread_id || null,
             createdAt: m.create_time || null,
@@ -176,7 +198,12 @@ export class Relay {
       row ??= this.store.next();
       if (!row) return { status: "idle" };
       const envelope = JSON.parse(row.envelope);
-      if (!this.allowedConversations.has(envelope.source.conversationId)) {
+      const { memberUser, memberScope, conversationId } = envelope.source;
+      if (
+        memberUser
+          ? !this.acceptsMember(memberUser, memberScope) || hash(memberUser) !== conversationId
+          : !this.allowedConversations.has(conversationId)
+      ) {
         this.store.status(row.id, "withheld");
         return { status: "withheld" };
       }

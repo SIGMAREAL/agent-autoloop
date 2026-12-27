@@ -1,0 +1,99 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
+import { Inbox, isId } from "./intake.mjs";
+
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+function validate(config) {
+  const m = config.members;
+  if (
+    !/^cli_\w+$/.test(m?.appId || "") ||
+    !/^ou_\w+$/.test(m.owner || "") ||
+    !m.source ||
+    config.allowedConversations?.length ||
+    config.newUserDrag ||
+    config.rawProductionData
+  )
+    throw Error("invalid_member_config");
+}
+function member(config, subject, user) {
+  if (!isId(subject)) throw Error("invalid_member_subject");
+  const stateDir = join(config.stateDir, subject);
+  const relayConfig = join(stateDir, "relay.json");
+  const relay = user ? { appId: config.members.appId, chatIds: [], directUser: user } : read(relayConfig);
+  if (
+    relay.appId !== config.members.appId ||
+    relay.directUser === config.members.owner ||
+    !/^ou_\w+$/.test(relay.directUser || "") ||
+    createHash("sha256").update(relay.directUser).digest("hex") !== subject
+  )
+    throw Error("unauthorized_member");
+  return {
+    relay,
+    config: {
+      ...config,
+      stateDir,
+      allowedConversations: [subject],
+      cardNotifications: { ...config.cardNotifications, relayConfig },
+    },
+  };
+}
+
+// Worker context comes from the trusted dispatcher. No model-selected feedback ID or path chooses an inbox.
+export function memberContext(config, path) {
+  validate(config);
+  if (!path || !realpathSync(path).startsWith(realpathSync(config.contextRoot) + sep))
+    throw Error("invalid_member_context");
+  const { events } = read(path);
+  const subject = events?.[0]?.subject;
+  if (
+    !isId(subject) ||
+    events.some((e) => e.source !== config.members.source || e.type !== "feishu.feedback" || e.subject !== subject)
+  )
+    throw Error("invalid_member_events");
+  return member(config, subject).config;
+}
+
+export class MemberInboxes {
+  constructor(config) {
+    validate(config);
+    this.config = config;
+    this.entries = new Map();
+    mkdirSync(config.stateDir, { recursive: true, mode: 0o700 });
+    for (const id of readdirSync(config.stateDir))
+      if (isId(id) && existsSync(join(config.stateDir, id, "relay.json"))) this.open(id);
+  }
+  open(id, user) {
+    const { relay, config } = member(this.config, id, user);
+    if (this.entries.has(id)) return this.entries.get(id).inbox;
+    const inbox = new Inbox(config.stateDir, config.allowedConversations);
+    inbox.recoverCards();
+    if (user) {
+      const path = config.cardNotifications.relayConfig;
+      writeFileSync(path + ".tmp", JSON.stringify(relay), { mode: 0o600 });
+      renameSync(path + ".tmp", path);
+    }
+    this.entries.set(id, { inbox, config });
+    return inbox;
+  }
+  accept(e) {
+    const { memberUser, conversationId } = e?.source || {};
+    if (!memberUser) throw Error("invalid_member_sender");
+    return this.open(conversationId, memberUser).accept(e);
+  }
+  totals(method) {
+    const totals = {};
+    for (const { inbox } of this.entries.values())
+      for (const [key, value] of Object.entries(inbox[method]())) totals[key] = (totals[key] || 0) + value;
+    return totals;
+  }
+  counts() {
+    return this.totals("counts");
+  }
+  cardCounts() {
+    return this.totals("cardCounts");
+  }
+  close() {
+    for (const { inbox } of this.entries.values()) inbox.close();
+  }
+}
