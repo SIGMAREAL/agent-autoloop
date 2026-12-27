@@ -1,3 +1,4 @@
+import { brandIcon } from "./brand.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -46,19 +47,7 @@ const types = { all: "全部", image: "图片", video: "视频", file: "文件" 
 function Brand() {
   return (
     <div className="brand">
-      <svg width="35" height="35" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect width="36" height="36" rx="10" fill="#2266ef" />
-        <path
-          d="M6.1 18 7 8.6Q7 6.3 9 7.4L15 11Q18 10.4 21 11L27 7.4Q29 6.3 29 8.6L30 18C32 32 4 32 6.1 18Z"
-          fill="white"
-        />
-        <path
-          d="M12.6 17.5v2.7m10.8-2.7v2.7m-7 1.9q1.6 1.6 3.2 0"
-          stroke="#1948a6"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-        />
-      </svg>
+      <img width="35" height="35" alt="" src={brandIcon} />
       猫在素材库
     </div>
   );
@@ -80,7 +69,7 @@ function CopyLink() {
     <div className="copy">
       <Button variant="outline" aria-label="复制分享链接" onClick={copy}>
         {copied ? <CheckIcon size={16} /> : <LinkIcon size={16} />}
-        <span>{copied ? "已复制" : "复制链接"}</span>
+        <span className="copyLabel">{copied ? "已复制" : "复制链接"}</span>
       </Button>
       {manual && (
         <div className="manual">

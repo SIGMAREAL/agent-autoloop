@@ -620,7 +620,7 @@ nav h2 {
     font-size: 16px;
     gap: 7px;
   }
-  .brand svg {
+  .brand img {
     width: 31px;
     height: 31px;
   }
@@ -634,7 +634,7 @@ nav h2 {
   .tz {
     display: inline;
   }
-  .copy button span {
+  .copyLabel {
     display: none;
   }
   .copy > button {
@@ -775,7 +775,7 @@ nav h2 {
   .brand {
     font-size: 14px;
   }
-  .brand svg {
+  .brand img {
     width: 26px;
   }
   .security .tz {

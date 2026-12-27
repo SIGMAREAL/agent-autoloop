@@ -1,3 +1,4 @@
+import { brandIcon } from "./gallery/brand.mjs";
 import { mediaType } from "./gallery/media.mjs";
 // Only a hashed, expiring snapshot is stored. The link cannot list other objects or select arbitrary paths.
 const headers = {
@@ -60,6 +61,7 @@ function page(items, expires, base) {
   return `<!doctype html><html lang="zh-CN" data-mode="light"><head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>猫在素材库 · ${items.length} 项</title>
+  <link rel="icon" href="${brandIcon}" type="image/svg+xml">
   <link rel="stylesheet" href="/gallery.css"><script type="module" src="/gallery.js"></script>
   </head><body><div id="root"><main class="fallback" data-expires="${expires}">
   <h1>猫在素材库 · ${items.length} 项</h1><p>有效至北京时间 ${deadline}</p>
