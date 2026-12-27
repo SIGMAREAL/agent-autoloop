@@ -1,0 +1,117 @@
+"""Production reads use an actual unprivileged login, never SET ROLE on an admin session."""
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+request = OPS_REQUEST
+reader = request['readonlyRole']
+assert re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', reader)
+assert json.loads(Path('/etc/petwins/host-role.json').read_text())['role'] == 'production'
+config = json.loads(Path('/opt/petwins/deploy/release-host.json').read_text())
+api, = json.loads(subprocess.check_output(['docker', 'inspect', config['production']['api']['container']]))
+env = dict(item.split('=', 1) for item in api['Config']['Env'])
+assert api['State']['Running'] and env['PETWINS_BACKEND_ENV'] == 'production'
+dsn = urlsplit(env['DATABASE_URL'])
+postgres, = json.loads(subprocess.check_output(['docker', 'inspect', config['postgresContainer']]))
+assert any(dsn.hostname == n.get('IPAddress') or dsn.hostname in (n.get('Aliases') or [])
+           for n in postgres['NetworkSettings']['Networks'].values())
+
+guard = """
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='25s';
+SET LOCAL lock_timeout='2s';
+DO $ops_guard$ BEGIN
+ IF current_user <> session_user OR current_user <> 'OPS_READER'
+ OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND
+   (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))
+ OR EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=current_user)
+ OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='public' AND c.relkind IN ('r','v','m','p','f') AND
+    (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') OR
+     has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE')))
+ THEN RAISE EXCEPTION 'ops_readonly_role_required'; END IF;
+END $ops_guard$;
+""".replace('OPS_READER', reader)
+
+report = """
+WITH bounds AS (
+ SELECT current_timestamp AS at,OPS_START AS start,OPS_END AS finish
+), cohort AS (
+ SELECT COALESCE(u.merged_into_user_id,u.id) AS id,u.id AS source_id,min(s.created_at) AS created_at
+ FROM public.petwins_users u JOIN public.petwins_creation_sessions s
+ ON s.user_id=u.id OR (s.user_id IS NULL AND EXISTS (
+   SELECT 1 FROM public.petwins_app_devices d WHERE d.device_id=s.device_id AND d.user_id=u.id))
+ LEFT JOIN public.petwins_analytics_user_flags flags ON flags.user_id=u.id CROSS JOIN bounds b
+ WHERE NOT COALESCE(flags.is_test,false) AND s.session_id NOT LIKE 'pet-sync:%'
+   AND s.created_at >= b.start AND s.created_at < b.finish
+ GROUP BY u.id,u.merged_into_user_id
+), sessions AS (
+ SELECT DISTINCT c.id AS user_id,s.session_id,s.local_pet_id,s.device_id,s.pet_name,s.created_at
+ FROM cohort c JOIN public.petwins_creation_sessions s
+ ON s.user_id=c.source_id OR s.user_id=c.id OR (s.user_id IS NULL AND EXISTS (
+   SELECT 1 FROM public.petwins_app_devices d WHERE d.device_id=s.device_id AND d.user_id IN(c.id,c.source_id)))
+ CROSS JOIN bounds b WHERE s.session_id NOT LIKE 'pet-sync:%' AND s.created_at >= b.start AND s.created_at < b.finish
+), intents AS (
+ SELECT user_id,device_id,COALESCE(NULLIF(local_pet_id,''),session_id) AS pet_key,min(created_at) AS created_at
+ FROM sessions GROUP BY 1,2,3
+), user_devices AS (
+ SELECT user_id,device_id FROM sessions WHERE device_id <> ''
+ UNION SELECT c.id,d.device_id FROM cohort c JOIN public.petwins_app_devices d ON d.user_id IN(c.id,c.source_id)
+), devices AS (SELECT DISTINCT device_id FROM user_devices)
+SELECT jsonb_build_object(
+ 'at',b.at,'range',jsonb_build_object('from',b.start,'to',b.finish),
+ 'users',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'createdAt',c.created_at)) FROM cohort c),'[]'::jsonb),
+ 'sessions',COALESCE((SELECT jsonb_agg(jsonb_build_object('userId',s.user_id,'sessionId',s.session_id,'localPetId',s.local_pet_id,'deviceId',s.device_id,'petName',s.pet_name,'createdAt',s.created_at)) FROM sessions s),'[]'::jsonb),
+ 'devices',COALESCE((SELECT jsonb_agg(jsonb_build_object('userId',d.user_id,'deviceId',d.device_id)) FROM user_devices d),'[]'::jsonb),
+ 'dragStats',COALESCE((SELECT jsonb_agg(jsonb_build_object('userId',i.user_id,'deviceId',i.device_id,'petKey',i.pet_key,'count',x.count,'lastAt',x.last_at))
+   FROM intents i LEFT JOIN LATERAL (SELECT count(DISTINCT COALESCE(NULLIF(e.event_id,''),e.id::text)) AS count,max(e.received_at) AS last_at
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=i.device_id AND e.event_type='desktop_pet.drag_released'
+       AND e.received_at > i.created_at AND e.received_at >= b.start AND e.received_at < b.finish) x ON true),'[]'::jsonb),
+ 'identities',COALESCE((SELECT jsonb_agg(jsonb_build_object('deviceId',d.device_id,'osVersion',os.version,'platform',os.platform,'appVersion',app.version,'distribution',channel.distribution,'distributionObservedAt',channel.received_at))
+   FROM devices d
+   LEFT JOIN LATERAL (SELECT e.properties_json #>> '{session,identity,osVersion}' AS version,e.platform
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
+       AND NULLIF(e.properties_json #>> '{session,identity,osVersion}','') IS NOT NULL
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) os ON true
+   LEFT JOIN LATERAL (SELECT e.app_version AS version FROM public.petwins_app_analytics_events e
+     WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish AND COALESCE(e.app_version,'')<>''
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) app ON true
+   LEFT JOIN LATERAL (SELECT COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) AS distribution,e.received_at
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
+       AND COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) IS NOT NULL
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) channel ON true),'[]'::jsonb))
+FROM bounds b
+"""
+
+if request['mode'] == 'report':
+    def timestamp(value, default):
+        if not value:
+            return default
+        assert re.fullmatch(r'\d{4}-\d{2}-\d{2}T[0-9:.]+Z', value)
+        return "'" + value + "'::timestamptz"
+    start = timestamp(request.get('from'), "date_trunc('day',current_timestamp AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'")
+    end = 'LEAST(current_timestamp,' + timestamp(request.get('to'), 'current_timestamp') + ')'
+    sql = report.replace('OPS_START', start).replace('OPS_END', end)
+else:
+    assert request['mode'] == 'sql'
+    value = request['sql']
+    assert isinstance(value, str) and 0 < len(value) <= 20000
+    limit = request['limit']
+    assert type(limit) is int and 1 <= limit <= 1000
+    sql = "SELECT COALESCE(jsonb_agg(to_jsonb(q)),'[]'::jsonb) FROM (SELECT * FROM (\n" + value + '\n) original_query LIMIT ' + str(limit + 1) + ') q'
+
+result = subprocess.run(
+    ['docker', 'exec', '-i', postgres['Id'], 'psql', '-h', '/var/run/postgresql', '-XAtq', '--no-password',
+     '-v', 'ON_ERROR_STOP=1', '-U', reader, '-d', dsn.path[1:], '-c', guard + sql + '; ROLLBACK;'],
+    capture_output=True, timeout=32)
+if result.returncode:
+    error = next((line.strip() for line in result.stderr.decode(errors='replace').splitlines() if 'ERROR:' in line), 'readonly_query_failed')
+    print(json.dumps({'error': error[:500], 'complete': False}))
+else:
+    value = json.loads(result.stdout)
+    if request['mode'] == 'sql':
+        value = {'rows': value[:limit], 'returned': min(len(value), limit), 'complete': len(value) <= limit,
+                 'limit': limit, 'identity': reader, 'readOnly': True}
+    print(json.dumps(value))

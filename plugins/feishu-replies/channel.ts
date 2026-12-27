@@ -96,8 +96,8 @@ export default async function replies({ hub, options, signal, log }: Context) {
       }
       const avatars = new Avatars({ ...c, signal, log });
       const content = JSON.stringify(await renderReply(card, c.rule, c.stateDir, (url) => avatars.resolve(url)));
-      if (card.ref) {
-        if (!/^om_[\w-]+$/.test(card.ref)) throw new Error("reply_message_ref_required");
+      const update = async (ref: string) => {
+        if (!/^om_[\w-]+$/.test(ref)) throw new Error("reply_message_ref_required");
         const patched = JSON.parse(
           await run(
             c.command,
@@ -110,7 +110,7 @@ export default async function replies({ hub, options, signal, log }: Context) {
               "--as",
               "bot",
               "--message-id",
-              card.ref,
+              ref,
               "--data",
               "-",
               "--json",
@@ -120,6 +120,9 @@ export default async function replies({ hub, options, signal, log }: Context) {
           ),
         );
         if (patched.ok !== true || patched.identity !== "bot") throw new Error("reply_update_unconfirmed");
+      };
+      if (card.ref) {
+        await update(card.ref);
         await hub.delivered(card.id, card.version, card.ref);
         continue;
       }
@@ -151,6 +154,9 @@ export default async function replies({ hub, options, signal, log }: Context) {
       if (result.ok !== true || result.identity !== "bot" || typeof ref !== "string" || !/^om_[\w-]+$/.test(ref)) {
         throw new Error("reply_send_unconfirmed");
       }
+      // An earlier send may have succeeded before its hub acknowledgement was lost.
+      // The stable send key can return that old warning, so apply the latest result explicitly.
+      if (card.result) await update(ref);
       await hub.delivered(card.id, card.version, ref);
     } catch (error) {
       const message = String(error).slice(-500);
