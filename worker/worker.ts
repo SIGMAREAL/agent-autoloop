@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { setImmediate as yieldToHub } from "node:timers/promises";
 import path from "node:path";
 import { HubError, type Hub } from "../protocol/client.ts";
 import { HOME } from "../host/home.ts";
@@ -578,10 +579,12 @@ export function createWorker({
 
   /** One round: look at what's in hand, hand in what's ended, come for more. Whether the hub could be reached. */
   async function tick() {
+    // The run directory can disappear even when the active index is empty.
+    if (!statSync(RUNS).isDirectory()) throw new Error("Worker run directory unavailable");
     // Here and not in run: whatever drives the worker comes through here.
     if (now() - tidied >= TIDY_EVERY) {
       tidied = now();
-      tidy(tidied);
+      for (const _ of sweep(tidied)) await yieldToHub();
     }
     await eachEntry(check);
     await eachEntry(settle);
@@ -611,9 +614,12 @@ export function createWorker({
   }
 
   /** Output of finished runs is kept a while for looking into, then goes. */
-  function tidy(moment = now()) {
+  function* sweep(moment: number) {
     candidates = new Set(readdirSync(RUNS));
+    let count = 0;
     for (const id of candidates) {
+      // Large histories share this process with the HTTP listener and reply channels.
+      if (++count % 64 === 0) yield;
       const dir = path.join(RUNS, id);
       try {
         if (statSync(path.join(dir, "entry.json"), { throwIfNoEntry: false })) continue;
@@ -623,6 +629,12 @@ export function createWorker({
       } catch (error) {
         sayOnce(`couldn't clear ${dir}: ${error}`);
       }
+    }
+  }
+
+  function tidy(moment = now()) {
+    for (const _ of sweep(moment)) {
+      // Explicit maintenance is synchronous.
     }
   }
 
