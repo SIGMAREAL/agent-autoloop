@@ -86,20 +86,27 @@ export class Store {
   }
 }
 export class Relay {
-  constructor({ store, allowedChats, directUser, io }) {
+  constructor({ store, allowedChats, directUser, mentionOnly = new Map(), io }) {
     if (!allowedChats.length) throw new Error("chat_allowlist_required");
     Object.assign(this, { store, allowedChats: new Set(allowedChats), io });
     this.directUser = directUser;
+    this.mentionOnly = mentionOnly;
     this.allowedConversations = new Set(allowedChats.map(hash));
     if (directUser) this.allowedConversations.add(hash(directUser));
     this.running = false;
+  }
+  acceptsGroup(m) {
+    if (!this.allowedChats.has(m.chat_id)) return false;
+    const bot = this.mentionOnly.get(m.chat_id);
+    // Use Feishu event metadata, never a display name or markup from the body.
+    return !bot || (Array.isArray(m.mentions) && m.mentions.some((item) => item?.id?.open_id === bot));
   }
   receive(event) {
     const m = event?.message;
     if (
       !m ||
       !(m.chat_type === "group"
-        ? this.allowedChats.has(m.chat_id)
+        ? this.acceptsGroup(m)
         : m.chat_type === "p2p" &&
           this.directUser &&
           event.sender?.sender_id?.open_id === this.directUser &&
@@ -124,9 +131,7 @@ export class Relay {
       const pending = row ? null : this.store.uncached();
       if (pending) {
         const m = JSON.parse(pending.payload);
-        if (
-          m.chat_type === "p2p" ? !this.directUser || m.chat_id !== this.directUser : !this.allowedChats.has(m.chat_id)
-        ) {
+        if (m.chat_type === "p2p" ? !this.directUser || m.chat_id !== this.directUser : !this.acceptsGroup(m)) {
           this.store.status(pending.id, "withheld");
           return { status: "withheld" };
         }

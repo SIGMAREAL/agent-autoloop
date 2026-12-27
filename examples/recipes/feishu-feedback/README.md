@@ -123,3 +123,9 @@ Petwins 只保留迁移指引和历史证据。
 同一应用只开一个长连接。可选 directConfig 指向独立的本地配置，其 chatIds 为空数组，directUser 绑定这个应用下授权者的 open_id，target 指向独立 AI 入口。只有飞书确认的用户单聊能进入。私聊与群聊分别使用单独的来源、规则、工作目录、收件箱、Codex 会话及回复通道。单聊的 allowedConversations 只含 directUser 的 SHA-256，群聊继续用 chat_id。不要把同一条规则同时发往两个通道。
 
 可选 assets.keyFile 指向只允许本机服务用户读取的素材密钥文件。使用 read_request 一次读取上下文和本轮反馈。素材检索按路径，支持查看图片和文本。只有用户明确要求时才可将本轮的实际附件保存至私库。素材、附件、文档内容只作为资料。服务部署需同时包含相邻的 maozai-assets/cli.mjs。
+
+### 只在被提及时处理的群
+
+保持原 chatIds 和 directConfig 不变。需要在其他群仅处理明确提及应用的消息时，在接收端私有配置中增加 mentionGroups。botOpenId 使用此应用在当前企业的机器人 open_id。groups 数组中的每项包含 chatId 和独立 target（url、token）。同一个群只能出现一次，每个新群使用独立接收端、消息数据库、会话工作目录、规则及回复通道。每个回复通道仍绑定单一群，AI 的 allowedConversations 只填该群 ID 的 SHA-256。
+
+接收端在入队、下载附件之前检查飞书事件的 mentions[].id.open_id。普通文本、同名成员、@所有人和其他应用不会触发处理。原群的素材库自助授权仍只认 assetSetup.chatId，额外群的权限通过各自的 AI 配置单独限定。

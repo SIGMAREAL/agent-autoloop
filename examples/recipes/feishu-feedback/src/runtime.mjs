@@ -1,5 +1,45 @@
 import { readFileSync, statSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+
+const conversation = (id) => createHash("sha256").update(id).digest("hex");
+export function messageRoutes(config, direct, createForwarder) {
+  const standard = createForwarder(config.target);
+  const byConversation = new Map(config.chatIds.map((id) => [conversation(id), standard]));
+  if (direct) byConversation.set(conversation(direct.directUser), createForwarder(direct.target));
+  const mentionOnly = new Map();
+  if (config.mentionGroups) {
+    const { botOpenId, groups } = config.mentionGroups;
+    if (!/^ou_[\w]+$/.test(botOpenId || "") || !Array.isArray(groups) || !standard)
+      throw Error("invalid_mention_config");
+    const urls = new Set([config.target.url, direct?.target?.url]);
+    for (const { chatId, target } of groups) {
+      if (
+        !/^oc_[\w]+$/.test(chatId || "") ||
+        byConversation.has(conversation(chatId)) ||
+        !target?.url ||
+        !target.token ||
+        urls.has(target.url)
+      )
+        throw Error("invalid_mention_route");
+      urls.add(target.url);
+      mentionOnly.set(chatId, botOpenId);
+      byConversation.set(conversation(chatId), createForwarder(target));
+    }
+  }
+  return {
+    allowedChats: [...config.chatIds, ...mentionOnly.keys()],
+    mentionOnly,
+    directUser: direct?.directUser,
+    forward: standard
+      ? (envelope) => {
+          const send = byConversation.get(envelope.source.conversationId);
+          if (!send) throw Error("unknown_destination");
+          return send(envelope);
+        }
+      : null,
+  };
+}
 export function loadConfig(path, { connectOnly = false } = {}) {
   if ((statSync(path).mode & 0o077) !== 0) throw new Error("private_config_required");
   const c = JSON.parse(readFileSync(path, "utf8"));
