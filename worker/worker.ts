@@ -204,11 +204,15 @@ export function createWorker({
   };
   mkdirSync(RUNS, { recursive: true, mode: 0o700 });
 
+  // Only this worker creates entries. Rebuild the index on restart and each scheduled history sweep.
+  // Keep the files authoritative for recovery, including partially written or temporarily unreadable entries.
+  let candidates: Set<string> | undefined;
   const entries = () =>
-    readdirSync(RUNS).flatMap((id) => {
+    [...(candidates ??= new Set(readdirSync(RUNS)))].flatMap((id) => {
       try {
         return [JSON.parse(readFileSync(path.join(RUNS, id, "entry.json"), "utf8")) as Entry];
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") candidates?.delete(id);
         return [];
       }
     });
@@ -327,6 +331,7 @@ export function createWorker({
       repairs: 0,
       triedFresh: false,
     };
+    candidates?.add(path.basename(dir));
     // Kept before anything slow: a worker stopped from here on still has the job.
     save(entry);
     try {
@@ -535,6 +540,7 @@ export function createWorker({
       log(`run ${entry.run}: the hub refused its result (${error.status}: ${error.message}); dropped`);
     }
     unlinkSync(path.join(entry.dir, "entry.json"));
+    candidates?.delete(path.basename(entry.dir));
   }
 
   /** Nothing else can tell the owner when the hub is what's gone. */
@@ -606,11 +612,14 @@ export function createWorker({
 
   /** Output of finished runs is kept a while for looking into, then goes. */
   function tidy(moment = now()) {
-    for (const id of readdirSync(RUNS)) {
+    candidates = new Set(readdirSync(RUNS));
+    for (const id of candidates) {
       const dir = path.join(RUNS, id);
       try {
+        if (statSync(path.join(dir, "entry.json"), { throwIfNoEntry: false })) continue;
+        candidates.delete(id);
         const expired = moment - statSync(dir).mtimeMs > KEEP_DAYS * 24 * 3600_000;
-        if (!existsSync(path.join(dir, "entry.json")) && expired) rmSync(dir, { recursive: true, force: true });
+        if (expired) rmSync(dir, { recursive: true, force: true });
       } catch (error) {
         sayOnce(`couldn't clear ${dir}: ${error}`);
       }

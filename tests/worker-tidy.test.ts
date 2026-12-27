@@ -109,3 +109,29 @@ test("a folder that can't be cleared is said and leaves the rest to go", { skip:
     rmSync(stuck, { recursive: true });
   }
 });
+
+test("routine worker heartbeats do not reopen finished history, and restart still rediscovers pending work", async (t) => {
+  const fs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const history = finished("88-1", 1);
+  const marker = join(history, "entry.json");
+  const worker = createWorker({ hub: quiet() as any, name: "w1", wait: 0 });
+  await worker.tick();
+  const reads = t.mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  try {
+    await worker.tick();
+    assert.equal(
+      reads.mock.calls.some((call) => call.arguments[0] === marker),
+      false,
+    );
+    const pending = finished("89-1", 1);
+    writeFileSync(join(pending, "entry.json"), JSON.stringify({ run: 89 }));
+    const again = createWorker({ hub: quiet() as any, name: "w1", wait: 0 });
+    assert.ok(again.entries().some((e) => e.run === 89));
+    rmSync(pending, { recursive: true });
+  } finally {
+    reads.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
