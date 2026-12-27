@@ -4,3 +4,5 @@
 !scripts/cli.mjs
 !agents/
 !agents/openai.yaml
+!gallery.js
+!gallery.css

@@ -11,6 +11,9 @@ bucket_name = "maozai-assets-private"
 binding = "ACCESS"
 bucket_name = "maozai-assets-access"
 
+[build]
+command = "npm run build"
+
 [assets]
-directory = "./skill/maozai-assets"
+directory = "./dist"
 binding = "SKILL"
