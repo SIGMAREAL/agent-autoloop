@@ -10,6 +10,11 @@ const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image"
 function navigation(url) {
   if (
     typeof url === "string" &&
+    /^https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/sheets\/[A-Za-z0-9]{10,128}$/.test(url)
+  )
+    return url;
+  if (
+    typeof url === "string" &&
     /^https:\/\/maozai-assets-api\.zhuyuxiang2xpi\.workers\.dev\/s\/[A-Za-z0-9_-]{43}(?:\/[0-9]{1,5})?$/.test(url)
   )
     return url;

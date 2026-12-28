@@ -213,3 +213,46 @@ test("a retrying upload keeps progress live and never masks the final download c
   assert.equal(assetReceipt(first, new Map([[id, "failed"]]), false), first);
   assert.equal(assetReceipt(second, new Map([[id, "partial"]]), true), second);
 });
+
+test("a confirmed recall cancels the follow-up without losing a different question's reply", async () => {
+  const { withoutRecalled } = await import("../completion.mjs");
+  const { readMessage } = await import("../../../../../worker/contract.ts");
+  const id = "c".repeat(64),
+    other = "a".repeat(64);
+  const msg = (keys) =>
+    "完成\n" +
+    "```agent-autoloop" +
+    "\n" +
+    JSON.stringify({ notice: keys.map((key) => ({ title: "追问", text: "请重发", key, fyi: true })) }) +
+    "\n" +
+    "```";
+  const kept = readMessage(withoutRecalled(msg([id + "-page1", other]), [id, other], new Set([id])));
+  assert.deepEqual(
+    kept.receipt.notice.map((n) => n.key),
+    [other],
+  );
+  assert.equal(readMessage(withoutRecalled(msg([id]), [id], new Set([id]))).outcome, "nothing");
+  assert.equal(withoutRecalled(msg([id]), [id], new Set()), msg([id]));
+});
+
+test("a Feishu lookup outage never cancels an answer, an exact deleted message does", async () => {
+  const { checkRecalls } = await import("../completion.mjs");
+  const ids = [{ id: "d".repeat(64), messageId: "om_test" }];
+  const answer = "已处理";
+  assert.equal(
+    await checkRecalls(answer, ids, {
+      get: async () => {
+        throw Error("offline");
+      },
+    }),
+    answer,
+  );
+  assert.equal(
+    await checkRecalls(answer, ids, { get: async () => ({ message_id: "om_other", deleted: true }) }),
+    answer,
+  );
+  assert.match(
+    await checkRecalls(answer, ids, { get: async () => ({ message_id: "om_test", deleted: true }) }),
+    /已撤回/,
+  );
+});

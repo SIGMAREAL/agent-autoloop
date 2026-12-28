@@ -304,3 +304,9 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 历史附件单次下载最多 180 秒。超时或临时网络错误只重试出错的下载或上传步骤一次，权限不足、同名冲突和校验失败直接报告。启用实时进度后，自动重试期间保留进度卡。保存成功的回执使用独立的去重标识，重复投递只显示一次。专用群中同一个人重复确认同一设备只绑定一次，回执发送失败后可再次确认补发。
 
 后台可用 `modelCatalog` 指向与当前 Codex 版本和模型一致的本机模型目录 JSON。切换模型时同步更新。开启 `fastFinish` 后，收到 Codex 完成事件和最终答复才会收尾，仍检查持久化决策。
+
+### 把原会话的 Excel 附件转成飞书在线表格
+
+在已启用历史附件的会话设置 `sheetImport: true`，把[素材处理说明](asset-instructions.md)中的导入规则加入助手提示，允许按发送者明确要求将本人附件导入原会话。通过 `docs:document.media:upload`、`docs:document:import` 导入，使用 `sheets:spreadsheet:read` 核实新表，使用 `docs:permission.member:create` 和 `docs:permission.member:retrieve` 为原群或私聊本人添加并核对编辑权限。使用应用身份，无个人账号授权或公开分享。
+
+`import_chat_sheet` 只接收当前请求的 `deliveryId` 和 `search_chat_history` 返回的 `ref`，支持单个 20 MiB 以内的 xlsx、xls 和 csv。导入结果和任务票据保存在原会话的私有收件箱，重复请求复用同一张表。创建请求结果不明且没有票据时，先人工核对应用云空间，避免重复创建。若已确认原请求撤回，助手会取消待发的追问。

@@ -1,7 +1,8 @@
 import { readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { verifyDecisions, partialReceipt, assetReceipt } from "./completion.mjs";
+import { historyClient } from "./asset-history.mjs";
+import { verifyDecisions, partialReceipt, assetReceipt, checkRecalls } from "./completion.mjs";
 
 const configPath = process.env.PETWINS_FEEDBACK_AI_CONFIG;
 if (!configPath) throw new Error("feedback_config_required");
@@ -24,6 +25,7 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.startup_timeout_sec": 30,
     "mcp_servers.feedback.tool_timeout_sec": config.assets?.history ? 780 : 180,
     "mcp_servers.feedback.enabled_tools": [
+      ...(config.assets?.history && config.sheetImport ? ["import_chat_sheet"] : []),
       "read_context",
       ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
       ...(config.assets?.history ? ["search_chat_history", "save_history_assets"] : []),
@@ -42,6 +44,9 @@ if (args[0] === "exec") {
     // Issue writes and optional local task planning have explicit operator authorization.
     ...(config.assets ? { "mcp_servers.feedback.tools.save_asset.approval_mode": "approve" } : {}),
     ...(config.assets ? { "mcp_servers.feedback.tools.search_assets.approval_mode": "approve" } : {}),
+    ...(config.assets?.history && config.sheetImport
+      ? { "mcp_servers.feedback.tools.import_chat_sheet.approval_mode": "approve" }
+      : {}),
     ...(config.assets?.history ? { "mcp_servers.feedback.tools.save_history_assets.approval_mode": "approve" } : {}),
     "mcp_servers.feedback.tools.create_issue.approval_mode": "approve",
     "mcp_servers.feedback.tools.record_decision.approval_mode": "approve",
@@ -83,7 +88,8 @@ if (args[0] === "exec") {
   throw new Error("feedback_codex_command_not_allowed");
 }
 const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
-const transfers = new Map();
+const transfers = new Map(),
+  recalled = new Set();
 let cleanup,
   ending = false;
 let pendingLine = "",
@@ -98,6 +104,7 @@ child.stdout.on("data", (part) => {
         !dropping &&
         (pendingLine.includes('"agent_message"') ||
           pendingLine.includes('"turn.') ||
+          pendingLine.includes('"request_recalled"') ||
           pendingLine.includes('"save_history_assets"'))
       ) {
         try {
@@ -119,6 +126,14 @@ child.stdout.on("data", (part) => {
               transfers.set(id, state);
             }
           }
+          if (
+            event.type === "item.completed" &&
+            item?.type === "mcp_tool_call" &&
+            item.server === "feedback" &&
+            item.result?.isError &&
+            item.result.content?.[0]?.text === "request_recalled"
+          )
+            recalled.add(item.arguments?.deliveryId);
           if (config.fastFinish && event.type === "turn.completed" && lastMessage && args[0] === "exec") {
             // The CLI may linger after its terminal event. Never interrupt a turn still producing a response.
             clearTimeout(cleanup);
@@ -143,15 +158,18 @@ child.stdout.on("data", (part) => {
 });
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
 child.once("error", () => process.exit(1));
-child.once("close", (code, signal) => {
+child.once("close", async (code, signal) => {
   clearTimeout(cleanup);
   if (ending && (signal === "SIGTERM" || code === 143)) code = 0;
   if (code === 0 && args[0] === "exec") {
     try {
       const result = verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);
-      const text = result.partialResults.length
+      const raw = result.partialResults.length
         ? partialReceipt(config, result.partialResults, lastMessage)
         : assetReceipt(lastMessage, transfers, Boolean(config.progress));
+      const text = result.requests?.length
+        ? await checkRecalls(raw, result.requests, historyClient(config.cardNotifications), recalled)
+        : raw;
       if (text !== lastMessage)
         writeSync(
           1,

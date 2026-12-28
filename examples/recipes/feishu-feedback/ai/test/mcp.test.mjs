@@ -266,3 +266,48 @@ test("configured PR lookup is read-only and refuses repositories outside the pri
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /unauthorized_repository/);
 });
+
+test("only an opted-in history receiver may offer Excel conversion and cannot take a destination or file path", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sheet-capabilities-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keyFile = join(dir, "asset-key");
+  writeFileSync(keyFile, "ma_" + "x".repeat(43), { mode: 0o600 });
+  for (const sheetImport of [false, true]) {
+    const cfg = join(dir, "config.json");
+    writeFileSync(
+      cfg,
+      JSON.stringify({
+        stateDir: dir,
+        contextRoot: dir,
+        allowedConversations: ["b".repeat(64)],
+        repo: "example/app",
+        sheetImport,
+        assets: { keyFile, history: true },
+        cardNotifications: { program: "/no-cli", profile: "test" },
+      }),
+      { mode: 0o600 },
+    );
+    const client = new Client({ name: "sheet-ops", version: "1" });
+    try {
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+        }),
+      );
+      const tool = (await client.listTools()).tools.find((t) => t.name === "import_chat_sheet");
+      assert.equal(Boolean(tool), sheetImport);
+      if (tool) {
+        assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["deliveryId", "ref"]);
+        const answer = await client.callTool({
+          name: "import_chat_sheet",
+          arguments: { deliveryId: "d".repeat(64), ref: "f".repeat(64) },
+        });
+        assert.equal(answer.isError, true);
+        assert.equal(answer.content[0].text, "history_search_required");
+      }
+    } finally {
+      await client.close();
+    }
+  }
+});

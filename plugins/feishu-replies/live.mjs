@@ -15,6 +15,7 @@ export function destination(relay) {
 const activity = {
   search_assets: "查找素材库",
   search_chat_history: "回查相关消息和附件",
+  import_chat_sheet: "正在导入并核对在线表格",
   save_history_assets: "正在保存历史附件",
   read_asset: "核对素材原件",
   save_asset: "保存素材",

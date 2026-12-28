@@ -56,10 +56,10 @@ export function historyClient({ program, profile }) {
     if (!result.data || result.ok === false) throw Error("history_unavailable");
     return result.data;
   }
-  const api = (suffix, params) =>
-    run(["api", "GET", "/open-apis/im/v1/messages" + suffix, "--params", JSON.stringify(params)]);
+  const api = (suffix, params, timeout) =>
+    run(["api", "GET", "/open-apis/im/v1/messages" + suffix, "--params", JSON.stringify(params)], undefined, timeout);
   return {
-    get: async (id) => (await api("/" + id, {})).items[0],
+    get: async (id, timeout) => (await api("/" + id, {}, timeout)).items[0],
     list: (chat, params) =>
       api("", {
         container_id_type: "chat",
@@ -107,10 +107,10 @@ export class AssetHistory {
     const { source } = this.inbox.get(deliveryId).envelope;
     if (!/^om_[\w-]+$/.test(source.messageId)) throw Error("invalid_history_anchor");
     const m = await this.client.get(source.messageId);
+    if (m?.message_id === source.messageId && m.deleted) throw Error("request_recalled");
     if (
       !m ||
       m.message_id !== source.messageId ||
-      m.deleted ||
       m.sender?.sender_type !== "user" ||
       !/^ou_\w+$/.test(m.sender.id) ||
       !/^oc_\w+$/.test(m.chat_id) ||

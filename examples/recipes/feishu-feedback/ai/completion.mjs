@@ -16,14 +16,17 @@ export function verifyDecisions(config, contextPath) {
     readOnly: true,
   });
   try {
-    const partialResults = [];
+    const partialResults = [],
+      requests = [];
     const hasAttempts = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issue_write_attempts'")
       .get();
     for (const id of ids) {
       if (!/^[a-f0-9]{64}$/.test(id || "")) throw new Error("invalid_feedback_id");
-      const row = db.prepare("SELECT decision,reason,issue FROM feedback WHERE id=?").get(id);
+      const row = db.prepare("SELECT decision,reason,issue,envelope FROM feedback WHERE id=?").get(id);
       if (!row) throw new Error("feedback_decision_missing");
+      if (config.assets?.history && config.cardNotifications?.enabled)
+        requests.push({ id, messageId: JSON.parse(row.envelope).source.messageId });
       const actions = config.multiIssue
         ? db.prepare("SELECT * FROM feedback_actions WHERE feedback_id=? ORDER BY rowid").all(id)
         : [];
@@ -56,7 +59,7 @@ export function verifyDecisions(config, contextPath) {
       if (blocked.length) partialResults.push({ deliveryId: id, completed, blocked });
       else if (!row.decision) throw new Error("feedback_decision_missing");
     }
-    return { partialResults };
+    return { partialResults, requests };
   } finally {
     db.close();
   }
@@ -139,9 +142,43 @@ export function assetReceipt(text, transfers, live) {
     }
     return true;
   });
-  if (!changed) return text;
+  return changed ? rewriteReceipt(text, receipt) : text;
+}
+function rewriteReceipt(text, receipt) {
   const block = receiptBlock(text);
   const offset = text.lastIndexOf(block);
   const updated = "```agent-autoloop\n" + JSON.stringify(receipt) + "\n```";
   return text.slice(0, offset) + updated + text.slice(offset + block.length);
+}
+
+// A lookup failure is not proof of recall. Check the same immutable message IDs just before delivery.
+export async function checkRecalls(text, requests, client, known) {
+  if (!requests?.length || !text) return text;
+  const recalled = new Set(known);
+  await Promise.all(
+    requests.map(async ({ id, messageId }) => {
+      if (recalled.has(id) || !/^om_[\w-]+$/.test(messageId)) return;
+      try {
+        const msg = await client.get(messageId, 5000);
+        if (msg?.message_id === messageId && msg.deleted === true) recalled.add(id);
+      } catch {}
+    }),
+  );
+  return withoutRecalled(
+    text,
+    requests.map((r) => r.id),
+    recalled,
+  );
+}
+export function withoutRecalled(text, ids, recalled) {
+  if (!recalled.size) return text;
+  if (ids.length && ids.every((id) => recalled.has(id))) return "没事可做，原消息已撤回。";
+  const { receipt } = readMessage(text);
+  if (!receipt) return text;
+  for (const kind of ["notice", "ask"])
+    if (Array.isArray(receipt[kind]))
+      receipt[kind] = receipt[kind].filter(
+        (n) => ![...recalled].some((id) => n?.key === id || n?.key?.startsWith?.(id + "-")),
+      );
+  return rewriteReceipt(text, receipt);
 }
