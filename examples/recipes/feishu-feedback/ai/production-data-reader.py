@@ -60,13 +60,25 @@ WITH bounds AS (
    AND s.created_at >= b.start AND s.created_at < b.finish
  GROUP BY u.id,u.merged_into_user_id
 ), sessions AS (
- SELECT DISTINCT c.id AS user_id,s.session_id,s.local_pet_id,s.device_id,s.pet_name,s.created_at
+ SELECT DISTINCT c.id AS user_id,s.session_id,s.local_pet_id,s.device_id,s.pet_name,s.created_at,s.status,s.species,s.breed
  FROM cohort c JOIN public.petwins_creation_sessions s
  ON s.user_id=c.source_id OR s.user_id=c.id OR (s.user_id IS NULL AND EXISTS (
    SELECT 1 FROM public.petwins_app_devices d WHERE d.device_id=s.device_id AND d.user_id IN(c.id,c.source_id)))
  CROSS JOIN bounds b WHERE s.session_id NOT LIKE 'pet-sync:%' AND s.created_at >= b.start AND s.created_at < b.finish
 )
 """
+identity_joins = """
+   LEFT JOIN LATERAL (SELECT e.properties_json #>> '{session,identity,osVersion}' AS version,e.platform
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
+       AND NULLIF(e.properties_json #>> '{session,identity,osVersion}','') IS NOT NULL
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) os ON true
+   LEFT JOIN LATERAL (SELECT e.app_version AS version FROM public.petwins_app_analytics_events e
+     WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish AND COALESCE(e.app_version,'')<>''
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) app ON true
+   LEFT JOIN LATERAL (SELECT COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) AS distribution,e.received_at
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
+       AND COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) IS NOT NULL
+     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) channel ON true"""
 report = cohort_sql + """, intents AS (
  SELECT user_id,device_id,COALESCE(NULLIF(local_pet_id,''),session_id) AS pet_key,min(created_at) AS created_at
  FROM sessions GROUP BY 1,2,3
@@ -85,17 +97,7 @@ SELECT jsonb_build_object(
        AND e.received_at > i.created_at AND e.received_at >= b.start AND e.received_at < b.finish) x ON true),'[]'::jsonb),
  'identities',COALESCE((SELECT jsonb_agg(jsonb_build_object('deviceId',d.device_id,'osVersion',os.version,'platform',os.platform,'appVersion',app.version,'distribution',channel.distribution,'distributionObservedAt',channel.received_at))
    FROM devices d
-   LEFT JOIN LATERAL (SELECT e.properties_json #>> '{session,identity,osVersion}' AS version,e.platform
-     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
-       AND NULLIF(e.properties_json #>> '{session,identity,osVersion}','') IS NOT NULL
-     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) os ON true
-   LEFT JOIN LATERAL (SELECT e.app_version AS version FROM public.petwins_app_analytics_events e
-     WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish AND COALESCE(e.app_version,'')<>''
-     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) app ON true
-   LEFT JOIN LATERAL (SELECT COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) AS distribution,e.received_at
-     FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id AND e.received_at >= b.start AND e.received_at < b.finish
-       AND COALESCE(NULLIF(e.properties_json->>'distribution',''),NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) IS NOT NULL
-     ORDER BY e.received_at DESC,e.id DESC LIMIT 1) channel ON true),'[]'::jsonb))
+""" + identity_joins + """),'[]'::jsonb))
 FROM bounds b
 """
 
@@ -127,9 +129,9 @@ stats = cohort_sql + """, registrations AS (
  SELECT COALESCE(d.channel,'unknown') channel,count(DISTINCT user_id) users,
  count(DISTINCT user_id) FILTER(WHERE dragged) dragged FROM creations LEFT JOIN distribution d USING(device_id) GROUP BY 1
 ), facts AS (
- SELECT id,created_at AS at,'registration' kind,EXISTS(SELECT FROM creations WHERE user_id=r.id) converted FROM registrations r
- UNION ALL SELECT user_id,created_at,'creation',dragged FROM creations
- UNION ALL SELECT NULL,calendar_date AT TIME ZONE 'Asia/Shanghai','day',false FROM bounds b
+ SELECT id,created_at AS at,'registration' kind,EXISTS(SELECT FROM creations WHERE user_id=r.id) converted,NULL::text AS device_id FROM registrations r
+ UNION ALL SELECT user_id,created_at,'creation',dragged,device_id FROM creations
+ UNION ALL SELECT NULL,calendar_date AT TIME ZONE 'Asia/Shanghai','day',false,NULL FROM bounds b
  CROSS JOIN LATERAL generate_series(date_trunc('day',b.start AT TIME ZONE 'Asia/Shanghai'),
   (b.finish-interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai',interval '1 day') AS dates(calendar_date)
  OPS_ACTIVITY
@@ -147,16 +149,16 @@ stats = cohort_sql + """, registrations AS (
   'newUsers',creators,'withDrag',dragged,'withoutDrag',creators-dragged)
   || CASE WHEN OPS_INCLUDE_ACTIVITY THEN jsonb_build_object('activeUsers',active,'interactingUsers',interacting)
      ELSE '{}'::jsonb END AS metrics FROM counts
-)
+) OPS_DETAIL_CTES
 SELECT jsonb_build_object('range',jsonb_build_object('from',b.start,'to',b.finish),'timezone','Asia/Shanghai',
  'totals',(SELECT metrics FROM results WHERE day IS NULL),
  'daily',(SELECT jsonb_agg(metrics || jsonb_build_object('date',day) ORDER BY day) FROM results WHERE day IS NOT NULL),
  'channels',COALESCE((SELECT jsonb_object_agg(channel,jsonb_build_object('newUsers',users,
-   'withDrag',dragged,'withoutDrag',users-dragged)) FROM channels),'{}'::jsonb)) FROM bounds b
+   'withDrag',dragged,'withoutDrag',users-dragged)) FROM channels),'{}'::jsonb)) OPS_DETAIL_JSON FROM bounds b
 """
 activity = """
  UNION ALL SELECT COALESCE(u.merged_into_user_id,u.id),e.received_at,
- CASE WHEN e.event_type IN ('desktop_pet.drag_released','food_bowl.filled') THEN 'interaction' ELSE 'active' END,false
+ CASE WHEN e.event_type IN ('desktop_pet.drag_released','food_bowl.filled') THEN 'interaction' ELSE 'active' END,false,e.device_id
  FROM public.petwins_app_analytics_events e CROSS JOIN bounds b
  LEFT JOIN public.petwins_app_devices d ON e.user_id IS NULL AND d.device_id=e.device_id
  JOIN public.petwins_users u ON u.id=COALESCE(e.user_id,d.user_id)
@@ -164,6 +166,56 @@ activity = """
  WHERE e.received_at>=b.start AND e.received_at<b.finish AND NOT COALESCE(f.is_test,false)
  AND e.event_type IN ('app.process_started','app.opened','app.reopened','app.process_heartbeat',
    'desktop_pet.drag_released','food_bowl.filled')
+"""
+
+# The optional group card uses the same snapshot and population as the totals.
+detail_ctes = """, people AS (
+ SELECT id,bool_or(kind='registration') registration,bool_or(kind='creation') creator,
+        bool_or(kind='creation' AND converted) dragged FROM facts WHERE id IS NOT NULL GROUP BY id
+), links AS (
+ SELECT id,device_id FROM facts WHERE id IS NOT NULL AND NULLIF(device_id,'') IS NOT NULL
+ UNION SELECT p.id,d.device_id FROM people p JOIN public.petwins_app_devices d ON d.user_id=p.id
+ CROSS JOIN bounds b WHERE d.first_seen_at<b.finish AND d.last_seen_at>=b.start AND NULLIF(d.device_id,'') IS NOT NULL
+ AND (d.first_seen_at>=b.start OR d.last_seen_at<b.finish OR EXISTS (
+   SELECT 1 FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id
+   AND e.received_at>=b.start AND e.received_at<b.finish))
+), devices AS (SELECT DISTINCT device_id FROM links)
+"""
+detail_json = """
+ || jsonb_build_object('details',jsonb_build_object(
+ 'accounts',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+   'id',p.id,'name',u.display_name,'phone',u.phone,'email',u.email,'provider',u.primary_provider,
+   'registered',u.created_at,'registration',p.registration,'creator',p.creator,'dragged',p.dragged)
+   ORDER BY u.created_at,p.id) FROM people p JOIN public.petwins_users u ON u.id=p.id),'[]'::jsonb),
+ 'sessions',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+   'id',s.user_id,'session',s.session_id,'device',s.device_id,'petId',s.local_pet_id,
+   'pet',s.pet_name,'created',s.created_at,'status',s.status,'species',s.species,'breed',s.breed,
+   'drags',x.drags,'lastDrag',x.last_drag,'feeds',x.feeds) ORDER BY s.created_at,s.session_id,s.user_id)
+   FROM sessions s LEFT JOIN LATERAL (
+     SELECT count(DISTINCT COALESCE(NULLIF(e.event_id,''),e.id::text)) FILTER(WHERE e.event_type='desktop_pet.drag_released') drags,
+       max(e.received_at) FILTER(WHERE e.event_type='desktop_pet.drag_released') last_drag,
+       count(DISTINCT COALESCE(NULLIF(e.event_id,''),e.id::text)) FILTER(WHERE e.event_type='food_bowl.filled') feeds
+     FROM public.petwins_app_analytics_events e WHERE e.device_id=s.device_id
+       AND e.received_at>s.created_at AND e.received_at<b.finish
+       AND e.event_type IN ('desktop_pet.drag_released','food_bowl.filled')) x ON true),'[]'::jsonb),
+ 'devices',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+   'id',l.id,'device',l.device_id,'platform',os.platform,'os',os.version,'app',app.version,'channel',channel.distribution,
+   'active',x.active,'drags',x.drags,'feeds',x.feeds,'lastActive',x.last_active,'lastDrag',x.last_drag,'lastFeed',x.last_feed)
+   ORDER BY l.id,l.device_id)
+   FROM devices d JOIN links l USING(device_id)
+""" + identity_joins + """
+   LEFT JOIN LATERAL (
+     SELECT count(DISTINCT k) FILTER(WHERE event_type='desktop_pet.drag_released') drags,
+       count(DISTINCT k) FILTER(WHERE event_type='food_bowl.filled') feeds,
+       count(DISTINCT k) FILTER(WHERE event_type LIKE 'app.%') active,
+       max(received_at) FILTER(WHERE event_type LIKE 'app.%') last_active,
+       max(received_at) FILTER(WHERE event_type='desktop_pet.drag_released') last_drag,
+       max(received_at) FILTER(WHERE event_type='food_bowl.filled') last_feed
+     FROM (SELECT e.event_type,e.received_at,COALESCE(NULLIF(e.event_id,''),e.id::text) k
+       FROM public.petwins_app_analytics_events e WHERE e.device_id=d.device_id
+       AND e.received_at>=b.start AND e.received_at<b.finish AND e.event_type IN ('app.process_started',
+         'app.opened','app.reopened','app.process_heartbeat','desktop_pet.drag_released','food_bowl.filled')) a
+   ) x ON true),'[]'::jsonb)))
 """
 
 if request['mode'] in ('stats', 'report'):
@@ -178,6 +230,8 @@ if request['mode'] in ('stats', 'report'):
     if request['mode'] == 'stats':
         include = request.get('includeActivity') is True
         query = stats.replace('OPS_ACTIVITY', activity if include else '').replace('OPS_INCLUDE_ACTIVITY', str(include))
+        details = request.get('details') is True
+        query = query.replace('OPS_DETAIL_CTES', detail_ctes if details else '').replace('OPS_DETAIL_JSON', detail_json if details else '')
     sql = query.replace('OPS_START', start).replace('OPS_END', end)
 else:
     assert request['mode'] == 'sql'

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readProduction } from "./production-data.mjs";
 
-const local = (value) => new Date(value).toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
+export const local = (value) => new Date(value).toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
 const cell = (value) =>
   String(value)
     .replaceAll("|", "\\|")
@@ -39,18 +39,18 @@ export function statsWindow({ days, from, to } = {}, at = new Date().toISOString
   return range;
 }
 
-export async function queryOperationsStats(config, args, signal) {
+export async function queryOperationsStats(config, args, signal, details = false) {
   const range = statsWindow(args);
   const stats = await readProduction(
     config,
-    { mode: "stats", ...range, includeActivity: args.includeActivity === true },
+    { mode: "stats", ...range, details, includeActivity: args.includeActivity === true },
     signal,
   );
-  if (!stats.totals || !Array.isArray(stats.daily)) throw Error("ops_query_unavailable");
+  if (!!stats.details !== details || !stats.totals || !Array.isArray(stats.daily)) throw Error("ops_query_unavailable");
   return stats;
 }
 
-function channelCode(value) {
+export function channelCode(value) {
   const v = String(value || "")
     .trim()
     .toLowerCase();
@@ -59,7 +59,17 @@ function channelCode(value) {
   if (!v || ["unknown", "未上报"].includes(v)) return "unknown";
   return v;
 }
-const channelName = (value) => ({ website: "官网", "app-store": "应用商店", unknown: "未上报" })[value] || value;
+export const channelName = (value) => ({ website: "官网", "app-store": "应用商店", unknown: "未上报" })[value] || value;
+
+export function systemVersion(os, platform) {
+  return os === "未上报"
+    ? os
+    : /^(macos|darwin)$/i.test(platform || "") && !/mac/i.test(os)
+      ? `macOS ${os}`
+      : /^windows$/i.test(platform || "") && !/windows/i.test(os)
+        ? `Windows ${os}`
+        : os;
+}
 
 export function newUserDragReport(snapshot, args = {}) {
   const { petName = "", onlyWithoutDrag = false, channel } = args;
@@ -106,14 +116,7 @@ export function newUserDragReport(snapshot, args = {}) {
         user: `用户${createHash("sha256").update(id).digest("hex").slice(0, 8)}`,
         newUser: true,
         pet: s.createdAt ? s.petName || "未命名" : "未创建",
-        os:
-          os === "未上报"
-            ? os
-            : /^(macos|darwin)$/i.test(identity.platform || "") && !/mac/i.test(os)
-              ? `macOS ${os}`
-              : /^windows$/i.test(identity.platform || "") && !/windows/i.test(os)
-                ? `Windows ${os}`
-                : os,
+        os: systemVersion(os, identity.platform),
         app: identity.appVersion || "未上报",
         channel: channelName(code),
         channelCode: code,

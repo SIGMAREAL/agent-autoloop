@@ -1,3 +1,4 @@
+import { dailyTable } from "./operations-view.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -144,29 +145,28 @@ export function assetReceipt(text, transfers, live) {
   });
   return changed ? rewriteReceipt(text, receipt) : text;
 }
-// Keep the model's answer. Feed the existing A2UI Text adapter a table only for an unambiguous report.
+// Use the complete prepared cards for a single detailed report. Other chats get only a daily table.
 export function operationsReceipt(text, stats, deliveryId) {
   if (!text || !deliveryId || !stats?.totals || !stats.daily?.length) return text;
   const { outcome, receipt } = readMessage(text);
   if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
   const notice = receipt.notice[0];
+  if (notice?.key !== deliveryId || notice.fyi !== true) return text;
+  if (stats.uiCards?.length) {
+    receipt.notice = stats.uiCards.map((card, i) => ({
+      ...card,
+      key: i ? deliveryId + "-ops-" + i : deliveryId,
+      fyi: true,
+    }));
+    return rewriteReceipt(text, receipt);
+  }
   if (
-    notice?.key !== deliveryId ||
-    notice.fyi !== true ||
     typeof notice.text !== "string" ||
     notice.text.startsWith("a2ui:") ||
     /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(notice.text)
   )
     return text;
-  const metrics = { newUsers: "新增用户", withDrag: "已拖拽", withoutDrag: "无拖拽", registrations: "新注册" };
-  if (stats.totals.activeUsers !== undefined) Object.assign(metrics, { activeUsers: "活跃", interactingUsers: "互动" });
-  const fields = Object.keys(metrics);
-  const row = (label, values) => "| " + [label, ...fields.map((k) => values[k])].join(" | ") + " |";
-  const header = [row("日期", metrics), "| --- |" + " ---: |".repeat(fields.length)];
-  const total = row("时段去重", stats.totals);
-  const fullYear = stats.daily[0].date.slice(0, 4) !== stats.daily.at(-1).date.slice(0, 4);
-  const lines = stats.daily.map((day) => row(fullYear ? day.date : day.date.slice(5), day));
-  if (stats.daily.length > 1) lines.push(total);
+  const { header, lines, total } = dailyTable(stats);
   const note = stats.daily.length > 1 ? "\n\n同一用户可能多天创建宠物，时段人数按用户去重。" : "";
   const intro = notice.text.trimEnd() + "\n\n" + header.join("\n") + "\n";
   let body = intro + lines.join("\n") + note;

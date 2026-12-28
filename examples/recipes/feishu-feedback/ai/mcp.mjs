@@ -12,6 +12,7 @@ import { FeedbackTools } from "./tools.mjs";
 import { PullRequests } from "./pull-requests.mjs";
 import { Documents } from "./documents.mjs";
 import { queryNewUserDrag, queryOperationsStats } from "./new-user-drag.mjs";
+import { detailDestination, operationsCards } from "./operations-view.mjs";
 import { queryProductionData } from "./production-data.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/feishu-a2ui";
 
@@ -347,14 +348,27 @@ if (prQueries) {
 if (config.operationsStats) {
   register(
     "get_operations_stats",
-    "Live aggregate counts only. Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
+    (config.operationsDetailChatId
+      ? "Live counts and authorized full user, contact, pet, device and behavior tables. Return every uiCards entry as a notice to this group without changing its title or text. "
+      : "Live aggregate counts only. ") +
+      "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
     {
       days: z.number().int().min(1).max(3660).optional(),
       from: z.string().max(40).optional(),
       to: z.string().max(40).optional(),
       includeActivity: z.boolean().optional(),
     },
-    (args, extra) => queryOperationsStats(config.operationsStats, args, extra?.signal),
+    async (args, extra) => {
+      const dir = detailDestination(config, readContext, inbox);
+      const { details, ...stats } = await queryOperationsStats(
+        config.operationsStats,
+        args,
+        extra?.signal,
+        Boolean(dir),
+      );
+      if (dir) stats.uiCards = operationsCards(dir, stats, details);
+      return stats;
+    },
     true,
   );
 }
