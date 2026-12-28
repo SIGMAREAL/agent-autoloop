@@ -2,7 +2,7 @@ import { readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { historyClient } from "./asset-history.mjs";
-import { verifyDecisions, partialReceipt, assetReceipt, checkRecalls } from "./completion.mjs";
+import { verifyDecisions, partialReceipt, assetReceipt, checkRecalls, operationsReceipt } from "./completion.mjs";
 
 const configPath = process.env.PETWINS_FEEDBACK_AI_CONFIG;
 if (!configPath) throw new Error("feedback_config_required");
@@ -91,6 +91,7 @@ if (args[0] === "exec") {
 const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
 const transfers = new Map(),
   recalled = new Set();
+let operations;
 let cleanup,
   ending = false;
 let pendingLine = "",
@@ -104,6 +105,7 @@ child.stdout.on("data", (part) => {
       if (
         !dropping &&
         (pendingLine.includes('"agent_message"') ||
+          pendingLine.includes('"get_operations_stats"') ||
           pendingLine.includes('"turn.') ||
           pendingLine.includes('"request_recalled"') ||
           pendingLine.includes('"save_history_assets"'))
@@ -112,6 +114,19 @@ child.stdout.on("data", (part) => {
           const event = JSON.parse(pendingLine);
           if (event.type === "item.completed" && event.item?.type === "agent_message") lastMessage = event.item.text;
           const item = event.item;
+          if (
+            config.operationsStats &&
+            event.type === "item.completed" &&
+            item?.type === "mcp_tool_call" &&
+            item.server === "feedback" &&
+            item.tool === "get_operations_stats" &&
+            item.status === "completed" &&
+            !item.result?.isError
+          ) {
+            const stats = JSON.parse(item.result.content[0].text).result;
+            // A comparison may have multiple windows. Keep the model's own comparison in that case.
+            operations = operations === undefined ? stats : null;
+          }
           if (
             event.type === "item.completed" &&
             item?.type === "mcp_tool_call" &&
@@ -167,7 +182,11 @@ child.once("close", async (code, signal) => {
       const result = verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);
       const raw = result.partialResults.length
         ? partialReceipt(config, result.partialResults, lastMessage)
-        : assetReceipt(lastMessage, transfers, Boolean(config.progress));
+        : operationsReceipt(
+            assetReceipt(lastMessage, transfers, Boolean(config.progress)),
+            operations,
+            result.singleDeliveryId,
+          );
       const text = result.requests?.length
         ? await checkRecalls(raw, result.requests, historyClient(config.cardNotifications), recalled)
         : raw;

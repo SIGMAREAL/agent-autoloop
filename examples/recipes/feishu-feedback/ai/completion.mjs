@@ -59,7 +59,7 @@ export function verifyDecisions(config, contextPath) {
       if (blocked.length) partialResults.push({ deliveryId: id, completed, blocked });
       else if (!row.decision) throw new Error("feedback_decision_missing");
     }
-    return { partialResults, requests };
+    return { partialResults, requests, singleDeliveryId: ids.length === 1 ? ids[0] : undefined };
   } finally {
     db.close();
   }
@@ -144,6 +144,38 @@ export function assetReceipt(text, transfers, live) {
   });
   return changed ? rewriteReceipt(text, receipt) : text;
 }
+// Keep the model's answer. Feed the existing A2UI Text adapter a table only for an unambiguous report.
+export function operationsReceipt(text, stats, deliveryId) {
+  if (!text || !deliveryId || !stats?.totals || !stats.daily?.length) return text;
+  const { outcome, receipt } = readMessage(text);
+  if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
+  const notice = receipt.notice[0];
+  if (
+    notice?.key !== deliveryId ||
+    notice.fyi !== true ||
+    typeof notice.text !== "string" ||
+    notice.text.startsWith("a2ui:") ||
+    /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(notice.text)
+  )
+    return text;
+  const metrics = { newUsers: "新增用户", withDrag: "已拖拽", withoutDrag: "无拖拽", registrations: "新注册" };
+  if (stats.totals.activeUsers !== undefined) Object.assign(metrics, { activeUsers: "活跃", interactingUsers: "互动" });
+  const fields = Object.keys(metrics);
+  const row = (label, values) => "| " + [label, ...fields.map((k) => values[k])].join(" | ") + " |";
+  const header = [row("日期", metrics), "| --- |" + " ---: |".repeat(fields.length)];
+  const total = row("时段去重", stats.totals);
+  const fullYear = stats.daily[0].date.slice(0, 4) !== stats.daily.at(-1).date.slice(0, 4);
+  const lines = stats.daily.map((day) => row(fullYear ? day.date : day.date.slice(5), day));
+  if (stats.daily.length > 1) lines.push(total);
+  const note = stats.daily.length > 1 ? "\n\n同一用户可能多天创建宠物，时段人数按用户去重。" : "";
+  const intro = notice.text.trimEnd() + "\n\n" + header.join("\n") + "\n";
+  let body = intro + lines.join("\n") + note;
+  if (body.length > 4000) body = intro + total + "\n\n所选时段较长，表格仅展示去重合计。";
+  if (body.length > 4000) return text;
+  notice.text = body;
+  return rewriteReceipt(text, receipt);
+}
+
 function rewriteReceipt(text, receipt) {
   const block = receiptBlock(text);
   const offset = text.lastIndexOf(block);
