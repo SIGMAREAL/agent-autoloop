@@ -117,3 +117,46 @@ test("pasting a plain line from a local AI as rich text works, but a forwarded m
     null,
   );
 });
+
+test("the same member confirming twice with and without a mention gets one grant and one confirmation, even after restart", async (t) => {
+  const { send, setup, members, published, replies, forwarded } = fixture(t);
+  await send("@_user_1 " + bind);
+  await send(bind);
+  const restarted = new AssetSetup(setup);
+  const message = {
+    chat_type: "group",
+    chat_id: setup.chat,
+    message_type: "text",
+    message_id: "om_again",
+    content: JSON.stringify({ text: bind }),
+  };
+  await restarted.handle(message, "ou_here");
+  assert.deepEqual(published, [[code]]);
+  assert.deepEqual(
+    replies.map((r) => r.title),
+    ["素材库已绑定"],
+  );
+  assert.equal(forwarded.length, 0);
+  members.add("ou_else");
+  await restarted.handle(message, "ou_else");
+  assert.equal(replies.at(-1).title, "未通过绑定核验");
+  assert.equal(published.length, 1);
+  members.delete("ou_here");
+  await restarted.refresh();
+  assert.deepEqual(published.at(-1), []);
+});
+
+test("another confirmation can repair a lost reply without publishing the device again", async (t) => {
+  const { setup, send, replies, published } = fixture(t);
+  const reply = setup.reply;
+  setup.reply = async () => {
+    throw Error("lost");
+  };
+  await send(bind);
+  setup.reply = reply;
+  await send(bind);
+  await send("@_user_1 " + bind);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].title, "素材库已绑定");
+  assert.deepEqual(published, [[code]]);
+});

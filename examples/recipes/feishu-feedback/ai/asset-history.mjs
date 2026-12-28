@@ -4,15 +4,52 @@ import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 const execute = promisify(execFile);
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 
+// Never return execFile errors verbatim. They include private message IDs and resource keys.
+function transferError(stage, e) {
+  const code = e.cause?.code ?? e.code;
+  const output = [e.stderr, e.stdout].join(" ");
+  if (
+    e.killed ||
+    e.name === "TimeoutError" ||
+    /^(?:ETIMEDOUT|UND_ERR_\w+_TIMEOUT)$/.test(code) ||
+    /deadline exceeded|timed? ?out|超时/i.test(output)
+  )
+    return ["asset_" + stage + "_timeout", true];
+  if ([401, 403].includes(e.status) || /\b(?:401|403|forbidden)\b|permission denied|无权限/i.test(output))
+    return ["asset_" + stage + "_forbidden", false];
+  const transient =
+    ["ECONNRESET", "EAI_AGAIN", "ECONNREFUSED", "EPIPE", "UND_ERR_SOCKET"].includes(code) ||
+    e.status === 429 ||
+    (e.status >= 500 && e.status <= 599) ||
+    /connection reset|\b(?:HTTP(?:\/\S+)?|status)[: ]+(?:429|5\d\d)\b/i.test(output);
+  const reason = /^asset_[a-z_0-9]+$/.test(e.message)
+    ? e.message
+    : "asset_" + stage + (transient ? "_network" : "_failed");
+  return [reason, transient];
+}
+
+async function transfer(stage, run) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (e) {
+      const [reason, transient] = transferError(stage, e);
+      if (!transient || attempt) throw Error(reason);
+      await delay(500);
+    }
+  }
+}
+
 // The model never supplies chat IDs, resource keys, file paths on disk, or the sender's identity.
 export function historyClient({ program, profile }) {
-  async function run(args, cwd) {
+  async function run(args, cwd, timeout = 60000) {
     const { stdout } = await execute(program, [...args, "--as", "bot", "--profile", profile, "--json"], {
       cwd,
-      timeout: 60000,
+      timeout,
       maxBuffer: 8 * 1024 * 1024,
     });
     const result = JSON.parse(stdout);
@@ -48,6 +85,7 @@ export function historyClient({ program, profile }) {
             "original.bin",
           ],
           dir,
+          180000,
         );
         const file = join(dir, "original.bin");
         const info = await stat(file);
@@ -159,9 +197,9 @@ export class AssetHistory {
       failed = [];
     const store = async (file) => {
       try {
-        const bytes = await this.client.download(file);
+        const bytes = await transfer("download", () => this.client.download(file));
         const path = folder + "/" + file.name;
-        const item = await client.put(path, bytes);
+        const item = await transfer("upload", () => client.put(path, bytes));
         if (item.sha256 && (digest(bytes) !== item.sha256 || item.size !== bytes.length))
           throw Error("asset_integrity_error");
         return { item };

@@ -14,6 +14,14 @@ export class AssetSetup {
   constructor({ db, chat, members, publish, reply }) {
     Object.assign(this, { db, chat, members, publish, reply });
     db.exec("CREATE TABLE IF NOT EXISTS asset_devices(device TEXT PRIMARY KEY, member TEXT NOT NULL)");
+    // Previously bound devices already received a confirmation. Keep failed replies retryable across restarts.
+    if (
+      !db
+        .prepare("PRAGMA table_info(asset_devices)")
+        .all()
+        .some((column) => column.name === "confirmed")
+    )
+      db.exec("ALTER TABLE asset_devices ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 1");
     this.pending = Promise.resolve();
   }
   command(m) {
@@ -36,32 +44,33 @@ export class AssetSetup {
       return { guide: true };
     return null;
   }
-  refresh(grant) {
+  refresh(grant, confirm) {
     // Serialize snapshot updates with member changes. Never publish a partial group roster.
     const run = this.pending.then(async () => {
-      const previous = this.db.prepare("SELECT device,member FROM asset_devices").all();
+      const previous = this.db.prepare("SELECT device,member,confirmed FROM asset_devices").all();
       if (!grant && !previous.length) return;
       const members = await this.members();
       const current = new Set([...members].map((id) => groupActor(this.chat, id)));
       const next = previous.filter((row) => current.has(row.member));
       if (grant) {
         if (!current.has(grant.member)) return false;
-        const found = next.find((row) => row.device === grant.device);
+        const found = previous.find((row) => row.device === grant.device);
         if (found && found.member !== grant.member) return false;
-        if (!found) next.push(grant);
+        if (found) return found.confirmed ? "asset_setup_duplicate" : confirm();
+        next.push({ ...grant, confirmed: 0 });
       }
       await this.publish(next.map((row) => row.device));
       this.db.exec("BEGIN IMMEDIATE");
       try {
         this.db.exec("DELETE FROM asset_devices");
-        const save = this.db.prepare("INSERT INTO asset_devices(device,member) VALUES(?,?)");
-        for (const row of next) save.run(row.device, row.member);
+        const save = this.db.prepare("INSERT INTO asset_devices(device,member,confirmed) VALUES(?,?,?)");
+        for (const row of next) save.run(row.device, row.member, row.confirmed);
         this.db.exec("COMMIT");
       } catch (error) {
         this.db.exec("ROLLBACK");
         throw error;
       }
-      return true;
+      return grant ? confirm() : true;
     });
     this.pending = run.catch(() => {});
     return run;
@@ -69,9 +78,9 @@ export class AssetSetup {
   async handle(m, user) {
     const cmd = this.command(m);
     if (!cmd || !/^ou_[\w]+$/.test(user || "")) return false;
-    const tell = async (title, text) => {
+    const tell = async (title, text, key) => {
       try {
-        await this.reply(m.message_id, title, text);
+        await this.reply(m.message_id, title, text, key);
         return "asset_setup_answered";
       } catch {
         // A failed card must not put a completed credential grant back on the queue.
@@ -82,14 +91,24 @@ export class AssetSetup {
     const age = Date.now() / 1000 - Number(cmd.device.split(".")[0]);
     if (age < -60 || age > 900)
       return tell("确认信息已过期", "请检查本机时间，让你的 AI 重新运行 setup，再发送新生成的确认信息。");
-    let approved;
+    const grant = { member: groupActor(this.chat, user), device: cmd.device };
     try {
-      approved = await this.refresh({ member: groupActor(this.chat, user), device: cmd.device });
+      const result = await this.refresh(grant, async () => {
+        const state = await tell(
+          "素材库已绑定",
+          "这台设备可以查询、下载和新增素材。回到刚才的 AI 说「帮我查一下 Logo」即可验证。",
+          grant.member + ":" + grant.device,
+        );
+        if (state === "asset_setup_answered")
+          this.db
+            .prepare("UPDATE asset_devices SET confirmed=1 WHERE device=? AND member=?")
+            .run(grant.device, grant.member);
+        return state;
+      });
+      return result || tell("未通过绑定核验", "请在专用群用本人的飞书身份发送自己电脑生成的确认信息。");
     } catch {
       return tell("暂时无法确认绑定", "请稍后重新发送本机的绑定信息重试。");
     }
-    if (!approved) return tell("未通过绑定核验", "请在专用群用本人的飞书身份发送自己电脑生成的确认信息。");
-    return tell("素材库已绑定", "这台设备可以查询、下载和新增素材。回到刚才的 AI 说「帮我查一下 Logo」即可验证。");
   }
 }
 export async function groupMembers(client, chat) {
@@ -127,12 +146,12 @@ export function publisher(keyFile, signal) {
     if (!res.ok || (await res.json()).active !== devices.length) throw Error("device_sync_failed");
   };
 }
-export async function setupReply(client, id, title, text) {
+export async function setupReply(client, id, title, text, key = id) {
   const { renderReply } = await import("../../../../plugins/feishu-replies/channel.ts");
   const card = await renderReply({ rule: "asset-setup", kind: "notice", state: "closed", title, text }, "asset-setup");
   const res = await client.im.message.reply({
     path: { message_id: id },
-    data: { uuid: hash("skill:" + id).slice(0, 40), msg_type: "interactive", content: JSON.stringify(card) },
+    data: { uuid: hash("skill:" + key).slice(0, 40), msg_type: "interactive", content: JSON.stringify(card) },
   });
   if (res.code || !res.data?.message_id) throw Error("setup_reply_failed");
 }

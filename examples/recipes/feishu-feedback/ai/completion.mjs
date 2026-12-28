@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
-import { receiptBlock } from "../../../../worker/contract.ts";
+import { receiptBlock, readMessage } from "../../../../worker/contract.ts";
 
 export function verifyDecisions(config, contextPath) {
   if (!contextPath) return { partialResults: [] };
@@ -117,4 +117,31 @@ export function partialReceipt(config, partialResults, originalText = "") {
     JSON.stringify({ notice: [...originalNotices, notice] }) +
     "\n```"
   );
+}
+
+// A failed run is requeued. A terminal FYI would close the live card and consume the
+// hub's once-per-run key before the next attempt can publish the real download.
+export function assetReceipt(text, transfers, live) {
+  if (!transfers.size || !text) return text;
+  const { outcome, receipt } = readMessage(text);
+  if (!Array.isArray(receipt?.notice)) return text;
+  let changed = false;
+  receipt.notice = receipt.notice.filter((n) => {
+    if (n?.fyi !== true) return true;
+    const state = transfers.get(n.key);
+    if (live && outcome === "failed" && state === "failed") {
+      changed = true;
+      return false;
+    }
+    if (outcome === "done" && state === "saved") {
+      n.key += "-asset-saved";
+      changed = true;
+    }
+    return true;
+  });
+  if (!changed) return text;
+  const block = receiptBlock(text);
+  const offset = text.lastIndexOf(block);
+  const updated = "```agent-autoloop\n" + JSON.stringify(receipt) + "\n```";
+  return text.slice(0, offset) + updated + text.slice(offset + block.length);
 }

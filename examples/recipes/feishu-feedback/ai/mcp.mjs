@@ -175,7 +175,7 @@ if (config.assets) {
     );
     register(
       "save_history_assets",
-      "Save explicitly requested earlier files from search_chat_history. Choose exact refs for this request, use a descriptive folder, and ask if ambiguous. Set share=true to attach a temporary download card. Report failures separately.",
+      "Save explicitly requested earlier files from search_chat_history. Choose exact refs for this request, use a descriptive folder, and ask if ambiguous. Set share=true to attach a temporary download card. Transient downloads and uploads retry once per file. Report failed files and the indicated stage separately. Never ask the sender to re-upload while a retry is pending.",
       {
         deliveryId,
         refs: z

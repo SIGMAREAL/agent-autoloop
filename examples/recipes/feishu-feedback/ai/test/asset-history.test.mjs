@@ -110,3 +110,64 @@ test("different files can progress while a download is pending, errors stay atta
   assert.deepEqual(r.saved, [{ path: "in/1.mp4" }]);
   assert.equal(r.failed[0].name, "2.mp4");
 });
+
+test("a slow download and a transient upload each retry only the failed stage without replaying a saved sibling", async () => {
+  const downloads = [],
+    writes = [];
+  const history = new AssetHistory(inbox, () => [id], {
+    get: async () => anchor,
+    list: async () => ({ items: [file(1), file(2)] }),
+    download: async (f) => {
+      downloads.push(f.name);
+      if (downloads.length === 1)
+        throw Object.assign(Error("private CLI arguments"), { killed: true, signal: "SIGTERM" });
+      return Buffer.from(f.name);
+    },
+  });
+  const found = await history.find({ deliveryId: id });
+  const r = await history.save(
+    { deliveryId: id, folder: "dest", refs: found.items.map((i) => i.ref) },
+    {
+      put: async (path, b) => {
+        writes.push(path);
+        if (path === "dest/1.mp4" && writes.filter((p) => p === path).length === 1)
+          throw Object.assign(Error("asset_http_503"), { status: 503 });
+        return { path, sha256: hash(b), size: b.length };
+      },
+    },
+  );
+  assert.deepEqual(r.failed, []);
+  assert.equal(r.saved.length, 2);
+  assert.deepEqual(downloads.sort(), ["1.mp4", "1.mp4", "2.mp4"]);
+  assert.deepEqual(writes.sort(), ["dest/1.mp4", "dest/1.mp4", "dest/2.mp4"]);
+});
+test("exhausted timeouts, access denials and conflicts stay distinct without exposing CLI details", async () => {
+  const attempts = [0, 0, 0, 0];
+  const history = new AssetHistory(inbox, () => [id], {
+    get: async () => anchor,
+    list: async () => ({ items: [1, 2, 3, 4].map(file) }),
+    download: async (f) => {
+      const n = parseInt(f.name);
+      attempts[n - 1]++;
+      if (n === 1) throw Object.assign(Error("secret"), { code: "ETIMEDOUT" });
+      if (n === 2) throw Object.assign(Error("secret"), { stderr: "Forbidden (403) secret" });
+      return Buffer.from(f.name);
+    },
+  });
+  const found = await history.find({ deliveryId: id });
+  const r = await history.save(
+    { deliveryId: id, folder: "dest", refs: found.items.map((i) => i.ref) },
+    {
+      put: async (path) => {
+        if (path === "dest/3.mp4") throw Error("asset_path_exists");
+        throw new DOMException("secret", "TimeoutError");
+      },
+    },
+  );
+  assert.deepEqual(attempts, [2, 1, 1, 1]);
+  assert.deepEqual(
+    r.failed.map((f) => f.error),
+    ["asset_download_timeout", "asset_download_forbidden", "asset_path_exists", "asset_upload_timeout"],
+  );
+  assert.deepEqual(r.saved, []);
+});

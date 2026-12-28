@@ -185,3 +185,31 @@ test("a completed Codex process stuck in cleanup releases the slot and preserves
   assert.match(out, /turn.completed/);
   assert.match(out, /"text":"ok"/);
 });
+
+test("a retrying upload keeps progress live and never masks the final download card", async () => {
+  const { assetReceipt } = await import("../completion.mjs");
+  const { readMessage, resultFrom } = await import("../../../../../worker/contract.ts");
+  const id = "a".repeat(64);
+  const extra = { title: "other", text: "kept", key: "other", fyi: true };
+  const card = { title: "已保存", text: "a2ui:" + "f".repeat(64), key: id, fyi: true };
+  const fence = "```";
+  function message(first, notice) {
+    return first + "\n" + fence + "agent-autoloop\n" + JSON.stringify({ notice: [notice, extra] }) + "\n" + fence;
+  }
+  const first = message("没跑成", { title: "上传失败", text: "请重发", key: id, fyi: true });
+  const second = message("完成", card);
+  const parse = (text) => {
+    const r = resultFrom(readMessage(text), {});
+    assert.equal(r.problem, undefined);
+    return r.result;
+  };
+  const retry = parse(assetReceipt(first, new Map([[id, "failed"]]), true));
+  assert.equal(retry.outcome, "failed");
+  assert.deepEqual(retry.notice, [extra]);
+  const success = assetReceipt(second, new Map([[id, "saved"]]), true);
+  assert.deepEqual(parse(success).notice, [{ ...card, key: id + "-asset-saved" }, extra]);
+  assert.equal(assetReceipt(success, new Map([[id, "saved"]]), true), success);
+  assert.equal(assetReceipt(first, new Map(), true), first);
+  assert.equal(assetReceipt(first, new Map([[id, "failed"]]), false), first);
+  assert.equal(assetReceipt(second, new Map([[id, "partial"]]), true), second);
+});

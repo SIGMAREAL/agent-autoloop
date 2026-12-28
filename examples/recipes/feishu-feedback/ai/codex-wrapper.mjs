@@ -1,7 +1,7 @@
 import { readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { verifyDecisions, partialReceipt } from "./completion.mjs";
+import { verifyDecisions, partialReceipt, assetReceipt } from "./completion.mjs";
 
 const configPath = process.env.PETWINS_FEEDBACK_AI_CONFIG;
 if (!configPath) throw new Error("feedback_config_required");
@@ -22,7 +22,7 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.args": [fileURLToPath(new URL("./mcp.mjs", import.meta.url)), "--config", configPath],
     "mcp_servers.feedback.required": true,
     "mcp_servers.feedback.startup_timeout_sec": 30,
-    "mcp_servers.feedback.tool_timeout_sec": 180,
+    "mcp_servers.feedback.tool_timeout_sec": config.assets?.history ? 780 : 180,
     "mcp_servers.feedback.enabled_tools": [
       "read_context",
       ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
@@ -83,6 +83,7 @@ if (args[0] === "exec") {
   throw new Error("feedback_codex_command_not_allowed");
 }
 const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
+const transfers = new Map();
 let cleanup,
   ending = false;
 let pendingLine = "",
@@ -93,10 +94,31 @@ child.stdout.on("data", (part) => {
   writeSync(1, part);
   for (const [index, fragment] of part.split("\n").entries()) {
     if (index) {
-      if (!dropping && (pendingLine.includes('"agent_message"') || pendingLine.includes('"turn.'))) {
+      if (
+        !dropping &&
+        (pendingLine.includes('"agent_message"') ||
+          pendingLine.includes('"turn.') ||
+          pendingLine.includes('"save_history_assets"'))
+      ) {
         try {
           const event = JSON.parse(pendingLine);
           if (event.type === "item.completed" && event.item?.type === "agent_message") lastMessage = event.item.text;
+          const item = event.item;
+          if (
+            event.type === "item.completed" &&
+            item?.type === "mcp_tool_call" &&
+            item.server === "feedback" &&
+            item.tool === "save_history_assets" &&
+            item.status === "completed" &&
+            !item.result?.isError
+          ) {
+            const id = item.arguments?.deliveryId;
+            const { saved, failed } = JSON.parse(item.result.content[0].text);
+            if (/^[a-f0-9]{64}$/.test(id) && Array.isArray(saved) && Array.isArray(failed)) {
+              const state = failed.length ? (saved.length ? "partial" : "failed") : "saved";
+              transfers.set(id, state);
+            }
+          }
           if (config.fastFinish && event.type === "turn.completed" && lastMessage && args[0] === "exec") {
             // The CLI may linger after its terminal event. Never interrupt a turn still producing a response.
             clearTimeout(cleanup);
@@ -127,15 +149,18 @@ child.once("close", (code, signal) => {
   if (code === 0 && args[0] === "exec") {
     try {
       const result = verifyDecisions(config, process.env.AGENT_AUTOLOOP_CONTEXT);
-      if (result.partialResults.length)
+      const text = result.partialResults.length
+        ? partialReceipt(config, result.partialResults, lastMessage)
+        : assetReceipt(lastMessage, transfers, Boolean(config.progress));
+      if (text !== lastMessage)
         writeSync(
           1,
           JSON.stringify({
             type: "item.completed",
             item: {
-              id: "feedback-partial",
+              id: result.partialResults.length ? "feedback-partial" : "feedback-transfer",
               type: "agent_message",
-              text: partialReceipt(config, result.partialResults, lastMessage),
+              text,
             },
           }) + "\n",
         );
