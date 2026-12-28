@@ -2,6 +2,12 @@
 
 ## 可选的运营问答
 
+只开放汇总时，在私有配置中设置 `"operationsStats": { "sshHost": "operator-production-alias", "readonlyRole": "operator_readonly_login" }`，不启用 `newUserDrag` 和 `rawProductionData`。将 [统计查询说明](operations-instructions.md) 加入对应规则。群聊从明细切到汇总时使用新的 Agent 名称，避免续接含旧明细的对话。
+
+`get_operations_stats` 在生产只读事务内聚合，返回时段去重总数、逐日人数和官网、商店、其他、未上报四类渠道统计。只接受日期范围或含今天的最近天数，以及是否查询活动。创建用户沿用原报表口径。注册人数按时段内注册、当前有效、未合并、未删除的非测试账号计算。逐日注册转化以注册日分组，拖拽以创建日分组，观察至查询时段结束。不同日期、不同渠道可能有重复用户。
+
+成员私聊使用按发送者分开的会话。仅在 `members.fullAccessSubjects` 列出经核实的私聊 subject（应用内 open_id 的 SHA-256 十六进制摘要）。当前事件的来源、subject、原会话身份和应用必须一致，才为获授权的私聊启用同一只读连接的明细和原始查询。删除授权时同时切换 Agent 名称，避免续接旧会话。不要在共享成员配置的顶层启用明细权限。
+
 私有配置设置 `"newUserDrag": { "sshHost": "operator-production-alias", "readonlyRole": "operator_readonly_login" }` 后，现有 Codex 增加
 只读 `get_new_user_drag_report`，沿原群回复卡片回答“今天新增多少人、是否都成功”“谁没有拖拽”及名字追问。
 默认统计北京时间今天有宠物创建记录的用户，包括此前注册者；排除后台标记测试用户及 pet-sync 恢复，按用户去重。

@@ -1,7 +1,7 @@
 // Guard arbitrary date ranges, channel attribution and read-only raw query boundaries.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { queryWindow, newUserDragReport } from "../new-user-drag.mjs";
+import { queryWindow, newUserDragReport, statsWindow } from "../new-user-drag.mjs";
 import { validateReadQuery } from "../production-data.mjs";
 
 for (const [name, sql] of [
@@ -20,6 +20,15 @@ for (const [name, sql] of [
   });
 
 const at = "2026-12-04T04:00:00Z";
+test("seven calendar days include the current partial day in Shanghai, not seven 24h periods", () => {
+  const now = "2026-12-28T16:05:00.000Z";
+  assert.deepEqual(statsWindow({ days: 7 }, now), { from: "2026-12-22T16:00:00.000Z", to: now });
+  assert.deepEqual(
+    statsWindow({ from: "2026-12-03", to: "2026-12-08" }, now),
+    queryWindow({ from: "2026-12-03", to: "2026-12-08" }, now),
+  );
+  assert.throws(() => statsWindow({ days: 0 }, now), /invalid_date_range/);
+});
 test("inclusive China dates become a half-open range; exact timestamps preserve hour boundaries", () => {
   assert.deepEqual(queryWindow({ from: "2026-12-01", to: "2026-12-03" }, at), {
     from: "2026-11-30T16:00:00.000Z",

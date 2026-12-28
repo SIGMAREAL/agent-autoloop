@@ -8,6 +8,43 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Inbox } from "../intake.mjs";
 
+test("statistics clients can request periods but never raw SQL, PII filters or per-user reports", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "stats-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      allowedConversations: ["a".repeat(64)],
+      repo: "example/app",
+      operationsStats: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "stats", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_operations_stats");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["days", "from", "includeActivity", "to"]);
+  assert.ok(!tools.some((x) => ["get_new_user_drag_report", "query_production_data"].includes(x.name)));
+  for (const name of ["get_new_user_drag_report", "query_production_data"]) {
+    const result = await client.callTool({ name, arguments: { sql: "SELECT 1" } });
+    assert.equal(result.isError, true);
+  }
+  const result = await client.callTool({ name: tool.name, arguments: { days: 7, from: "2026-12-22" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_date_range/);
+});
+
 test("explicit raw access exposes only a read query and rejects writes before SSH", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "raw-ops-mcp-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

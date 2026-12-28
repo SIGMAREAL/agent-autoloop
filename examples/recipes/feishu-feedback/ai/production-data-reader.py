@@ -5,12 +5,24 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
+def active_container(config):
+    state = config.get('activeAPIState')
+    if not state:
+        return config['production']['api']['container']
+    port = int(json.loads(Path(state).read_text())['candidatePort'])
+    assert 0 < port <= 65535
+    # The deploy-only state may lack a name, and the previous API can still be running.
+    name, = subprocess.check_output(
+        ['docker', 'ps', '--filter', 'label=com.petwins.release.candidate=1',
+         '--filter', f'publish={port}', '--format', '{{.Names}}'], text=True, timeout=10).splitlines()
+    return name
+
 request = OPS_REQUEST
 reader = request['readonlyRole']
 assert re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', reader)
 assert json.loads(Path('/etc/petwins/host-role.json').read_text())['role'] == 'production'
 config = json.loads(Path('/opt/petwins/deploy/release-host.json').read_text())
-api, = json.loads(subprocess.check_output(['docker', 'inspect', config['production']['api']['container']]))
+api, = json.loads(subprocess.check_output(['docker', 'inspect', active_container(config)]))
 env = dict(item.split('=', 1) for item in api['Config']['Env'])
 assert api['State']['Running'] and env['PETWINS_BACKEND_ENV'] == 'production'
 dsn = urlsplit(env['DATABASE_URL'])
@@ -35,7 +47,7 @@ DO $ops_guard$ BEGIN
 END $ops_guard$;
 """.replace('OPS_READER', reader)
 
-report = """
+cohort_sql = """
 WITH bounds AS (
  SELECT current_timestamp AS at,OPS_START AS start,OPS_END AS finish
 ), cohort AS (
@@ -53,7 +65,9 @@ WITH bounds AS (
  ON s.user_id=c.source_id OR s.user_id=c.id OR (s.user_id IS NULL AND EXISTS (
    SELECT 1 FROM public.petwins_app_devices d WHERE d.device_id=s.device_id AND d.user_id IN(c.id,c.source_id)))
  CROSS JOIN bounds b WHERE s.session_id NOT LIKE 'pet-sync:%' AND s.created_at >= b.start AND s.created_at < b.finish
-), intents AS (
+)
+"""
+report = cohort_sql + """, intents AS (
  SELECT user_id,device_id,COALESCE(NULLIF(local_pet_id,''),session_id) AS pet_key,min(created_at) AS created_at
  FROM sessions GROUP BY 1,2,3
 ), user_devices AS (
@@ -85,7 +99,74 @@ SELECT jsonb_build_object(
 FROM bounds b
 """
 
-if request['mode'] == 'report':
+# This query returns only counts, calendar dates and fixed distribution buckets.
+stats = cohort_sql + """, registrations AS (
+ SELECT u.id,u.created_at FROM public.petwins_users u CROSS JOIN bounds b
+ LEFT JOIN public.petwins_analytics_user_flags f ON f.user_id=u.id
+ WHERE u.created_at >= b.start AND u.created_at < b.finish AND u.account_state='active'
+ AND u.deleted_at IS NULL AND u.merged_into_user_id IS NULL AND NOT COALESCE(f.is_test,false)
+), creations AS (
+ SELECT s.user_id,s.device_id,s.created_at,
+ EXISTS (SELECT FROM public.petwins_app_analytics_events e WHERE e.device_id=s.device_id
+   AND e.event_type='desktop_pet.drag_released' AND e.received_at>s.created_at AND e.received_at<b.finish) AS dragged
+ FROM sessions s CROSS JOIN bounds b
+), distribution AS (
+ SELECT d.device_id, CASE
+ WHEN x.code IN ('官网','website','direct','standalone') THEN 'website'
+ WHEN x.code IN ('应用商店','app store','app-store','appstore','mas') THEN 'app-store'
+ WHEN x.code IS NULL OR x.code IN ('unknown','未上报') THEN 'unknown' ELSE 'other' END AS channel
+ FROM (SELECT DISTINCT device_id FROM creations) d CROSS JOIN bounds b
+ LEFT JOIN LATERAL (
+   SELECT lower(trim(v.code)) AS code FROM public.petwins_app_analytics_events e
+   CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(e.properties_json->>'distribution',''),
+     NULLIF(e.properties_json->>'distributionChannel',''),NULLIF(e.properties_json #>> '{session,identity,distribution}','')) code) v
+   WHERE e.device_id=d.device_id AND e.received_at>=b.start AND e.received_at<b.finish AND v.code IS NOT NULL
+   ORDER BY e.received_at DESC,e.id DESC LIMIT 1
+ ) x ON true
+), channels AS (
+ SELECT COALESCE(d.channel,'unknown') channel,count(DISTINCT user_id) users,
+ count(DISTINCT user_id) FILTER(WHERE dragged) dragged FROM creations LEFT JOIN distribution d USING(device_id) GROUP BY 1
+), facts AS (
+ SELECT id,created_at AS at,'registration' kind,EXISTS(SELECT FROM creations WHERE user_id=r.id) converted FROM registrations r
+ UNION ALL SELECT user_id,created_at,'creation',dragged FROM creations
+ UNION ALL SELECT NULL,calendar_date AT TIME ZONE 'Asia/Shanghai','day',false FROM bounds b
+ CROSS JOIN LATERAL generate_series(date_trunc('day',b.start AT TIME ZONE 'Asia/Shanghai'),
+  (b.finish-interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai',interval '1 day') AS dates(calendar_date)
+ OPS_ACTIVITY
+), counts AS (
+ SELECT (at AT TIME ZONE 'Asia/Shanghai')::date AS day,
+ count(DISTINCT id) FILTER (WHERE kind='registration') registered,
+ count(DISTINCT id) FILTER (WHERE kind='registration' AND converted) registered_creators,
+ count(DISTINCT id) FILTER (WHERE kind='creation') creators,
+ count(DISTINCT id) FILTER (WHERE kind='creation' AND converted) dragged,
+ count(DISTINCT id) FILTER (WHERE kind='active') active,
+ count(DISTINCT id) FILTER (WHERE kind='interaction') interacting
+ FROM facts GROUP BY GROUPING SETS ((1),())
+), results AS (
+ SELECT day,jsonb_build_object('registrations',registered,'registeredCreators',registered_creators,
+  'newUsers',creators,'withDrag',dragged,'withoutDrag',creators-dragged)
+  || CASE WHEN OPS_INCLUDE_ACTIVITY THEN jsonb_build_object('activeUsers',active,'interactingUsers',interacting)
+     ELSE '{}'::jsonb END AS metrics FROM counts
+)
+SELECT jsonb_build_object('range',jsonb_build_object('from',b.start,'to',b.finish),'timezone','Asia/Shanghai',
+ 'totals',(SELECT metrics FROM results WHERE day IS NULL),
+ 'daily',(SELECT jsonb_agg(metrics || jsonb_build_object('date',day) ORDER BY day) FROM results WHERE day IS NOT NULL),
+ 'channels',COALESCE((SELECT jsonb_object_agg(channel,jsonb_build_object('newUsers',users,
+   'withDrag',dragged,'withoutDrag',users-dragged)) FROM channels),'{}'::jsonb)) FROM bounds b
+"""
+activity = """
+ UNION ALL SELECT COALESCE(u.merged_into_user_id,u.id),e.received_at,
+ CASE WHEN e.event_type IN ('desktop_pet.drag_released','food_bowl.filled') THEN 'interaction' ELSE 'active' END,false
+ FROM public.petwins_app_analytics_events e CROSS JOIN bounds b
+ LEFT JOIN public.petwins_app_devices d ON e.user_id IS NULL AND d.device_id=e.device_id
+ JOIN public.petwins_users u ON u.id=COALESCE(e.user_id,d.user_id)
+ LEFT JOIN public.petwins_analytics_user_flags f ON f.user_id=u.id
+ WHERE e.received_at>=b.start AND e.received_at<b.finish AND NOT COALESCE(f.is_test,false)
+ AND e.event_type IN ('app.process_started','app.opened','app.reopened','app.process_heartbeat',
+   'desktop_pet.drag_released','food_bowl.filled')
+"""
+
+if request['mode'] in ('stats', 'report'):
     def timestamp(value, default):
         if not value:
             return default
@@ -93,7 +174,11 @@ if request['mode'] == 'report':
         return "'" + value + "'::timestamptz"
     start = timestamp(request.get('from'), "date_trunc('day',current_timestamp AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'")
     end = 'LEAST(current_timestamp,' + timestamp(request.get('to'), 'current_timestamp') + ')'
-    sql = report.replace('OPS_START', start).replace('OPS_END', end)
+    query = report
+    if request['mode'] == 'stats':
+        include = request.get('includeActivity') is True
+        query = stats.replace('OPS_ACTIVITY', activity if include else '').replace('OPS_INCLUDE_ACTIVITY', str(include))
+    sql = query.replace('OPS_START', start).replace('OPS_END', end)
 else:
     assert request['mode'] == 'sql'
     value = request['sql']

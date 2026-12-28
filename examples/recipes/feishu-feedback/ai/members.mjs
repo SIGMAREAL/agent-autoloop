@@ -10,6 +10,10 @@ function validate(config) {
     !/^cli_\w+$/.test(m?.appId || "") ||
     !/^ou_\w+$/.test(m.owner || "") ||
     !m.source ||
+    (m.fullAccessSubjects !== undefined &&
+      (!config.operationsStats?.readonlyRole ||
+        !Array.isArray(m.fullAccessSubjects) ||
+        !m.fullAccessSubjects.every(isId))) ||
     config.allowedConversations?.length ||
     config.newUserDrag ||
     config.rawProductionData
@@ -51,7 +55,11 @@ export function memberContext(config, path) {
     events.some((e) => e.source !== config.members.source || e.type !== "feishu.feedback" || e.subject !== subject)
   )
     throw Error("invalid_member_events");
-  return member(config, subject).config;
+  const scoped = member(config, subject).config;
+  // A verified direct-user relay and this event's tenant-scoped subject must agree first.
+  if (config.members.fullAccessSubjects?.includes(subject))
+    return { ...scoped, newUserDrag: config.operationsStats, rawProductionData: true };
+  return scoped;
 }
 
 export class MemberInboxes {

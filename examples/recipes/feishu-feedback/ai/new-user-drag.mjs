@@ -28,6 +28,28 @@ export function queryWindow({ from, to } = {}, at = new Date().toISOString()) {
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
 }
 
+export function statsWindow({ days, from, to } = {}, at = new Date().toISOString()) {
+  if (days !== undefined) {
+    if (from !== undefined || to !== undefined || !Number.isInteger(days) || days < 1 || days > 3660)
+      throw Error("invalid_date_range");
+    from = local(Date.parse(at) - (days - 1) * 86400000).slice(0, 10);
+  }
+  const range = queryWindow({ from, to }, at);
+  if (Date.parse(range.to) - Date.parse(range.from) > 3660 * 86400000) throw Error("invalid_date_range");
+  return range;
+}
+
+export async function queryOperationsStats(config, args, signal) {
+  const range = statsWindow(args);
+  const stats = await readProduction(
+    config,
+    { mode: "stats", ...range, includeActivity: args.includeActivity === true },
+    signal,
+  );
+  if (!stats.totals || !Array.isArray(stats.daily)) throw Error("ops_query_unavailable");
+  return stats;
+}
+
 function channelCode(value) {
   const v = String(value || "")
     .trim()

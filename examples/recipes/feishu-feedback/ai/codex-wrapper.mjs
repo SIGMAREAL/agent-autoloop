@@ -34,6 +34,7 @@ if (args[0] === "exec") {
       "find_issues",
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
+      ...(config.operationsStats ? ["get_operations_stats"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
       ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),

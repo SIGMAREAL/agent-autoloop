@@ -11,7 +11,7 @@ import { Inbox } from "./intake.mjs";
 import { FeedbackTools } from "./tools.mjs";
 import { PullRequests } from "./pull-requests.mjs";
 import { Documents } from "./documents.mjs";
-import { queryNewUserDrag } from "./new-user-drag.mjs";
+import { queryNewUserDrag, queryOperationsStats } from "./new-user-drag.mjs";
 import { queryProductionData } from "./production-data.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/feishu-a2ui";
 
@@ -73,6 +73,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
                         "read_issue",
                         "read_context",
                         "list_pull_requests",
+                        "get_operations_stats",
                         "get_new_user_drag_report",
                         "read_shared_document",
                         "plan_actions",
@@ -340,6 +341,20 @@ if (prQueries) {
         uiCards: pullRequestViews(result).map((view) => ({ title: view.title, text: saveView(config.stateDir, view) })),
       };
     },
+    true,
+  );
+}
+if (config.operationsStats) {
+  register(
+    "get_operations_stats",
+    "Live aggregate counts only. Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
+    {
+      days: z.number().int().min(1).max(3660).optional(),
+      from: z.string().max(40).optional(),
+      to: z.string().max(40).optional(),
+      includeActivity: z.boolean().optional(),
+    },
+    (args, extra) => queryOperationsStats(config.operationsStats, args, extra?.signal),
     true,
   );
 }

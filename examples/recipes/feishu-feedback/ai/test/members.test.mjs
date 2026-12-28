@@ -116,6 +116,31 @@ test("members have separate inboxes and trusted destinations on restart; reject 
   assert.equal(more.entries.size, 2);
   assert.deepEqual(more.counts(), boxes.counts());
 });
+test("only a verified member DM gets the owner's read scope, even when others claim the same identity", async (t) => {
+  const { config, relay, dir } = fixture(t);
+  config.operationsStats = { sshHost: "prod", readonlyRole: "reports" };
+  config.members.fullAccessSubjects = [hash("ou_a")];
+  for (const id of ["ou_a", "ou_b"]) {
+    relay.receive(dm(id));
+    await relay.tick();
+  }
+  const path = join(dir, "context.json");
+  const resolve = (id) => {
+    const event = { source: "members", type: "feishu.feedback", subject: hash(id), detail: "ou_a" };
+    writeFileSync(path, JSON.stringify({ events: [event] }));
+    return memberContext(config, path);
+  };
+  const authorized = resolve("ou_a");
+  assert.deepEqual(authorized.newUserDrag, config.operationsStats);
+  assert.equal(authorized.rawProductionData, true);
+  const ordinary = resolve("ou_b");
+  assert.ok(ordinary.operationsStats);
+  assert.ok(!ordinary.newUserDrag && !ordinary.rawProductionData);
+  assert.ok(!config.newUserDrag && !config.rawProductionData);
+  writeFileSync(ordinary.cardNotifications.relayConfig, JSON.stringify({ appId: "cli_test", directUser: "ou_a" }));
+  assert.throws(() => resolve("ou_b"), /unauthorized_member/);
+});
+
 test("pending DMs are withheld if the tenant changes before delivery", async (t) => {
   const { relay, store } = fixture(t);
   relay.receive(dm("ou_new"));
