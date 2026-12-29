@@ -135,6 +135,6 @@ export function issueResultView(result) {
   return githubView({
     title: `${result.status} · ${result.repo} #${result.number}`,
     items: [item],
-    ...(links.length ? { footer: { text: "Ithaca 处理结果", links } } : {}),
+    ...(links.length ? { footer: { text: result.footerText || "Ithaca 处理结果", links } } : {}),
   });
 }

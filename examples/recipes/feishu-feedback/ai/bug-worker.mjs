@@ -3,8 +3,8 @@ import { readFileSync, statSync, mkdirSync, realpathSync } from "node:fs";
 import { join, isAbsolute, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readInbox, personFor, fixes } from "./bug-inbox.mjs";
-import { transport, github } from "./bug-service.mjs";
-import { answerQuestions, describe, loadIssues, linkedFix, notifyFinal, reportText } from "./bug-status.mjs";
+import { checkTarget, github } from "./bug-service.mjs";
+import { answerQuestions, describe, loadIssues, linkedFix, finalNotices, queryCards } from "./bug-status.mjs";
 import { systemic } from "./governance.mjs";
 process.umask(0o077);
 const [command, path, number, version, channel] = process.argv.slice(2);
@@ -30,13 +30,28 @@ if (
   !/^[\w.-]+$/.test(g.base) ||
   !/^[\w-]+$/.test(g.owner) ||
   c.cardNotifications.profile !== g.profile ||
-  c.cardNotifications.enabled !== false ||
+  c.cardNotifications.enabled !== true ||
+  c.cardNotifications.command ||
+  c.progress ||
+  !g.trackingRule ||
+  !isAbsolute(g.hubDb) ||
+  !Array.isArray(c.cardNotifications.viewRules) ||
+  c.cardNotifications.viewRules.length !== 2 ||
+  ![g.queryRule, g.trackingRule].every((r) => c.cardNotifications.viewRules.includes(r)) ||
   !/^cli_\w+$/.test(g.tenantApp)
 )
   throw Error("invalid_governance_binding");
-const out = transport(c);
+const relay = JSON.parse(readFileSync(c.cardNotifications.relayConfig, "utf8"));
+if (relay.directUser || relay.chatIds?.length !== 1 || relay.chatIds[0] !== g.target || relay.appId !== g.tenantApp)
+  throw Error("invalid_card_destination");
+async function submit(summary, notice) {
+  if (!notice.length) return console.log(summary);
+  if (notice.length > 10) throw Error("too_many_reply_cards");
+  await checkTarget(c);
+  console.log(summary + "\n\n```agent-autoloop\n" + JSON.stringify({ notice }) + "\n```");
+}
 if (command === "check") {
-  out.check();
+  await checkTarget(c);
   const count = readInbox(c, g.since).filter((e) => e.bug).length;
   console.log("专群与收件箱核对通过，新决策 " + count);
 } else {
@@ -46,6 +61,10 @@ if (command === "check") {
   const get = db.prepare("SELECT v FROM facts WHERE k=?");
   const set = db.prepare("INSERT OR REPLACE INTO facts VALUES(?,?)");
   const state = { get: (k) => JSON.parse(get.get(k)?.v ?? "null"), set: (k, v) => set.run(k, JSON.stringify(v)) };
+  // The hub owns retries once a notice has been committed. Keep the old delivery receipts and silent baseline.
+  const hub = new DatabaseSync(g.hubDb, { readOnly: true });
+  const recorded = hub.prepare("SELECT 1 FROM cards WHERE rule=? AND fyi=1 AND substr(key,-65)=? LIMIT 1");
+  const known = (key) => state.get(key) || recorded.get(command === "query" ? g.queryRule : g.trackingRule, ":" + key);
   try {
     async function snapshot() {
       const history = JSON.parse(readFileSync(g.historyFile, "utf8"));
@@ -82,22 +101,21 @@ if (command === "check") {
       const inbox = new DatabaseSync(join(c.stateDir, "feedback.sqlite"), { readOnly: true });
       try {
         const row = inbox.prepare("SELECT envelope FROM feedback WHERE id=?");
-        await answerQuestions({
+        const cards = await answerQuestions({
           c,
           events,
-          state,
+          known,
           read: (id) => JSON.parse(row.get(id).envelope),
           snapshot,
-          send: out.send,
         });
-        console.log("已答复专群 Bug 查询");
+        await submit("专群 Bug 查询完成", cards);
       } finally {
         inbox.close();
       }
     } else if (["tick", "baseline", "preview"].includes(command)) {
       const rows = await snapshot();
       if (command === "preview") {
-        console.log(reportText(rows, { historical: true, all: true }));
+        console.log(JSON.stringify(queryCards(c.stateDir, c.repo, rows, { historical: true, all: true })));
       } else {
         const api = github(c);
         for (const p of rows) {
@@ -108,8 +126,9 @@ if (command === "check") {
         }
         state.set("queue", rows);
         state.set("improvements", systemic(rows));
-        await notifyFinal(rows, state, command === "baseline" ? () => true : out.send, c.repo);
-        console.log("已核对 " + rows.length + " 张 Bug。");
+        const cards = finalNotices(c, rows, known);
+        if (command === "baseline") for (const card of cards) state.set(card.key, true);
+        await submit("已核对 " + rows.length + " 张 Bug。", command === "baseline" ? [] : cards.slice(0, 10));
       }
     } else if (command === "release" || command === "accept") {
       const p = state.get("queue")?.find((p) => p.number === Number(number));
@@ -125,6 +144,7 @@ if (command === "check") {
     console.error("Bug 任务未完成", e.errors?.map((x) => x.code || x.name) || e.code || e.name);
     process.exitCode = 1;
   } finally {
+    hub.close();
     db.close();
   }
 }

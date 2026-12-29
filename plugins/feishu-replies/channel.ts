@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -86,6 +87,18 @@ function settings(file: string, subject?: string) {
     (target[0] !== "--user-id" || target[1] === config.members.owner || relay.appId !== config.members.appId)
   )
     throw Error("invalid_member_destination");
+  if (c.viewRules !== undefined) {
+    if (
+      !Array.isArray(c.viewRules) ||
+      !c.viewRules.length ||
+      c.viewRules.some((r: unknown) => typeof r !== "string" || !r) ||
+      config.progress ||
+      target[0] !== "--chat-id" ||
+      config.allowedConversations?.length !== 1 ||
+      createHash("sha256").update(target[1]).digest("hex") !== config.allowedConversations[0]
+    )
+      throw Error("invalid_view_binding");
+  }
   const command = c.command ?? [c.program];
   if (!Array.isArray(command) || !command.length || command.some((p) => typeof p !== "string" || !p))
     throw new Error("reply_command_required");
@@ -235,12 +248,25 @@ export default async function replies({ hub, options, signal, log }: Context) {
         const subject = db ? memberSubject(db, card.id, root.rule, root.members.source) : undefined;
         const { active, live, publish } = get(subject);
         const c = active();
+        let rule = c.rule;
+        const viewRules = c.config.cardNotifications.viewRules;
+        if (viewRules) {
+          if (!card.rule || !viewRules.includes(card.rule) || card.kind !== "notice")
+            throw Error("unapproved_view_rule");
+          // Acknowledge operational notices locally. Only completed, stored views can leave this channel.
+          if (card.state !== "closed" || card.result || !card.text.startsWith("a2ui:")) {
+            log("filtered non-view notice " + card.id);
+            await hub.delivered(card.id, card.version, null);
+            continue;
+          }
+          rule = card.rule;
+        }
         if (card.ref && !card.result) {
           await hub.delivered(card.id, card.version, card.ref);
           continue;
         }
         const avatars = new Avatars({ ...c, signal, log });
-        const payload = await renderReply(card, c.rule, c.stateDir, (url) => avatars.resolve(url));
+        const payload = await renderReply(card, rule, c.stateDir, (url) => avatars.resolve(url));
         const key = "feedback-reply-" + card.id;
         let placeholder = null;
         if (!card.ref && live) {

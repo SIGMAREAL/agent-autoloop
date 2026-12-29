@@ -36,6 +36,10 @@ Codex 最后输出：
 
 查看 `agent-autoloop runs 飞书反馈建单`、`why <轮次>`。暂停规则会停止处理新消息；移除此通道配置并重启即可卸载。测试 `node --test tests/feishu-replies.test.ts` 使用临时中台和假 CLI，不操作在线消息或数据库。
 
+### 多规则专群只接收已完成的视图
+
+在单群 AI 配置的 `cardNotifications.viewRules` 明确列出可以共用通道的规则名。配置 `allowedConversations` 必须只有该群 ID 的 SHA-256，不能启用 progress 或私聊。两条或多条规则可以发送保存在同一私有 stateDir 下的 A2UI 视图引用。通道对过程告警和普通文本只记录过滤结果，不向飞书转发。未配置此项时保留原有单规则行为。
+
 ## 官方 A2UI 与飞书映射
 
 使用 [A2UI 1.0](https://a2ui.org/concepts/sdks/) 的官方 Basic Catalog；`ui.mjs` 通过官方 MessageProcessor 校验协议和组件，再通过 NodeResolver 解析数据绑定，最后自行生成飞书 JSON 2.0。协议与绑定没有自行重写。

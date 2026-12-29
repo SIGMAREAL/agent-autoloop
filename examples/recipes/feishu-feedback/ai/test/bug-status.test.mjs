@@ -1,13 +1,22 @@
 // Keep status requests separate from user reports; never let a query dispatch a fix or leak progress.
-import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadView, renderA2ui } from "@agent-autoloop/feishu-a2ui";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { statusRequest } from "../bug-question.mjs";
-import { describe, reportText, notifyFinal, answerQuestions, loadIssues } from "../bug-status.mjs";
+import { describe, queryCards, finalNotices, answerQuestions, loadIssues } from "../bug-status.mjs";
 import { dispatchOne } from "../intake.mjs";
 const when = Date.UTC(2026, 11, 28);
 const msg = (text) => ({ message: { type: "text", text }, attachments: [] });
 const question = "@_user_1 现在有哪些一直在反馈的 BUG？";
+const dir = mkdtempSync(join(tmpdir(), "bug-cards-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+const rendered = (card) => renderA2ui(loadView(dir, card.text));
+const asText = (rows, q) => JSON.stringify(loadView(dir, queryCards(dir, c.repo, rows, q)[0].text));
 const c = {
+  stateDir: dir,
   repo: "org/repo",
   rule: "intake",
   bugGovernance: { queryRule: "query", eventSource: "private", owner: "owner", base: "main" },
@@ -80,7 +89,7 @@ test("the answer separates repeat evidence from extra records and never invents 
   assert.equal(p.records, 3);
   assert.equal(p.unknown, 1);
   assert.equal(p.owner, "未指派");
-  const text = reportText([p], statusRequest(msg(question)));
+  const text = asText([p], statusRequest(msg(question)));
   for (const s of ["#9", "渲染错误", "1 次", "3 条", "未指派", "待排查", "建议"]) assert.ok(text.includes(s), s);
   const q = make({
     issue: { ...issue, assignees: { nodes: [{ login: "sam" }] }, labels: { nodes: [{ name: "P1" }] } },
@@ -99,8 +108,13 @@ test("draft, progress, failed checks and merge stay silent; review and acceptanc
   const pr = { number: 17, state: "OPEN", isDraft: false, headRefOid: "abc", checks: "SUCCESS", linked: true };
   const seen = new Map(),
     out = [];
-  const push = (p) =>
-    notifyFinal([p], { get: (k) => seen.get(k), set: (k, v) => seen.set(k, v) }, (s) => out.push(s), c.repo);
+  const push = (p) => {
+    for (const card of finalNotices(c, [p], (key) => seen.has(key))) {
+      assert.ok(card.fyi);
+      seen.set(card.key, true);
+      out.push(card);
+    }
+  };
   for (const p of [
     make(),
     make({ pr: { ...pr, isDraft: true } }),
@@ -116,8 +130,14 @@ test("draft, progress, failed checks and merge stay silent; review and acceptanc
   await push(make({ release: "1.2 / Mac" }));
   await push(make({ release: "1.2 / Mac", accepted: true }));
   assert.equal(out.length, 2);
-  assert.ok(out[0].includes("/pull/17"));
-  assert.match(out[1], /待验收/);
+  const review = JSON.stringify(await rendered(out[0])),
+    accept = JSON.stringify(await rendered(out[1]));
+  assert.ok(review.includes("/pull/17"));
+  assert.match(review, /待审核/);
+  assert.doesNotMatch(review, /Ithaca/);
+  assert.match(accept, /待验收/);
+  assert.match(accept, /1.2 \/ Mac/);
+  assert.ok(accept.includes("/issues/9"));
 });
 test("only authenticated group queries reply, once per original message", async () => {
   const id = "b".repeat(64),
@@ -130,9 +150,14 @@ test("only authenticated group queries reply, once per original message", async 
       c,
       events,
       read: () => ({ ...msg(question), source: { conversationId: subject } }),
-      state: { get: (k) => saved.get(k), set: (k, v) => saved.set(k, v) },
+      known: (key) => saved.has(key),
       snapshot: async () => [make()],
-      send: (t) => sent.push(t),
+    }).then((cards) => {
+      for (const card of cards) {
+        assert.ok(card.fyi);
+        saved.set(card.key, true);
+        sent.push(card);
+      }
     });
   await assert.rejects(run([{ ...event, source: "other" }]));
   await assert.rejects(run([{ ...event, subject: "wrong" }]));
@@ -155,11 +180,11 @@ test("repeat queries focus on repeat candidates, full historical list excludes l
   const q = statusRequest(
     msg("现在有哪些一直在反馈的 BUG？请把历史 19 个 BUG 的反馈次数、优先级、负责人和处理进度都列出来。"),
   );
-  const full = reportText(rows, q);
+  const full = asText(rows, q);
   assert.match(full, /#11 /);
   assert.match(full, /#9 /);
   assert.doesNotMatch(full, /#20 /);
-  const brief = reportText(rows, statusRequest(msg(question)));
+  const brief = asText(rows, statusRequest(msg(question)));
   assert.doesNotMatch(brief, /#11 /);
   assert.match(brief, /#20 /);
 });
@@ -170,18 +195,37 @@ test("snapshot errors return one clear failure without partial or cached claims"
     subject: c.allowedConversations[0],
     detail: JSON.stringify({ deliveryId: "f".repeat(64) }),
   };
-  const sent = [];
-  await answerQuestions({
+  const sent = await answerQuestions({
     c,
     events: [event],
     read: () => ({ ...msg(question), source: { conversationId: event.subject } }),
-    state: { get: () => null, set: () => {} },
+    known: () => false,
     snapshot: async () => {
       throw Error("private");
     },
-    send: (t) => sent.push(t),
   });
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /未能/);
-  assert.doesNotMatch(sent[0], /private/);
+  assert.match(JSON.stringify(await rendered(sent[0])), /未能/);
+  assert.doesNotMatch(JSON.stringify(await rendered(sent[0])), /private/);
+});
+
+test("nineteen historical issues fit one native paginated report and a single query links to the issue", async () => {
+  const rows = Array.from({ length: 19 }, (_, i) => ({
+    ...make(),
+    number: i + 1,
+    historical: true,
+    title: "渲染 | 缺陷 " + i,
+  }));
+  const cards = queryCards(dir, c.repo, rows, { historical: true, all: true });
+  assert.equal(cards.length, 1);
+  const payload = await rendered(cards[0]);
+  const table = payload.body.elements.find((e) => e.tag === "table");
+  assert.equal(table.rows.length, 19);
+  assert.equal(table.page_size, 10);
+  assert.equal(table.columns.length, 5);
+  assert.equal(table.rows[18].col_0, "#19 渲染 | 缺陷 18");
+  assert.equal(table.rows[0].col_3, "未指派");
+  const detail = JSON.stringify(await rendered(queryCards(dir, c.repo, rows, { number: 7 })[0]));
+  assert.match(detail, /issues\/7/);
+  assert.doesNotMatch(detail, /issues\/8/);
 });
