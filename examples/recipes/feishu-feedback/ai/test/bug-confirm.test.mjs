@@ -15,7 +15,7 @@ const chat = "oc_example",
 const cfg = {
   repo: "org/app",
   allowedConversations: [cid],
-  bugGovernance: { target: chat, live: false, confirmation: { transport: "reactions", preview: true } },
+  bugGovernance: { target: chat, live: false, confirmation: { transport: "form", preview: true } },
 };
 const input = {
   deliveryId: id,
@@ -79,10 +79,10 @@ test("a draft has an immutable sender, one decision, an in-place update and no g
   assert.match(JSON.stringify(payload), /未匹配/);
   assert.doesNotMatch(JSON.stringify(payload), /ou_sender/);
   records.sent(id, "om_card");
-  assert.equal(records.answer("om_other", "ou_sender", "OK"), false);
-  assert.equal(records.answer("om_card", "ou_other", "OK"), false);
-  assert.equal(records.answer("om_card", "ou_sender", "OK"), true);
-  assert.equal(records.answer("om_card", "ou_sender", "CrossMark"), false);
+  assert.equal(records.answer("om_other", "ou_sender", "confirm"), false);
+  assert.equal(records.answer("om_card", "ou_other", "confirm"), false);
+  assert.equal(records.answer("om_card", "ou_sender", "confirm"), true);
+  assert.equal(records.answer("om_card", "ou_sender", "cancel"), false);
   assert.equal(records.next().ref, "om_card");
   assert.equal(inbox.get(id).issueNumber, null);
   assert.equal(inbox.get(id).decision, "draft");
@@ -130,4 +130,16 @@ test("the native form binds the current app, actor and message and stores one op
   assert.equal(result.note, "另一个入口");
   assert.equal(result.relation, "不同问题");
   assert.equal(result.impact, "无法继续使用");
+});
+test("operators see only native form controls, never a reaction fallback", async () => {
+  const payload = await confirmationCard({
+    ...input,
+    device: { state: "candidate", environment: "macOS", timeline: "等待超时" },
+    cause: "进度层未退出",
+    next: "查首帧",
+    transport: "reactions",
+  });
+  assert.equal(payload.body.elements.at(-1).tag, "form");
+  assert.match(JSON.stringify(payload), /进度层未退出/);
+  assert.doesNotMatch(JSON.stringify(payload), /表情/);
 });

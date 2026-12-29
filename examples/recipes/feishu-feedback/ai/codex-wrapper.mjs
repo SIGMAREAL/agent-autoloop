@@ -42,7 +42,7 @@ if (args[0] === "exec") {
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
       ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
-      drafting ? "prepare_bug" : "create_issue",
+      ...(drafting ? ["inspect_bug", "prepare_bug"] : ["create_issue"]),
       "record_decision",
     ],
     // Issue writes and optional local task planning have explicit operator authorization.

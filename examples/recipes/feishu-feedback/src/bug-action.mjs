@@ -23,7 +23,7 @@ export async function confirmAction(event, config, forward) {
       source: { conversationId: hash(chat) },
       actor: operator.open_id,
       ref,
-      choice: cancel ? "CrossMark" : "OK",
+      choice: cancel ? "cancel" : "confirm",
       info: cancel ? {} : { impact, relation, note },
     });
     return { toast: { type: "success", content: cancel ? "已取消" : "已确认，演练未建单。" } };

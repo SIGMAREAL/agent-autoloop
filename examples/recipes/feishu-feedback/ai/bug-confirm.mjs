@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { binding, renderReply } from "../../../../plugins/feishu-replies/channel.ts";
-import { run } from "@agent-autoloop/feishu-a2ui/cli";
 import { privateData } from "./tools.mjs";
 import { digest } from "./governance.mjs";
 import { checkTarget } from "./bug-service.mjs";
@@ -23,11 +22,11 @@ export const draftFields = {
   issue: z.number().int().positive().optional(),
   impact: z.enum(["可继续使用", "无法继续使用"]).optional(),
   environment: safe.optional(),
+  cause: safe.optional(),
+  next: safe.optional(),
 };
 const schema = z.object(draftFields).strict();
 const hash = (s) => createHash("sha256").update(s).digest("hex");
-const choices = { OK: "确认", JIAYI: "作为另一条用户反馈", THINKING: "用户没说", CrossMark: "取消" };
-const options = (d) => ["OK", ...(d.issue ? ["JIAYI"] : []), ...(!d.impact ? ["THINKING"] : []), "CrossMark"];
 // Only a literal identifier in the original report can trigger this bounded lookup.
 // The model has no SQL tool or access to the operator's own account.
 export async function resolveDevice(text, reader, query = queryProductionData) {
@@ -70,7 +69,7 @@ export class BugConfirmations {
     const g = c.bugGovernance;
     if (
       g.live !== false ||
-      !["form", "reactions"].includes(g.confirmation.transport) ||
+      g.confirmation.transport !== "form" ||
       g.confirmation.preview !== true ||
       c.allowedConversations.length !== 1 ||
       c.allowedConversations[0] !== hash(g.target)
@@ -80,7 +79,7 @@ export class BugConfirmations {
       `CREATE TABLE IF NOT EXISTS bug_drafts(id TEXT PRIMARY KEY, draft TEXT NOT NULL, reporter TEXT NOT NULL, ref TEXT UNIQUE, outcome TEXT, synced INTEGER DEFAULT 0, poll INTEGER DEFAULT 0, created INTEGER NOT NULL)`,
     );
   }
-  async prepare(input, tools) {
+  async prepare(input, tools, evidence) {
     const { deliveryId: id, ...data } = schema.parse(input);
     const row = this.inbox.get(id),
       source = row.envelope.source;
@@ -93,8 +92,9 @@ export class BugConfirmations {
       if (found.number !== data.issue || !/^bug[(（:：]/i.test(found.title)) throw Error("invalid_candidate");
     }
     const g = this.cfg.bugGovernance;
-    data.device = await resolveDevice(row.envelope.message.text, g.confirmation.reader);
-    data.transport = g.confirmation.transport;
+    data.device = evidence?.device ?? (await resolveDevice(row.envelope.message.text, g.confirmation.reader));
+    if (evidence?.references?.length) data.references = evidence.references.slice(-4);
+    if (data.cause && !data.references) throw Error("source_evidence_required");
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
@@ -128,8 +128,7 @@ export class BugConfirmations {
     const r = this.db.prepare("SELECT * FROM bug_drafts WHERE ref=? AND outcome IS NULL").get(ref);
     if (!r || !/^ou_[\w-]+$/.test(actor) || digest([this.cfg.allowedConversations[0], actor]) !== r.reporter)
       return false;
-    const d = JSON.parse(r.draft);
-    if (!options(d).includes(choice) || Date.now() - r.created > 86400000) return false;
+    if (!["confirm", "cancel"].includes(choice) || Date.now() - r.created > 86400000) return false;
     const note = info.note?.trim();
     if (note && !safe.safeParse(note).success) return false;
     const outcome = JSON.stringify({
@@ -146,11 +145,15 @@ export class BugConfirmations {
 }
 export async function confirmationCard(d, result) {
   const device = d.device;
-  const status = { unknown: "未匹配", ambiguous: "多个候选，暂不绑定", unavailable: "查询暂不可用", matched: "已匹配" }[
-    device.state
-  ];
+  const status = {
+    unknown: "未匹配",
+    candidate: "唯一候选，待核实",
+    ambiguous: "多个候选，暂不绑定",
+    unavailable: "查询暂不可用",
+    matched: "已匹配",
+  }[device.state];
   const expired = result?.choice === "expired";
-  const canceled = expired || result?.choice === "CrossMark";
+  const canceled = expired || result?.choice === "cancel";
   const title =
     "【演练】" + (expired ? "已过期" : canceled ? "已取消" : result ? "已确认" : "待确认") + " · " + d.title;
   const impact = result?.impact || d.impact;
@@ -158,9 +161,11 @@ export async function confirmationCard(d, result) {
     d.summary,
     "模块 · " + d.module + "　用户 · " + status,
     d.environment && "用户提供 · " + d.environment,
-    device.environment && "近期设备记录 · " + device.environment,
-    d.issue &&
-      "相似工单 · #" + d.issue + "  " + (result?.relation || (result?.choice === "JIAYI" ? "独立反馈" : "待核对")),
+    device.environment && "设备记录 · " + device.environment,
+    device.timeline && "遥测 · " + device.timeline,
+    d.cause && "排查 · " + d.cause,
+    d.next && "待核实 · " + d.next,
+    d.issue && "相似工单 · #" + d.issue + "  " + (result?.relation || "待核对"),
     impact && "影响 · " + impact,
     result?.note && "补充 · " + result.note,
   ];
@@ -173,60 +178,46 @@ export async function confirmationCard(d, result) {
   const plain = (content) => ({ tag: "plain_text", content });
   const add = (content) => card.body.elements.push({ tag: "div", text: plain(content) });
   if (result) {
-    if (!canceled) add("提交人已确认 · " + choices[result.choice]);
+    if (!canceled) add("提交人已确认");
     add("演练结束，未建单、未计次、未启动修复。");
   } else {
     add("仅提交人可操作 · 本次不建单、不计次、不修复");
-    if (d.transport === "reactions") {
-      add(
-        [
-          "点卡片下方表情完成确认",
-          "👌 确认现状",
-          d.issue && "➕1 另一位用户也遇到",
-          !impact && "🤔 用户没说能否继续",
-          "❌ 取消",
-        ]
-          .filter(Boolean)
-          .join("　"),
+    const select = (name, label, pairs) => ({
+      tag: "select_static",
+      name,
+      placeholder: plain(label),
+      options: pairs.map(([value, s]) => ({ value, text: plain(s) })),
+    });
+    const elements = [];
+    if (!impact)
+      elements.push(
+        select("impact", "还能继续操作吗？（选填）", [
+          ["yes", "可以"],
+          ["no", "不行"],
+          ["unknown", "用户没说"],
+        ]),
       );
-    } else {
-      const select = (name, label, pairs) => ({
-        tag: "select_static",
-        name,
-        placeholder: plain(label),
-        options: pairs.map(([value, s]) => ({ value, text: plain(s) })),
+    if (d.issue)
+      elements.push(
+        select("relation", "与已有工单的关系（选填）", [
+          ["same", "同一次反馈"],
+          ["new", "另一位用户也遇到"],
+          ["different", "不同问题"],
+        ]),
+      );
+    elements.push({ tag: "input", name: "note", max_length: 200, placeholder: plain("修改或补充说明（选填）") });
+    for (const [name, label] of [
+      ["confirm", "确认提交（演练）"],
+      ["cancel", "取消"],
+    ])
+      elements.push({
+        tag: "button",
+        form_action_type: "submit",
+        name: "ops_bug_" + name,
+        type: name === "cancel" ? "default" : "primary",
+        text: plain(label),
       });
-      const elements = [];
-      if (!impact)
-        elements.push(
-          select("impact", "还能继续操作吗？（选填）", [
-            ["yes", "可以"],
-            ["no", "不行"],
-            ["unknown", "用户没说"],
-          ]),
-        );
-      if (d.issue)
-        elements.push(
-          select("relation", "与已有工单的关系（选填）", [
-            ["same", "同一次反馈"],
-            ["new", "另一位用户也遇到"],
-            ["different", "不同问题"],
-          ]),
-        );
-      elements.push({ tag: "input", name: "note", max_length: 200, placeholder: plain("修改或补充说明（选填）") });
-      for (const [name, label] of [
-        ["confirm", "确认提交（演练）"],
-        ["cancel", "取消"],
-      ])
-        elements.push({
-          tag: "button",
-          form_action_type: "submit",
-          name: "ops_bug_" + name,
-          type: name === "cancel" ? "default" : "primary",
-          text: plain(label),
-        });
-      card.body.elements.push({ tag: "form", name: "ops_bug", elements });
-    }
+    card.body.elements.push({ tag: "form", name: "ops_bug", elements });
   }
   return card;
 }
@@ -235,26 +226,6 @@ export function confirmationConsumer(inbox, c, file) {
   const records = new BugConfirmations(inbox, c);
   const g = c.bugGovernance;
   const reply = binding(file, undefined, false);
-  async function reactions(ref, emoji) {
-    const args = [
-      "im",
-      "reactions",
-      emoji ? "create" : "list",
-      "--profile",
-      g.profile,
-      "--as",
-      "bot",
-      "--message-id",
-      ref,
-      "--json",
-      ...(emoji
-        ? ["--data", JSON.stringify({ reaction_type: { emoji_type: emoji } })]
-        : ["--user-id-type", "open_id", "--page-size", "50"]),
-    ];
-    const r = JSON.parse(await run([c.cardNotifications.program], args, "", undefined, 10000));
-    if (!r.ok || r.identity !== "bot") throw Error("reaction_failed");
-    return r.data.items || [];
-  }
   const tick = async () => {
     const r = records.next();
     if (!r) return;
@@ -276,9 +247,6 @@ export function confirmationConsumer(inbox, c, file) {
         return;
       }
       records.sent(r.id, ref);
-      if (d.transport === "reactions") {
-        for (const emoji of options(d)) await reactions(ref, emoji);
-      }
       return;
     }
     const age = Date.now() - r.created;
@@ -288,16 +256,7 @@ export function confirmationConsumer(inbox, c, file) {
         .run(JSON.stringify({ choice: "expired" }), r.id);
       return;
     }
-    if (d.transport === "form") {
-      pause(60000);
-      return;
-    }
-    pause(age < 180000 ? 4500 : age < 3600000 ? 30000 : 300000);
-    const list = await reactions(r.ref);
-    for (const item of list) {
-      const op = item.operator;
-      if (op?.operator_type === "user" && records.answer(r.ref, op.operator_id, item.reaction_type.emoji_type)) return;
-    }
+    pause(60000);
   };
   const respond = (e) => {
     if (e.source?.conversationId !== c.allowedConversations[0] || g.confirmation.transport !== "form")
