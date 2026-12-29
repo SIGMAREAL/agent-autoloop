@@ -275,22 +275,41 @@ register(
   (args) => tools.readIssue(args),
   true,
 );
-register(
-  "create_issue",
-  "Create one redacted feedback Issue after duplicate search. No code, PR, merge, deployment or group-message capability.",
-  {
-    deliveryId,
-    actionKey,
-    title: z.string().min(1).max(200),
-    body: z.string().min(1).max(20_000),
-    attachments: z
-      .array(z.object({ deliveryId, index: z.number().int().min(0).max(9) }))
-      .max(10)
-      .optional(),
-  },
-  (args) => tools.createIssue(args),
-  false,
-);
+if (config.bugGovernance?.confirmation) {
+  const { BugConfirmations, draftFields } = await import("./bug-confirm.mjs");
+  const drafts = new BugConfirmations(inbox, config);
+  register(
+    "prepare_bug",
+    "Prepare a redacted operator confirmation, no GitHub writes. Supply title, summary of observed facts and module, optionally a verified similar bug number (issue), impact only when explicit, environment only from this report. Do not include names, codes or identifiers.",
+    draftFields,
+    async (args) => {
+      if (
+        !readContext().events.some(
+          (e) => e.type === "feishu.feedback" && JSON.parse(e.detail).deliveryId === args.deliveryId,
+        )
+      )
+        throw Error("unknown_feedback_id");
+      return drafts.prepare(args, tools);
+    },
+    false,
+  );
+} else
+  register(
+    "create_issue",
+    "Create one redacted feedback Issue after duplicate search. No code, PR, merge, deployment or group-message capability.",
+    {
+      deliveryId,
+      actionKey,
+      title: z.string().min(1).max(200),
+      body: z.string().min(1).max(20_000),
+      attachments: z
+        .array(z.object({ deliveryId, index: z.number().int().min(0).max(9) }))
+        .max(10)
+        .optional(),
+    },
+    (args) => tools.createIssue(args),
+    false,
+  );
 register(
   "record_decision",
   "Record ignored conversation, insufficient evidence or a verified duplicate without creating an Issue.",

@@ -1,0 +1,133 @@
+// A rehearsal must not write an issue, attribute a report to the operator, or accept another operator's click.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { Inbox } from "../intake.mjs";
+import { FeedbackTools } from "../tools.mjs";
+import { digest } from "../governance.mjs";
+import { BugConfirmations, confirmationCard, resolveDevice } from "../bug-confirm.mjs";
+const chat = "oc_example",
+  cid = createHash("sha256").update(chat).digest("hex"),
+  id = "a".repeat(64);
+const cfg = {
+  repo: "org/app",
+  allowedConversations: [cid],
+  bugGovernance: { target: chat, live: false, confirmation: { transport: "reactions", preview: true } },
+};
+const input = {
+  deliveryId: id,
+  title: "背包打开礼物失败",
+  summary: "打开礼物后屏幕提示未知错误",
+  module: "背包",
+  issue: 41,
+};
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "bug-confirm-"));
+  const inbox = new Inbox(dir, [cid]);
+  t.after(() => {
+    inbox.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  inbox.accept({
+    schema: "petwins.feishu.message.v1",
+    deliveryId: id,
+    source: {
+      messageId: "om_in",
+      conversationId: cid,
+      reporterKey: digest([cid, "ou_sender"]),
+      createdAt: "1700000000000",
+    },
+    message: { type: "text", text: "有人反馈礼物打不开" },
+    attachments: [],
+  });
+  inbox.searched(id);
+  const records = new BugConfirmations(inbox, cfg);
+  const calls = [];
+  const tools = new FeedbackTools(inbox, {
+    ...cfg,
+    github: async (method) => {
+      calls.push(method);
+      return { number: 41, title: "bug(app): 礼物打不开", state: "open" };
+    },
+  });
+  return { records, tools, inbox, calls };
+}
+test("confirmation mode refuses direct issue writes and repeat counting even if the agent asks", async (t) => {
+  const { tools, calls } = fixture(t);
+  await assert.rejects(
+    tools.createIssue({ deliveryId: id, title: "bug(app): 故障", body: "见截图" }),
+    /confirmation_required/,
+  );
+  await assert.rejects(
+    tools.decide({ deliveryId: id, decision: "duplicate", issueNumber: 41, reason: "BUG:report" }),
+    /confirmation_required/,
+  );
+  assert.deepEqual(calls, []);
+});
+test("a draft has an immutable sender, one decision, an in-place update and no governance issue", async (t) => {
+  const { records, inbox, tools, calls } = fixture(t);
+  await assert.rejects(records.prepare({ ...input, summary: "邮箱 user@example.org" }, tools));
+  await records.prepare(input, tools);
+  await records.prepare(input, tools);
+  const row = records.next();
+  assert.equal(row.id, id);
+  const draft = JSON.parse(row.draft);
+  const payload = await confirmationCard(draft);
+  assert.match(JSON.stringify(payload), /未匹配/);
+  assert.doesNotMatch(JSON.stringify(payload), /ou_sender/);
+  records.sent(id, "om_card");
+  assert.equal(records.answer("om_other", "ou_sender", "OK"), false);
+  assert.equal(records.answer("om_card", "ou_other", "OK"), false);
+  assert.equal(records.answer("om_card", "ou_sender", "OK"), true);
+  assert.equal(records.answer("om_card", "ou_sender", "CrossMark"), false);
+  assert.equal(records.next().ref, "om_card");
+  assert.equal(inbox.get(id).issueNumber, null);
+  assert.equal(inbox.get(id).decision, "draft");
+  assert.deepEqual(calls, ["GET"]);
+});
+test("an invitation can be shared; ambiguous identities never assign the operator or a device", async () => {
+  let n = 0;
+  const query = async () => {
+    n++;
+    return { rows: [{ person: "a" }, { person: "b" }] };
+  };
+  assert.equal((await resolveDevice("礼物打不开", {}, query)).state, "unknown");
+  assert.equal(n, 0);
+  assert.equal((await resolveDevice("邀请码 ABCD1234", {}, query)).state, "ambiguous");
+  assert.equal(n, 1);
+});
+test("the native form binds the current app, actor and message and stores one optional correction", async (t) => {
+  const { confirmAction } = await import("../../src/bug-action.mjs");
+  const { records, tools, inbox } = fixture(t);
+  const config = { appId: "cli_app", dedicatedGroups: [{ chatId: chat }] };
+  const c = { ...cfg, bugGovernance: { ...cfg.bugGovernance, confirmation: { transport: "form", preview: true } } };
+  const flow = new BugConfirmations(inbox, c);
+  await flow.prepare(input, tools);
+  const card = await confirmationCard(JSON.parse(flow.next().draft));
+  assert.equal(card.body.elements.at(-1).tag, "form");
+  records.sent(id, "om_live");
+  const event = {
+    app_id: "cli_app",
+    event_id: "event",
+    operator: { open_id: "ou_sender" },
+    context: { open_chat_id: chat, open_message_id: "om_live" },
+    action: {
+      name: "ops_bug_confirm",
+      tag: "button",
+      form_value: { impact: "no", relation: "different", note: "另一个入口" },
+    },
+  };
+  const forward = async (e) => {
+    if (!records.answer(e.ref, e.actor, e.choice, e.info)) throw Error("rejected");
+  };
+  assert.deepEqual(await confirmAction({ ...event, app_id: "other" }, config, forward), {});
+  assert.equal((await confirmAction(event, config, forward)).toast.type, "success");
+  assert.equal((await confirmAction(event, config, forward)).toast.type, "error");
+  const result = JSON.parse(records.next().outcome);
+  assert.equal(result.note, "另一个入口");
+  assert.equal(result.relation, "不同问题");
+  assert.equal(result.impact, "无法继续使用");
+});

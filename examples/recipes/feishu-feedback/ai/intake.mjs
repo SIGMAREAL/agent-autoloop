@@ -650,7 +650,7 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
   return { resumed, held: inbox.heldRouting().length };
 }
 
-export function createIngress({ inbox, token, maxBody = MAX_BODY }) {
+export function createIngress({ inbox, token, respond, maxBody = MAX_BODY }) {
   if (!token) throw new Error("ingress_token_required");
   const expected = Buffer.from(`Bearer ${token}`);
   return createServer(async (req, res) => {
@@ -682,7 +682,7 @@ export function createIngress({ inbox, token, maxBody = MAX_BODY }) {
       }
       const e = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (req.headers["idempotency-key"] !== e.deliveryId) throw new Error("idempotency_key_mismatch");
-      reply(200, inbox.accept(e));
+      reply(200, respond && e.schema === "ops.confirm.v1" ? respond(e) : inbox.accept(e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {

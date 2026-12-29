@@ -113,7 +113,7 @@ function settings(file: string, subject?: string) {
   };
 }
 
-function binding(file: string, signal: AbortSignal, progress: boolean, subject?: string) {
+export function binding(file: string, signal: AbortSignal, progress: boolean, subject?: string) {
   const readSettings = () => settings(file, subject);
   const initial = progress ? readSettings() : null;
   const active = () => {

@@ -17,6 +17,7 @@ export class FeedbackTools {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || "")) throw new Error("invalid_repository");
     this.inbox = inbox;
     this.bugsOnly = Boolean(bugGovernance);
+    this.confirmation = Boolean(bugGovernance?.confirmation);
     this.historyFile = bugGovernance?.historyFile;
     this.repo = repo;
     this.github = github;
@@ -202,6 +203,7 @@ export class FeedbackTools {
     return this.inbox.authorizeIssueRetry(deliveryId, actionKey, reason, checked);
   }
   async createIssue({ deliveryId, title, body, actionKey = null, attachments = [] }) {
+    if (this.confirmation) throw Error("confirmation_required");
     if (this.bugsOnly && !isBug(title)) throw Error("bug_title_required");
     const row = this.scope(deliveryId, actionKey);
     if (row.decision === "created") return row;
@@ -287,6 +289,7 @@ export class FeedbackTools {
     }
   }
   async decide({ deliveryId, decision, reason, issueNumber = null, actionKey = null }) {
+    if (this.confirmation && decision !== "ignored") throw Error("confirmation_required");
     if (
       !["ignored", "needs_info", "duplicate"].includes(decision) ||
       typeof reason !== "string" ||

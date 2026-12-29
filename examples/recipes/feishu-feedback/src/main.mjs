@@ -1,4 +1,5 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
+import { confirmAction } from "./bug-action.mjs";
 import { join } from "node:path";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { Relay, Store } from "./core.mjs";
@@ -140,6 +141,9 @@ try {
     existsSync(discoveredPath) ? JSON.parse(readFileSync(discoveredPath, "utf8")).chatIds : [],
   );
   const dispatcher = new Lark.EventDispatcher({}).register({
+    ...(forward && config.dedicatedGroups?.length
+      ? { "card.action.trigger": (event) => confirmAction(event, config, forward) }
+      : {}),
     "im.message.receive_v1": async (event) => {
       if (connectOnly) {
         // Bootstrap metadata only. No content is stored, downloaded, sent to AI or filed.

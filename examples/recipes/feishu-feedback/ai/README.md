@@ -349,3 +349,11 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 3. 在 Agent Autoloop 配置两个 command Agent，参数依次为 Node、bug-worker.mjs、query 或 tick、配置路径。两条规则均设置 maxActive 为 1、tell 为 needed，channels 只选引用当前配置的 feishu-replies 实例。收集规则保持 tell 为 never。查询规则仅匹配专群来源的 feishu.bug.query，收集仅匹配 feishu.feedback。先更新中台规则和通道配置，在空闲时重载服务，再重启专群收件箱。查询复用报表与原生分页，单工单和最终提醒共用 GitHub 结果视图。回执只引用私有 A2UI 文件，重试由中台负责。可问「现在有哪些一直在反馈的 BUG」「列出历史所有 Bug 的处理进度」「#123 谁在处理」。答案限跟踪清单，读取实时 GitHub 状态，分开显示关联记录和报障次数。无优先级标签时，按影响与近 14 天核实的独立反馈建议排期，权重逐次翻倍，最高 16 倍。
 4. tick 每五分钟更新本地排期与改进建议，仅为专群新建工单补默认负责人和 bug 标签。运行入口不调用开发、推送分支或创建 PR。直接关联修复 PR 退出草稿并通过检查后按提交提醒一次。人工核实版本和渠道后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`，下一轮发送验收提醒。复测通过后以相同参数运行 accept。普通进度、合并、关单、验收完成均静默。
 5. 回放使用 `node bug-replay.mjs 配置路径 评审清单 源码目录 基准分支 负责人 输出目录`。清单是包含 number 和 analysis 的 JSON 数组，analysis 使用脱敏评审结论。只读核对收件箱、原消息、GitHub 来源标记和本地提交，使用内存替身拦截工单、通知、开发，连续执行两遍检查幂等性。不要将回放结果写回线上队列。
+
+### 运营转发的确认卡演练
+
+企业 Bug 专群可在现有 tracking 配置（live 为 false）的 bugGovernance 下设置 `confirmation` 为 `{"preview":true,"transport":"form"}`，将对应收集规则的 prompt 换成同目录的 bug-confirm.md，取消本次规则的会话续接和多任务拆分，保持 tell 为 never。接收器、AI 入口和 Codex 包装程序要使用同一个版本。启用前等待已有任务完成。此模式只保存本地草稿及确认结果。MCP 用 prepare_bug 代替 create_issue，不能计入真实工单或触发修复。停用时同步恢复原来的收集规则与配置。
+
+表单模式要求同一应用的现有长连接订阅 card.action.trigger。缺少回调时可设置 transport 为 reactions，利用原生消息表情和已有表情读写权限，一次点击选择并确认或取消；此模式不提供表单内改写。两种方式都只接受原群原卡提交人第一次操作，24 小时未确认则过期，更新原卡。收发使用 feishu-replies 的渲染和消息绑定，查询规则、其他群及私聊不变。
+
+仅在有授权的专群可以给 confirmation.reader 指定既有只读服务的 sshHost 与 readonlyRole。只从本次消息正文明确标注的用户 ID 或邀请码执行固定查询。多名用户或多台近期设备不自动绑定。没有配置、无凭据或仅有截图时不推断身份。查询结果只展示近期平台、系统、版本与渠道，不代表故障发生时的环境。
