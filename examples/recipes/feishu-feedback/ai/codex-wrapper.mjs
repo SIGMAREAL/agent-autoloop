@@ -12,6 +12,7 @@ if (args[0] === "exec") {
   if (config.members)
     config = (await import("./members.mjs")).memberContext(config, process.env.AGENT_AUTOLOOP_CONTEXT);
   // Auth remains in the user's own Codex home; unrelated configuration/tools are not loaded.
+  const canLabel = config.operationsDetailChatId && config.operationsStats?.localSchoolLabels;
   const options = {
     model: config.model,
     ...(config.modelCatalog ? { model_catalog_json: config.modelCatalog } : {}),
@@ -28,12 +29,13 @@ if (args[0] === "exec") {
       ...(config.assets?.history && config.sheetImport ? ["import_chat_sheet"] : []),
       "read_context",
       ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
-      ...(config.assets?.history ? ["search_chat_history", "save_history_assets"] : []),
+      ...(config.assets?.history ? ["search_chat_history", "read_history_image", "save_history_assets"] : []),
       "read_feedback",
       ...(config.media?.ffmpegProgram ? ["read_video_frames"] : []),
       "find_issues",
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
+      ...(canLabel ? ["bind_invitation_labels"] : []),
       ...(config.operationsStats ? ["get_operations_stats"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
@@ -49,6 +51,7 @@ if (args[0] === "exec") {
       ? { "mcp_servers.feedback.tools.import_chat_sheet.approval_mode": "approve" }
       : {}),
     ...(config.assets?.history ? { "mcp_servers.feedback.tools.save_history_assets.approval_mode": "approve" } : {}),
+    ...(canLabel ? { "mcp_servers.feedback.tools.bind_invitation_labels.approval_mode": "approve" } : {}),
     "mcp_servers.feedback.tools.create_issue.approval_mode": "approve",
     "mcp_servers.feedback.tools.record_decision.approval_mode": "approve",
     ...(config.multiIssue ? { "mcp_servers.feedback.tools.plan_actions.approval_mode": "approve" } : {}),
@@ -106,6 +109,7 @@ child.stdout.on("data", (part) => {
         !dropping &&
         (pendingLine.includes('"agent_message"') ||
           pendingLine.includes('"get_operations_stats"') ||
+          pendingLine.includes('"bind_invitation_labels"') ||
           pendingLine.includes('"turn.') ||
           pendingLine.includes('"request_recalled"') ||
           pendingLine.includes('"save_history_assets"'))
@@ -119,7 +123,7 @@ child.stdout.on("data", (part) => {
             event.type === "item.completed" &&
             item?.type === "mcp_tool_call" &&
             item.server === "feedback" &&
-            item.tool === "get_operations_stats" &&
+            ["get_operations_stats", "bind_invitation_labels"].includes(item.tool) &&
             item.status === "completed" &&
             !item.result?.isError
           ) {

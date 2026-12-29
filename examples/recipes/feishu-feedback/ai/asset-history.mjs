@@ -1,3 +1,4 @@
+import { checkedImage, MAX_IMAGE } from "./base-documents.mjs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -68,7 +69,7 @@ export function historyClient({ program, profile }) {
         page_size: 50,
         ...params,
       }),
-    async download(item) {
+    async download(item, limit = 100000000) {
       const dir = await mkdtemp(join(tmpdir(), "asset-"));
       try {
         await run(
@@ -89,7 +90,7 @@ export function historyClient({ program, profile }) {
         );
         const file = join(dir, "original.bin");
         const info = await stat(file);
-        if (!info.size || info.size > 100000000) throw Error("asset_size_out_of_range");
+        if (!info.size || info.size > limit) throw Error("asset_size_out_of_range");
         return await readFile(file);
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -176,7 +177,7 @@ export class AssetHistory {
         ).replace(/[\\/\x00-\x1f\x7f]/g, "_");
         if (!name.toLowerCase().includes(query.toLowerCase())) continue;
         this.refs.set(ref, { deliveryId, name, message_id: row.message_id, kind: image ? "image" : "file", key });
-        matches.push({ time, name, ref });
+        matches.push({ time, name, ref, kind: image ? "image" : "file" });
       }
       page_token = page.has_more ? page.page_token : undefined;
       if (page.has_more && !page_token) throw Error("history_incomplete");
@@ -187,6 +188,25 @@ export class AssetHistory {
       nextOffset: matches.length > offset + 40 ? offset + 40 : null,
       incomplete: Boolean(page_token),
     };
+  }
+  async readImage({ deliveryId, ref }) {
+    const item = this.refs.get(ref);
+    if (!item || item.kind !== "image" || item.deliveryId !== deliveryId) throw Error("history_image_required");
+    const anchor = await this.anchor(deliveryId);
+    const row = await this.client.get(item.message_id);
+    if (
+      !row ||
+      row.deleted ||
+      row.message_id !== item.message_id ||
+      row.chat_id !== anchor.chat_id ||
+      row.sender?.id !== anchor.sender.id ||
+      row.sender?.sender_type !== "user" ||
+      row.msg_type !== "image" ||
+      JSON.parse(row.body.content).image_key !== item.key
+    )
+      throw Error("history_image_unavailable");
+    const { bytes, mimeType } = checkedImage(await transfer("download", () => this.client.download(item, MAX_IMAGE)));
+    return { content: [{ type: "image", mimeType, data: bytes.toString("base64") }] };
   }
   async save({ deliveryId, refs, folder }, client) {
     if (!this.current().includes(deliveryId) || !refs.length || new Set(refs).size !== refs.length)

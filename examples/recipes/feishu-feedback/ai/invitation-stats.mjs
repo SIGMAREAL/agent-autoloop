@@ -1,3 +1,4 @@
+import { saveSchools } from "./school-labels.mjs";
 import { local, statsWindow } from "./new-user-drag.mjs";
 import { reportCards, reportTable } from "./operations-view.mjs";
 import { queryProductionData } from "./production-data.mjs";
@@ -18,7 +19,7 @@ export function invitationRequest(args, labels, now = new Date().toISOString()) 
   return { codes: [...codes], ...range };
 }
 
-export async function queryInvitations(dir, config, args, signal) {
+export async function queryInvitations(dir, config, args, signal, binding) {
   if (!dir) throw Error("invalid_detail_scope");
   const labels = config.invitationLabels ?? {};
   const { codes, from, to } = invitationRequest(args, labels);
@@ -52,18 +53,35 @@ export async function queryInvitations(dir, config, args, signal) {
   const data = response.rows?.[0];
   if (!response.complete || data?.invitations?.length !== codes.length || !Array.isArray(data.details))
     throw Error("invitation_query_unavailable");
-  return invitationReport(dir, labels, { ...data, from, to });
+  if (binding) {
+    if (
+      data.invitations.some((i) => !i.found) ||
+      codes.some((code) => !Object.hasOwn(binding.pairs, code)) ||
+      Object.keys(binding.pairs).length !== codes.length
+    )
+      throw Error("invitation_not_found");
+    saveSchools(binding.db, labels, binding.text, binding.pairs);
+  }
+  return invitationReport(
+    dir,
+    { ...labels, ...binding?.pairs },
+    { ...data, from, to, bound: binding ? codes.length : 0 },
+  );
 }
 
-export function invitationReport(dir, labels, { at, from, to, totals, invitations, details }) {
+export function invitationReport(dir, labels, { at, from, to, totals, invitations, details, bound = 0 }) {
   const period = from
     ? "北京时间 " + local(from) + " 至 " + local(to) + "（按用码时间，不含结束时刻）"
     : "累计至北京时间 " + local(at);
-  const channels = invitations.map((i) => ({ ...i, label: labels[i.code] || "" }));
+  const channels = invitations
+    .map((i) => ({ ...i, label: labels[i.code] || "" }))
+    .sort((a, b) => b.signups - a.signups || b.accounts - a.accounts || Number(b.found) - Number(a.found));
+  const countingMethod =
+    "有效账号和注册人数均按合并后的有效账号 ID 去重，合计跨邀请码统一去重。注册按账号创建后 1 秒内在认证环节用码估算，排除创建宠物时补填。";
   const sections = [
     reportTable(
       "各渠道用码情况",
-      ["渠道", "邀请码", "用码次数", "有效账号", "注册时用码"],
+      ["渠道", "邀请码", "用码次数", "有效账号", "去重注册（估计）"],
       channels.map((i) => [
         i.label || "未标注",
         i.code,
@@ -72,10 +90,12 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
     ),
   ];
   const summary = [
-    `共用码 ${totals.uses} 次，关联 ${totals.accounts} 个有效账号，其中约 ${totals.signups} 人在注册时用码。`,
-    "用码次数包含全部核销记录。有效账号去重并排除测试账号。注册时用码按账号创建后 1 秒内在认证环节用码估算，排除创建宠物时补填。",
+    `${channels.length === 1 && channels[0].label ? channels[0].label + " · " : ""}去重注册约 ${totals.signups} 人，关联 ${totals.accounts} 个有效账号，共用码 ${totals.uses} 次。`,
+    countingMethod,
   ];
-  if (channels.some((i) => !i.found)) summary.push("未找到的邀请码不计入合计。");
+  if (bound) summary.unshift(`已在本群保存 ${bound} 组学校与邀请码的对应关系。`);
+  if (channels.every((i) => !i.found)) summary.splice(0, summary.length, "未找到对应的邀请码，无法统计注册人数。");
+  else if (channels.some((i) => !i.found)) summary.push("未找到的邀请码不计入合计。");
   if (details.length > 500) summary.push("明细超过 500 条，请指定更短的时段或单个邀请码查询明细。");
   else if (details.length)
     sections.push(
@@ -106,6 +126,8 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
     from,
     to,
     totals,
+    countingMethod,
+    bound,
     invitations: channels,
     uiCards: reportCards(dir, "邀请码使用与注册", period, summary.join("\n"), sections),
   };

@@ -100,3 +100,13 @@ test("status --json prints the same state the hub serves, and the plain output s
 test("an unknown flag is refused instead of ignored", async () => {
   await assert.rejects(cli("status", "--wat"), /不认识的参数/);
 });
+
+test("owner status runs outside the dispatch loop and returns the same complete projection snapshot", async () => {
+  const { readStatus } = await import("../host/status-reader.ts");
+  const now = at(123);
+  for (const before of [undefined, 2]) {
+    const result = readStatus(now, before);
+    assert.ok(result instanceof Promise);
+    assert.deepEqual(await result, hub.stateOf(now, before));
+  }
+});

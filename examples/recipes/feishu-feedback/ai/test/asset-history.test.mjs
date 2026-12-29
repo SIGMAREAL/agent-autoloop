@@ -171,3 +171,26 @@ test("exhausted timeouts, access denials and conflicts stay distinct without exp
   );
   assert.deepEqual(r.saved, []);
 });
+
+test("an earlier screenshot can be viewed without saving; other deliveries, files and recalled images cannot", async () => {
+  const image = { ...file(7), msg_type: "image", body: { content: JSON.stringify({ image_key: "img_this" }) } };
+  const bytes = Buffer.from("89504e470d0a1a0a0011", "hex");
+  let count = 0;
+  const h = new AssetHistory(inbox, () => [id], {
+    get: async (mid) => (mid === anchor.message_id ? anchor : image),
+    list: async () => ({ items: [image, file(8)] }),
+    download: async () => {
+      count++;
+      return bytes;
+    },
+  });
+  const { items } = await h.find({ deliveryId: id });
+  const args = { deliveryId: id, ref: items[0].ref };
+  assert.equal(items[0].kind, "image");
+  assert.equal((await h.readImage(args)).content[0].data, bytes.toString("base64"));
+  await assert.rejects(h.readImage({ ...args, deliveryId: "2".repeat(64) }));
+  await assert.rejects(h.readImage({ ...args, ref: items[1].ref }));
+  image.deleted = true;
+  await assert.rejects(h.readImage(args));
+  assert.equal(count, 1);
+});

@@ -74,3 +74,50 @@ test("authorized A2UI shows used codes, zeroes, missing codes and linked account
   for (const value of ["private-id", "12345678901", "A|B", "创建宠物", "2026-12-29 14:30:00"])
     assert.ok(JSON.stringify(tables[1]).includes(value), value);
 });
+
+test("new school labels survive a fresh lookup and cannot be invented, swapped or overwritten", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { saveSchools, schoolLabels } = await import("../school-labels.mjs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const text = "请绑定一下学校：CODE1111\t丙大学猫协\nCODE2222 丁大学\n把有注册的排在前面";
+  const pairs = { CODE1111: "丙大学猫协", CODE2222: "丁大学" };
+  const known = { ...labels };
+  assert.throws(() => saveSchools(db, known, text, { CODE1111: "丁大学" }));
+  assert.throws(() => saveSchools(db, known, "不要绑定 CODE1111 丙大学猫协", { CODE1111: "丙大学猫协" }));
+  assert.throws(() => saveSchools(db, known, "查询 CODE1111 丙大学猫协", { CODE1111: "丙大学猫协" }));
+  saveSchools(db, known, text, pairs);
+  saveSchools(db, known, text, pairs);
+  assert.throws(() => saveSchools(db, known, "CODE1111是另一所大学，你绑定一下", { CODE1111: "另一所大学" }));
+  saveSchools(db, known, "这个CODE3333是戊学院猫协，你绑定一下", { CODE3333: "戊学院猫协" });
+  const saved = schoolLabels(db, known);
+  assert.deepEqual(saved, { ...known, ...pairs, CODE3333: "戊学院猫协" });
+  assert.deepEqual(invitationRequest({ invitationCodes: ["戊学院"] }, saved).codes, ["CODE3333"]);
+});
+
+test("signup order and cross-code distinct counts are shared by the agent and visible A2UI card", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "invite-rank-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const report = invitationReport(dir, labels, {
+    at,
+    bound: 3,
+    totals: { uses: 5, accounts: 2, signups: 2 },
+    invitations: [
+      { code: "NOHITS", found: true, uses: 1, accounts: 1, signups: 0 },
+      { code: "XY999999", found: true, uses: 1, accounts: 1, signups: 1 },
+      { code: "ABCD1234", found: true, uses: 3, accounts: 2, signups: 2 },
+    ],
+    details: [],
+  });
+  assert.deepEqual(
+    report.invitations.map((i) => i.code),
+    ["ABCD1234", "XY999999", "NOHITS"],
+  );
+  assert.match(report.countingMethod, /跨邀请码.*去重/);
+  const card = await renderReply({ ...report.uiCards[0], kind: "notice", state: "closed", rule: "ops" }, "ops", dir);
+  const rendered = JSON.stringify(card);
+  assert.match(rendered, /跨邀请码.*去重/);
+  assert.match(rendered, /本群保存 3 组/);
+  assert.match(rendered, /去重注册.*2 人/);
+  assert.ok(rendered.indexOf("甲校猫协") < rendered.indexOf("乙校"));
+});

@@ -13,7 +13,7 @@ export type Services = {
   environment: Environment;
   commit: string;
   dispatch(type: string, args: any[], now: number): any;
-  state(now: number, before?: number): unknown;
+  state(now: number, before?: number, signal?: AbortSignal): unknown;
   /** What a pause has kept from a rule since it began and nothing has made up yet, newest first: how many, and the
    * latest of them, or all of them. */
   skipped(rule: string, since: string, everything?: boolean): { count: number; events: Row[] };
@@ -260,11 +260,11 @@ async function control(call: Call, encoded: string, action: string) {
   return json({ ...done, paused: { ...done.paused, skipped } });
 }
 
-function state(call: Call) {
+async function state(call: Call) {
   requireKey(call, "owner");
   const before = call.url.searchParams.get("before");
   if (before !== null && !POSITIVE_ID.test(before)) throw new InputError("编号不正确");
-  return json(call.services.state(call.now, before === null ? undefined : Number(before)));
+  return json(await call.services.state(call.now, before === null ? undefined : Number(before), call.request.signal));
 }
 
 function stream(call: Call) {

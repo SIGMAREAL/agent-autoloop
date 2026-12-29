@@ -91,3 +91,45 @@ test("headings, emphasis, list and data remain legible without enabling arbitrar
   assert.ok(els.every((e) => e.tag !== "markdown" || !e.content.includes("<at")));
   assert.ok(!JSON.stringify(els).includes("## 今日"));
 });
+
+test("a failed progress patch cannot starve local pings or the next request; only failed cards retry", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ping-"));
+  const path = join(dir, "feedback.sqlite");
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE feedback(id TEXT,state TEXT,hub_event INT,decision TEXT,issue INT,searched INT,envelope TEXT)");
+  const subject = "a".repeat(64);
+  for (const state of ["pending", "local_ping", "pending"])
+    db.prepare("INSERT INTO feedback VALUES(?,?,NULL,NULL,NULL,0,?)").run(
+      String(db.prepare("select count(*) n from feedback").get().n),
+      state,
+      JSON.stringify({ source: { conversationId: subject } }),
+    );
+  const live = new LiveReplies({
+    stateDir: dir,
+    rule: "r",
+    allowedConversations: [subject],
+    progress: { hubDb: path, afterRow: 0 },
+  });
+  t.after(() => {
+    live.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const sent = [];
+  const send = async (payload, ref, key) => {
+    if (key === "live-0" && !sent.length) throw Error("timeout");
+    sent.push([key, JSON.stringify(payload)]);
+    return "om_ok";
+  };
+  await assert.rejects(live.tick(send));
+  assert.deepEqual(
+    sent.map((s) => s[0]),
+    ["live-1", "live-2"],
+  );
+  assert.match(sent[0][1], /在线/);
+  await live.tick(send);
+  assert.deepEqual(
+    sent.map((s) => s[0]),
+    ["live-1", "live-2", "live-0"],
+  );
+});

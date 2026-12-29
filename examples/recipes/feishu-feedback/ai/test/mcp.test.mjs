@@ -34,6 +34,7 @@ test("statistics clients can request periods but never raw SQL, PII filters or p
   const { tools } = await client.listTools();
   const tool = tools.find((x) => x.name === "get_operations_stats");
   assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.ok(!tools.some((t) => t.name === "bind_invitation_labels"));
   assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["days", "from", "includeActivity", "to"]);
   assert.ok(!tools.some((x) => ["get_new_user_drag_report", "query_production_data"].includes(x.name)));
   for (const name of ["get_new_user_drag_report", "query_production_data"]) {
@@ -332,7 +333,10 @@ test("only an opted-in history receiver may offer Excel conversion and cannot ta
           args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
         }),
       );
-      const tool = (await client.listTools()).tools.find((t) => t.name === "import_chat_sheet");
+      const listed = (await client.listTools()).tools;
+      const imageTool = listed.find((t) => t.name === "read_history_image");
+      assert.equal(imageTool?.annotations.readOnlyHint, true);
+      const tool = listed.find((t) => t.name === "import_chat_sheet");
       assert.equal(Boolean(tool), sheetImport);
       if (tool) {
         assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["deliveryId", "ref"]);
@@ -360,7 +364,7 @@ test("the operations group can ask for invitation attribution without arbitrary 
       repo: "example/app",
       allowedConversations: ["a".repeat(64)],
       operationsDetailChatId: "oc_test",
-      operationsStats: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+      operationsStats: { localSchoolLabels: true, sshHost: "invalid host", readonlyRole: "readonly_test" },
     }),
     { mode: 0o600 },
   );
@@ -376,6 +380,14 @@ test("the operations group can ask for invitation attribution without arbitrary 
   const { tools } = await client.listTools();
   const tool = tools.find((x) => x.name === "get_operations_stats");
   assert.ok(tool.inputSchema.properties.invitationCodes);
+  const bind = tools.find((t) => t.name === "bind_invitation_labels");
+  assert.equal(bind.annotations.readOnlyHint, false);
+  const other = await client.callTool({
+    name: bind.name,
+    arguments: { deliveryId: "d".repeat(64), schools: [{ code: "TEST1234", school: "甲大学" }] },
+  });
+  assert.equal(other.isError, true);
+  assert.match(other.content[0].text, /invalid_detail_scope/);
   assert.equal(tool.annotations.readOnlyHint, true);
   assert.ok(!tools.some((x) => x.name === "query_production_data"));
   const result = await client.callTool({ name: tool.name, arguments: { invitationCodes: "configured" } });

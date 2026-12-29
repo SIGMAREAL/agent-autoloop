@@ -14,6 +14,8 @@ export function destination(relay) {
 
 const activity = {
   search_assets: "查找素材库",
+  read_history_image: "查看历史图片",
+  bind_invitation_labels: "核对学校和注册人数",
   search_chat_history: "回查相关消息和附件",
   import_chat_sheet: "正在导入并核对在线表格",
   save_history_assets: "正在保存历史附件",
@@ -31,6 +33,7 @@ const activity = {
   read_video_frames: "查看录屏",
 };
 function stage(row, run) {
+  if (row.state === "local_ping") return ["助手在线", "已收到你的消息，其他任务仍按顺序处理。", "green", true];
   if (row.state === "routing_held") return ["暂未分派", "正在等待恢复", "orange"];
   if (!run) return ["已收到", "等待分派", "blue"];
   switch (run.state) {
@@ -120,15 +123,17 @@ export class LiveReplies {
         this.db.prepare("INSERT OR IGNORE INTO live(id,started) VALUES(?,?)").run(row.id, Date.now());
       this.db.prepare("UPDATE cursor SET n=?").run(row.rowid);
     }
+    let failure;
     for (const item of this.db.prepare("SELECT * FROM live WHERE final=0 ORDER BY started LIMIT 30").all()) {
       const row = this.inbox
         .prepare("SELECT state,hub_event,decision,issue,searched FROM feedback WHERE id=?")
         .get(item.id);
       if (!row) continue;
+      // Start at the indexed source event. A runs-first plan scans the entire history for each queued message.
       const run = row.hub_event
         ? this.hub
             .prepare(
-              "SELECT r.state,r.attempts FROM run_events e JOIN runs r ON r.id=e.run_id WHERE e.event_id=? AND r.rule=? ORDER BY r.id DESC LIMIT 1",
+              "SELECT r.state,r.attempts FROM run_events e CROSS JOIN runs r ON r.id=e.run_id WHERE e.event_id=? AND r.rule=? ORDER BY r.id DESC LIMIT 1",
             )
             .get(row.hub_event, this.rule)
         : null;
@@ -141,7 +146,7 @@ export class LiveReplies {
       const age = Math.floor((Date.now() - item.started) / 1000);
       const phase = title + detail + (final ? "" : Math.floor(age / 20));
       if (phase === item.phase) continue;
-      if (!item.ref && final) {
+      if (!item.ref && final && row.state !== "local_ping") {
         this.db.prepare("UPDATE live SET final=1 WHERE id=?").run(item.id);
         continue;
       }
@@ -162,9 +167,16 @@ export class LiveReplies {
           ],
         },
       };
-      const ref = await send(payload, item.ref, "live-" + item.id.slice(0, 40));
+      let ref;
+      try {
+        ref = await send(payload, item.ref, "live-" + item.id.slice(0, 40));
+      } catch (error) {
+        failure ??= error;
+        continue;
+      }
       this.db.prepare("UPDATE live SET ref=?,phase=?,final=? WHERE id=?").run(ref, phase, final ? 1 : 0, item.id);
     }
+    if (failure) throw failure;
   }
 }
 

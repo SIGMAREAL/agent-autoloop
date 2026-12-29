@@ -553,6 +553,21 @@ export class Inbox {
 export async function dispatchOne(inbox, config, fetchImpl = fetch) {
   const row = inbox.pending();
   if (!row) return false;
+  // Only a standalone liveness check can bypass dispatch. Preserve requests with other content.
+  const { message, attachments } = row.envelope;
+  if (
+    config.progress?.localPing &&
+    message.type === "text" &&
+    !attachments.length &&
+    /^(?:@_user_1\s*)?(?:还活着吗|在吗|在线吗|还在吗|还在线吗|ping)[?？!！。]*$/iu.test(message.text.trim())
+  ) {
+    inbox.db
+      .prepare(
+        "UPDATE feedback SET state='local_ping',decision='ignored',reason='在线状态查询' WHERE id=? AND state='pending'",
+      )
+      .run(row.deliveryId);
+    return { status: "local_ping" };
+  }
   const response = await fetchImpl(new URL("/v1/events", config.hubUrl), {
     method: "POST",
     headers: {
