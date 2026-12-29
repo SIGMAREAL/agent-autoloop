@@ -1,6 +1,6 @@
 // Only standalone, read-only requests may bypass report triage.
-export function statusRequest({ message, attachments = [], source }) {
-  if (source?.formReporter || message?.type !== "text" || attachments.length) return null;
+export function statusRequest({ message, attachments = [] }) {
+  if (message?.type !== "text" || attachments.length) return null;
   const text = message.text.replace(/@_user_\d+/g, "").trim();
   const number = Number(/[#＃](\d+)/.exec(text)?.[1]) || undefined;
   if (text.length > 260 || !(number || /bug|缺陷|问题|工单|报障|反馈/i.test(text))) return null;
@@ -8,6 +8,12 @@ export function statusRequest({ message, attachments = [], source }) {
     /我遇到|发现问题|又崩|卡住了|一直不|无法使用|反馈一个|新报|又出现|再次出现|复现步骤|报错了|帮我修|请修复|新建|指派给|改为|改成|^关闭|重新打开|^补充|实际表现|期望结果/.test(
       text,
     )
+  )
+    return null;
+  if (
+    !number &&
+    /闪退|被裁切|黑屏|白屏|点不动|打不开|没反应|无响应|不显示|无法打开/.test(text) &&
+    !/[?？]|哪些|谁在|几次|进展|处理到哪|优先级/.test(text)
   )
     return null;
   const repeated = /一直|反复|重复|频繁|多次|高频|最多|复发|两次以上/.test(text);

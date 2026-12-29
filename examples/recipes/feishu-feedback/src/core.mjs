@@ -86,9 +86,10 @@ export class Store {
   }
 }
 export class Relay {
-  constructor({ store, allowedChats, directUser, memberTenant, mentionOnly = new Map(), io }) {
+  constructor({ store, allowedChats, directUser, memberTenant, mentionOnly = new Map(), dedicated = [], io }) {
     if (!allowedChats.length) throw new Error("chat_allowlist_required");
     Object.assign(this, { store, allowedChats: new Set(allowedChats), io });
+    this.dedicated = new Set(dedicated);
     this.directUser = directUser;
     this.memberTenant = memberTenant;
     this.memberScope = memberTenant && hash(JSON.stringify([memberTenant.appId, memberTenant.key]));
@@ -132,6 +133,9 @@ export class Relay {
     // Retain an authenticated sender only while processing a device command. It never enters an AI envelope.
     if (this.io.setup?.command(m))
       return this.store.receive({ ...m, deviceSender: event.sender.sender_id?.open_id || null });
+    const actor = event.sender.sender_id?.open_id;
+    if (this.dedicated.has(m.chat_id) && /^ou_[\w-]+$/.test(actor || ""))
+      return this.store.receive({ ...m, reporterKey: hash(JSON.stringify([hash(m.chat_id), actor])) });
     return this.store.receive(m);
   }
   acceptsMember(user, scope) {
@@ -185,7 +189,9 @@ export class Relay {
           deliveryId: pending.id,
           source: {
             messageId: m.message_id,
-            ...(m.formReporter && m.message_id.startsWith("form_") ? { formReporter: m.formReporter } : {}),
+            ...(this.dedicated.has(m.chat_id) && m.reporterKey
+              ? { reporterKey: m.reporterKey, parentId: m.parent_id || null }
+              : {}),
             conversationId: hash(m.chat_id),
             ...(member ? { memberUser: m.chat_id, memberScope: m.memberScope } : {}),
             rootId: m.root_id || null,

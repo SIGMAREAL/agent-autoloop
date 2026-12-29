@@ -1,7 +1,6 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { join } from "node:path";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
-import { submitBug } from "./bug-form.mjs";
 import { Relay, Store } from "./core.mjs";
 import { createMediaReader, createForwarder, createBoundedHttp } from "./adapters.mjs";
 import { loadConfig, acquireLock, messageRoutes } from "./runtime.mjs";
@@ -141,15 +140,6 @@ try {
     existsSync(discoveredPath) ? JSON.parse(readFileSync(discoveredPath, "utf8")).chatIds : [],
   );
   const dispatcher = new Lark.EventDispatcher({}).register({
-    ...(store && config.dedicatedGroups?.some((g) => g.bugForm)
-      ? {
-          "card.action.trigger": async (event) => {
-            const response = submitBug(config, event, store);
-            if (response.toast) log("bug_form_" + response.toast.type);
-            return response;
-          },
-        }
-      : {}),
     "im.message.receive_v1": async (event) => {
       if (connectOnly) {
         // Bootstrap metadata only. No content is stored, downloaded, sent to AI or filed.

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { isBug } from "./governance.mjs";
 import { createMediaIssue, readVideoFrames, mediaExtensions, checkMediaProgram } from "./media.mjs";
 import { ghRequest, githubFailure } from "./github.mjs";
@@ -16,6 +17,7 @@ export class FeedbackTools {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || "")) throw new Error("invalid_repository");
     this.inbox = inbox;
     this.bugsOnly = Boolean(bugGovernance);
+    this.historyFile = bugGovernance?.historyFile;
     this.repo = repo;
     this.github = github;
     this.path = `repos/${repo}/issues`;
@@ -35,6 +37,26 @@ export class FeedbackTools {
     const row = this.inbox.planActions(deliveryId, actions);
     return { deliveryId, decision: row.decision, actionPlan: row.actionPlan, issueNumbers: row.issueNumbers };
   }
+  historicalCandidates(text) {
+    if (!this.historyFile) return [];
+    try {
+      const history = JSON.parse(readFileSync(this.historyFile, "utf8"));
+      if (history.repo !== this.repo) return [];
+      const lower = text.toLowerCase();
+      return history.cases
+        .filter(({ title, number }) => {
+          if (!Number.isSafeInteger(number) || typeof title !== "string") return false;
+          const name = title.toLowerCase();
+          for (let i = 0; i + 4 <= name.length; i++) if (lower.includes(name.slice(i, i + 4))) return true;
+          return false;
+        })
+        .slice(0, 5)
+        .map(({ number, title }) => ({ number, title }));
+    } catch {
+      // An unavailable history snapshot must not prevent reading the report.
+      return [];
+    }
+  }
   readFeedback({ deliveryId }) {
     const row = this.inbox.get(deliveryId);
     const content = [
@@ -42,7 +64,15 @@ export class FeedbackTools {
         type: "text",
         text: JSON.stringify({
           ...row.envelope,
-          source: { ...row.envelope.source, formReporter: undefined },
+          source: { ...row.envelope.source, reporterKey: undefined },
+          ...(this.bugsOnly
+            ? {
+                bugContext: {
+                  related: this.inbox.relatedReports(row.envelope),
+                  candidates: this.historicalCandidates(row.envelope.message.text),
+                },
+              }
+            : {}),
           decision: row.decision,
           issueNumber: row.issueNumber,
           issueNumbers: row.issueNumbers,
