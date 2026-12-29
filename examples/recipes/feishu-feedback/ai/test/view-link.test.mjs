@@ -39,3 +39,25 @@ test("identical plans link to live views, without embedding the last response, P
   assert.throws(() => viewPlan(args, "oc_other", false));
   assert.throws(() => viewPlan({ view: { sql: "secret" } }, "oc_ops", true));
 });
+test("school activation follow-ups show the filtered drag cohort in Feishu as well as on the linked page", async (t) => {
+  const { activationReply } = await import("../view-link.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "views-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const result = activationReply(dir, {
+    asOf: "2026-12-20 00:01:00",
+    range: ["2026-12-19", "2026-12-20"],
+    surface: {
+      createSurface: {
+        dataModel: {
+          MetricStrip: { totals: { newUsers: 3, withDrag: 2, withoutDrag: 1 } },
+          Records: { metric: "withoutDrag", headers: ["宠物", "创建时间"], records: [["团团", "12 月 19 日"]] },
+        },
+      },
+    },
+  });
+  assert.equal(result.totals.withoutDrag, 1);
+  const ui = JSON.stringify(loadView(dir, result.uiCards[0].text));
+  assert.match(ui, /尚无拖拽 1 人/);
+  assert.match(ui, /团团/);
+  assert(!JSON.stringify(result).includes("团团"));
+});

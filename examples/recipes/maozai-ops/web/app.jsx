@@ -611,10 +611,17 @@ function App() {
   async function logout() {
     seq.current++;
     show(null);
-    fail(401);
+    fail(460);
     close();
-    setBusy(false);
-    await request("logout").catch(() => {});
+    setBusy(true);
+    try {
+      await request("logout");
+      fail(401);
+    } catch {
+      fail(461);
+    } finally {
+      setBusy(false);
+    }
   }
   const brand = (
     <div className="brand">
@@ -625,6 +632,8 @@ function App() {
   if (!screen) {
     const sign = [401, 403, 410].includes(error);
     const info = {
+      460: "正在退出飞书登录…",
+      461: "无法确认服务端已退出，请联网后重试。",
       401: "首次查看请使用牧神午后的飞书账号确认身份。授权后回到此页即可。",
       403: "当前身份无权查看。请确认你是原群成员，私聊视图仅限本人访问。",
       410: "本次飞书验证已失效，请重新登录。",
@@ -670,8 +679,12 @@ function App() {
               {error === 403 ? "切换飞书账号" : "使用飞书登录"}
             </Button>
           ) : error ? (
-            <Button variant="outline" disabled={busy} onClick={() => load({})}>
-              重新加载原视图
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => (error >= 460 && error <= 461 ? logout() : load({}))}
+            >
+              {error === 460 || error === 461 ? "重新退出" : "重新加载原视图"}
             </Button>
           ) : null}
         </LayerCard>
@@ -681,11 +694,13 @@ function App() {
   const { layout: s, blocks: b, asOf, range } = screen;
   const school = s.source === "invitations",
     isInvite = invite.includes(s.metric);
-  const choicesForGroup = school
-    ? { school: "学校", channel: "渠道", system: "系统", day: "日期" }
-    : s.detail
-      ? { channel: "渠道", system: "系统", day: "日期" }
-      : { channel: "渠道", day: "日期" };
+  const choicesForGroup = isInvite
+    ? { school: "学校", day: "日期" }
+    : !drag.includes(s.metric)
+      ? { day: "日期" }
+      : s.detail
+        ? { channel: "渠道", system: "系统", day: "日期" }
+        : { channel: "渠道", day: "日期" };
   const filtered = Object.entries(s.where || {});
   const chosen = school
     ? invite.concat(drag)
@@ -710,7 +725,7 @@ function App() {
       v.where = v.where.school ? { school: v.where.school } : {};
     }
     if (patch.group === "channel" || patch.group === "system") {
-      if (!drag.includes(v.metric)) v.metric = "newUsers";
+      if (!drag.includes(v.metric)) return;
       delete v.where[patch.group];
     }
     if (!drag.includes(v.metric) && !invite.includes(v.metric)) v.group = "day";
@@ -722,7 +737,12 @@ function App() {
     showRecords({ where: { ...s.where, [s.group]: key } });
   }
   function follow(i) {
-    if (i === 0) change({ group: "channel", blocks: [...new Set([...s.blocks, "Ranking"])] });
+    if (i === 0)
+      change({
+        metric: drag.includes(s.metric) ? s.metric : "newUsers",
+        group: "channel",
+        blocks: [...new Set([...s.blocks, "Ranking"])],
+      });
     if (i === 1) showRecords({ metric: "withoutDrag" });
     if (i === 2) showRecords({ metric: "accounts" });
     if (i === 3) change({ group: "day", blocks: [...new Set([...s.blocks, "Trend", "Ranking"])] });
@@ -756,7 +776,12 @@ function App() {
   const periods = { 1: "今天", 7: "近 7 天", 14: "近 14 天", 30: "近 30 天", 90: "近 90 天" };
   if (!s.period.days) periods.default = s.period.from || s.period.to ? "指定时段" : "累计";
   else periods[s.period.days] ??= "近 " + s.period.days + " 天";
-  const prompts = { 0: "按下载渠道对比", 1: "只看已创建未拖拽的用户", 2: "核对绑定与注册人数", 3: "按天看趋势" };
+  const prompts = {
+    0: drag.includes(s.metric) ? "按下载渠道对比" : "按渠道看创建人数",
+    1: "只看已创建未拖拽的用户",
+    2: "核对绑定与注册人数",
+    3: "按天看趋势",
+  };
   const active = school && isInvite ? "0" : s.group === "channel" ? "2" : "1";
   function tab(v) {
     const blocks = ["MetricStrip", "Trend", "Ranking", "Notes"];

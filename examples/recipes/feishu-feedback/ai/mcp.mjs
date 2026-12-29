@@ -1,4 +1,4 @@
-import { attachView, viewInput } from "./view-link.mjs";
+import { activationReply, attachView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -398,7 +398,7 @@ if (config.operationsStats) {
   register(
     "get_operations_stats",
     (config.viewStore
-      ? "For each question provide view with the requested metric, group and blocks. The card has a stable live link. Do not construct a URL. "
+      ? "For each question provide view with the requested metric, group and blocks. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
       : "") +
       (config.operationsDetailChatId
         ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
@@ -428,6 +428,17 @@ if (config.operationsStats) {
     },
     async (args, extra) => {
       const dir = detailDestination(config, readContext, inbox);
+      if (
+        config.viewStore &&
+        dir &&
+        args.invitationCodes !== undefined &&
+        ["newUsers", "withDrag", "withoutDrag"].includes(args.view?.metric)
+      ) {
+        const { liveData } = await import("../../maozai-ops/data.mjs");
+        const plan = viewPlan(args, config.operationsDetailChatId, true);
+        const data = await liveData(config, { ...plan, blocks: ["MetricStrip", "Records"] }, extra?.signal);
+        return attachView(config, args, activationReply(dir, data), dir);
+      }
       if (args.invitationCodes !== undefined)
         return attachView(config, args, await queryInvitations(dir, invitationConfig(), args, extra?.signal), dir);
       if (["activeUsers", "interactingUsers"].includes(args.view?.metric)) args.includeActivity = true;

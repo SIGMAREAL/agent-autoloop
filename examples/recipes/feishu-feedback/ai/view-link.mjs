@@ -1,3 +1,4 @@
+import { reportCards, reportTable } from "./operations-view.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -37,16 +38,15 @@ export function viewPlan(args, scope, detail) {
   const fields = invite ? [...invitationMetrics, "newUsers", "withDrag", "withoutDrag"] : activityMetrics;
   const metric = fields.includes(layout.metric) ? layout.metric : fields[0];
   const group =
-    invite && invitationMetrics.includes(metric)
-      ? layout.group === "day"
-        ? "day"
-        : "school"
-      : layout.group === "system" && detail
-        ? "system"
-        : layout.group === "day" ||
-            ["registrations", "registeredCreators", "activeUsers", "interactingUsers"].includes(metric)
+    layout.group === "day"
+      ? "day"
+      : invitationMetrics.includes(metric)
+        ? "school"
+        : !["newUsers", "withDrag", "withoutDrag"].includes(metric)
           ? "day"
-          : "channel";
+          : layout.group === "system" && detail
+            ? "system"
+            : "channel";
   let blocks = [...new Set(layout.blocks ?? ["MetricStrip", "Trend", "Ranking", "Notes"])].filter(
     (k) => k !== "Records" || detail,
   );
@@ -147,4 +147,35 @@ export function attachView(config, args, stats, detailDir) {
     viewUrl: url,
     ...(first || detailDir ? { uiCards: [card, ...cards.slice(1)] } : { viewCard: card }),
   };
+}
+
+export function activationReply(dir, { asOf, range, surface }) {
+  const {
+    MetricStrip: { totals },
+    Records: { metric, headers, records },
+  } = surface.createSurface.dataModel;
+  const title = "邀请码注册用户 · 创建与拖拽";
+  const period = "北京时间 " + range.join(" 至 ") + "，查询于 " + asOf;
+  const summary =
+    "仅看这些邀请码核实的注册账号。创建宠物 " +
+    totals.newUsers +
+    " 人，已有拖拽 " +
+    totals.withDrag +
+    " 人，尚无拖拽 " +
+    totals.withoutDrag +
+    " 人。";
+  const label = { newUsers: "创建明细", withDrag: "已有拖拽", withoutDrag: "尚无拖拽" }[metric];
+  const table = records.length
+    ? reportTable(label, headers, records)
+    : reportTable("统计", ["创建人数", "有拖拽", "无拖拽"], [[totals.newUsers, totals.withDrag, totals.withoutDrag]]);
+  let uiCards;
+  try {
+    uiCards = reportCards(dir, title, period, summary, [table]);
+  } catch (e) {
+    if (e.message !== "operations_detail_range_too_large") throw e;
+    uiCards = reportCards(dir, title, period, summary + "请打开实时分析查看明细。", [
+      reportTable("统计", ["创建人数", "有拖拽", "无拖拽"], [[totals.newUsers, totals.withDrag, totals.withoutDrag]]),
+    ]);
+  }
+  return { totals, uiCards, period };
 }

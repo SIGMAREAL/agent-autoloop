@@ -52,12 +52,13 @@ export default {
       session: cookie("session"),
       pending: cookie("pending"),
     };
-    const result = await bridge.fetch("https://bridge.internal/request", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    if (!result.ok) return deny(result.status);
-    const { data, status, session, pending } = await result.json();
+    const result = await bridge
+      .fetch("https://bridge.internal/request", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      })
+      .catch(() => deny(503));
+    const { data, status, session, pending } = result.ok ? await result.json() : { status: result.status };
     const headers = new Headers({ ...safe, "Content-Type": "application/json" });
     const set = (key, value, age) =>
       headers.append(

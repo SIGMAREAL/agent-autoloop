@@ -39,7 +39,10 @@ export function editPlan(plan, input) {
   if (invite && !invitationMetrics.includes(v.metric) && !dragFields.includes(v.metric)) throw Error("invalid_metric");
   if (invite && v.group === "school" && dragFields.includes(v.metric)) v.group = "channel";
   if (v.where?.channel || v.where?.system || v.group === "channel" || v.group === "system") {
-    if (!dragFields.includes(v.metric)) v.metric = "newUsers";
+    if (!dragFields.includes(v.metric)) {
+      if (v.where?.channel || v.where?.system) throw Error("incompatible_group_filter");
+      v.group = invitationMetrics.includes(v.metric) ? "school" : "day";
+    }
   }
   if (!v.detail && (v.group === "system" || v.where?.system || v.where?.channel)) throw Error("forbidden");
   if (
