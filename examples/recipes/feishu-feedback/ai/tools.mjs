@@ -1,16 +1,21 @@
+import { isBug } from "./governance.mjs";
 import { createMediaIssue, readVideoFrames, mediaExtensions, checkMediaProgram } from "./media.mjs";
 import { ghRequest, githubFailure } from "./github.mjs";
 export { ghRequest } from "./github.mjs";
 
-const privateData = (value) =>
+export const privateData = (value) =>
   /(?:\b(?:cli|oc|ou|om)_[A-Za-z0-9_]+\b|https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/|https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/(?:docx|wiki|minutes|notes|doc|sheets|base)\/|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)1[3-9]\d{9}(?!\d)|\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._-]{12,})/i.test(
     value,
   );
 
 export class FeedbackTools {
-  constructor(inbox, { repo, github = ghRequest, multiIssue = false, media, mediaCreate = createMediaIssue }) {
+  constructor(
+    inbox,
+    { repo, bugGovernance, github = ghRequest, multiIssue = false, media, mediaCreate = createMediaIssue },
+  ) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || "")) throw new Error("invalid_repository");
     this.inbox = inbox;
+    this.bugsOnly = Boolean(bugGovernance);
     this.repo = repo;
     this.github = github;
     this.path = `repos/${repo}/issues`;
@@ -166,6 +171,7 @@ export class FeedbackTools {
     return this.inbox.authorizeIssueRetry(deliveryId, actionKey, reason, checked);
   }
   async createIssue({ deliveryId, title, body, actionKey = null, attachments = [] }) {
+    if (this.bugsOnly && !isBug(title)) throw Error("bug_title_required");
     const row = this.scope(deliveryId, actionKey);
     if (row.decision === "created") return row;
     if (row.decision) throw new Error("feedback_already_decided");
@@ -257,6 +263,12 @@ export class FeedbackTools {
       reason.length > 1500
     )
       throw new Error("invalid_decision");
+    if (
+      this.bugsOnly &&
+      ((decision === "duplicate" && !/^BUG:(report|repeat|followup)\b/.test(reason)) ||
+        (decision === "needs_info" && !/^BUG:(gap|query)\b/.test(reason)))
+    )
+      throw Error("bug_evidence_required");
     const row = this.scope(deliveryId, actionKey);
     if (row.creationState) throw new Error("issue_write_uncertain");
     if (decision === "duplicate") {
