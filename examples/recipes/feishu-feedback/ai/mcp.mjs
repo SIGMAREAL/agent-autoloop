@@ -396,7 +396,7 @@ if (config.operationsStats) {
   register(
     "get_operations_stats",
     (config.operationsDetailChatId
-      ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups is the global distinct canonical account estimate across ALL requested codes, not a sum. Use countingMethod. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
+      ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
       : "Live aggregate counts only. ") +
       "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
     {

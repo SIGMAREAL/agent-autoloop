@@ -131,3 +131,21 @@ test("signup order and cross-code distinct counts are shared by the agent and vi
   assert.match(rendered, /去重注册.*2 人/);
   assert.ok(rendered.indexOf("甲校猫协") < rendered.indexOf("乙校"));
 });
+
+test("verified signups and missing audit evidence stay distinct in the group card", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const counts = { uses: 3, accounts: 3, signups: 1, unverified: 1 };
+  const report = invitationReport(dir, labels, {
+    at,
+    totals: counts,
+    invitations: [{ ...counts, code: "ABCD1234", found: true }],
+    details: [],
+  });
+  const payload = await renderReply({ ...report.uiCards[0], kind: "notice", state: "closed", rule: "ops" }, "ops", dir);
+  const content = JSON.stringify(payload);
+  assert.doesNotMatch(content, /1 秒|估计|估算|注册约/);
+  assert.match(content, /去重注册 1 人/);
+  assert.match(content, /待核验/);
+  assert.match(content, /待核验[^0-9]*1 人/);
+});
