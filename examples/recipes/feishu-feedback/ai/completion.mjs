@@ -147,7 +147,8 @@ export function assetReceipt(text, transfers, live) {
 }
 // Use the complete prepared cards for a single detailed report. Other chats get only a daily table.
 export function operationsReceipt(text, stats, deliveryId) {
-  if (!text || !deliveryId || !stats?.totals || (!stats.daily?.length && !stats.uiCards?.length)) return text;
+  if (!text || !deliveryId || !stats?.totals || (!stats.daily?.length && !stats.uiCards?.length && !stats.viewCard))
+    return text;
   const { outcome, receipt } = readMessage(text);
   if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
   const notice = receipt.notice[0];
@@ -170,6 +171,7 @@ export function operationsReceipt(text, stats, deliveryId) {
     /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(notice.text)
   )
     return text;
+  if (!stats.daily?.length) return text;
   const { header, lines, total } = dailyTable(stats);
   const note = stats.daily.length > 1 ? "\n\n同一用户可能多天创建宠物，时段人数按用户去重。" : "";
   const intro = notice.text.trimEnd() + "\n\n" + header.join("\n") + "\n";

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
+import { Journey } from "./journey.jsx";
 import { createRoot } from "react-dom/client";
 import { brandIcon } from "../../maozai-assets/gallery/brand.mjs";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
@@ -73,7 +74,10 @@ const catalog = new Catalog(
   "1.0",
   [
     basicCatalog.components.get("Column"),
-    ...Object.keys(modules).map((name) => ({ name, schema: z.object({ payload: DynamicValueSchema }).strict() })),
+    ...["Journey", ...Object.keys(modules)].map((name) => ({
+      name,
+      schema: z.object({ payload: DynamicValueSchema }).strict(),
+    })),
   ],
   [],
 );
@@ -692,6 +696,20 @@ function App() {
     );
   }
   const { layout: s, blocks: b, asOf, range } = screen;
+  if (b.Journey)
+    return (
+      <Journey
+        data={b.Journey}
+        {...{ brand, dark, setDark, logout, asOf, range, busy }}
+        days={s.period.days}
+        refresh={load}
+        save={async () => {
+          const { id } = await request("save", last.current);
+          const url = location.origin + "/v/" + id;
+          return url;
+        }}
+      />
+    );
   const school = s.source === "invitations",
     isInvite = invite.includes(s.metric);
   const choicesForGroup = isInvite

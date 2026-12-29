@@ -48,3 +48,11 @@ test("a long window keeps a totals table within the hub text limit", async () =>
   assert.equal(table.rows[0].col_0, "时段去重");
   assert.equal(table.rows[0].col_1, "2");
 });
+
+test("a journey-only reply attaches the saved live card without requiring a daily activity table", () => {
+  const card = { title: "新手引导", text: "a2ui:" + "f".repeat(64) };
+  const result = operationsReceipt(answer("入口有人停下"), { totals: { people: 3 }, viewCard: card }, key);
+  const messages = readMessage(result).receipt.notice;
+  assert.equal(messages.length, 2);
+  assert.equal(messages[1].text, card.text);
+});

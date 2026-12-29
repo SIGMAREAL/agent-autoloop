@@ -30,6 +30,12 @@ const digest = (s) => createHash("sha256").update(s).digest("hex");
 
 export function viewPlan(args, scope, detail) {
   const { days, from, to, invitationCodes } = args;
+  if (args.onboarding) {
+    if (invitationCodes !== undefined || args.includeActivity || args.view) throw Error("incompatible_onboarding_view");
+    const period = days !== undefined || from || to ? { days, from, to } : { days: 7 };
+    statsWindow(period);
+    return { source: "onboarding", detail: false, scope, period, blocks: ["Journey"] };
+  }
   const invite = invitationCodes !== undefined;
   if (invite && !detail) throw Error("invalid_detail_scope");
   const layout = viewInput.parse(args.view ?? {});
@@ -96,20 +102,25 @@ export function attachView(config, args, stats, detailDir) {
   const url = origin + "/v/" + savePlan(config.viewStore, plan);
   const cards = stats.uiCards || [];
   const first = cards[0];
-  const title = first?.title || (plan.source === "invitations" ? "邀请码使用与注册" : "运营数据");
+  const title =
+    plan.source === "onboarding"
+      ? "新手引导 · 路径与流失"
+      : first?.title || (plan.source === "invitations" ? "邀请码使用与注册" : "运营数据");
   const t = stats.totals;
   const summary =
-    plan.source === "invitations"
-      ? "已核实去重注册 " + t.signups + " 人。"
-      : "有效新注册 " +
-        t.registrations +
-        " 人，创建宠物 " +
-        t.newUsers +
-        " 人。已有拖拽 " +
-        t.withDrag +
-        " 人，尚无拖拽 " +
-        t.withoutDrag +
-        " 人。";
+    plan.source === "onboarding"
+      ? stats.summary
+      : plan.source === "invitations"
+        ? "已核实去重注册 " + t.signups + " 人。"
+        : "有效新注册 " +
+          t.registrations +
+          " 人，创建宠物 " +
+          t.newUsers +
+          " 人。已有拖拽 " +
+          t.withDrag +
+          " 人，尚无拖拽 " +
+          t.withoutDrag +
+          " 人。";
   const view = first
     ? loadView(config.stateDir, first.text)
     : {
