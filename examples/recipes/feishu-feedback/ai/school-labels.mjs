@@ -10,9 +10,12 @@ export function schoolLabels(db, configured = {}) {
 
 export function saveSchools(db, configured, text, pairs) {
   // Only literal, adjacent pairs in the current instruction can introduce labels.
+  const instruction = text.replace(/^\s*@_user_\d+\s*/u, "").trim();
+  const explicit =
+    /(?:^|[\n，,。；;！!：:])\s*(?:请|麻烦)?(?:你|帮我|帮忙|给我)?(?:按照这个|按这个|一一)?(?:绑定|关联|记住)(?:一下)?(?=学校|邀请码|下面|以下|这些|这个|[\s，,。；;！!：:]|$)/u;
   if (
-    !/(绑定|关联|对应保存|记住)/u.test(text) ||
-    /(?:别|不要|不用|不必|无需|取消|禁止|不要再|不想).{0,8}(绑定|关联|记住|保存)/u.test(text)
+    !explicit.test(instruction) ||
+    /(?:别|不|无需|取消|禁止|解除|拒绝|查询|查看|是否|能否).{0,8}(?:绑定|关联|记住)|[吗么？?]/u.test(instruction)
   )
     throw Error("explicit_binding_required");
   db.exec("CREATE TABLE IF NOT EXISTS invitation_labels(code TEXT PRIMARY KEY,school TEXT NOT NULL);BEGIN IMMEDIATE");

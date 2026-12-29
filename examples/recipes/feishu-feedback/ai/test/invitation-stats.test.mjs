@@ -80,12 +80,22 @@ test("new school labels survive a fresh lookup and cannot be invented, swapped o
   const { saveSchools, schoolLabels } = await import("../school-labels.mjs");
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  const text = "请绑定一下学校：CODE1111\t丙大学猫协\nCODE2222 丁大学\n把有注册的排在前面";
+  const text = "@_user_1 你按照这个绑定一下学校，一一对应的：CODE1111\t丙大学猫协\nCODE2222 丁大学\n把有注册的排在前面";
   const pairs = { CODE1111: "丙大学猫协", CODE2222: "丁大学" };
   const known = { ...labels };
   assert.throws(() => saveSchools(db, known, text, { CODE1111: "丁大学" }));
   assert.throws(() => saveSchools(db, known, "不要绑定 CODE1111 丙大学猫协", { CODE1111: "丙大学猫协" }));
   assert.throws(() => saveSchools(db, known, "查询 CODE1111 丙大学猫协", { CODE1111: "丙大学猫协" }));
+  for (const message of [
+    "查一下 CODE1111 丙大学猫协 关联了多少账号？",
+    "解除绑定 CODE1111 丙大学猫协",
+    "不绑定 CODE1111 丙大学猫协",
+    "CODE1111 丙大学猫协 已绑定吗",
+    "请查询绑定 CODE1111 丙大学猫协 的注册人数",
+    "你能绑定 CODE1111 丙大学猫协 吗？",
+  ]) {
+    assert.throws(() => saveSchools(db, known, message, { CODE1111: "丙大学猫协" }), /explicit_binding_required/);
+  }
   saveSchools(db, known, text, pairs);
   saveSchools(db, known, text, pairs);
   assert.throws(() => saveSchools(db, known, "CODE1111是另一所大学，你绑定一下", { CODE1111: "另一所大学" }));
