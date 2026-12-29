@@ -334,6 +334,6 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 
 ### 群内邀请码与进度
 
-仅在已授权的明细群设置 `operationsStats.localSchoolLabels: true`。显式要求绑定时，用 `bind_invitation_labels` 传当前 deliveryId 和 schools 数组（每项 code、school），一次返回保存结果和实时卡片。只接受当前文字明确列出的对应关系，逐项核对真实码，不覆盖已有名称。名称只进入该群本地收件箱。生产数据仍只读。查询使用 `get_operations_stats`，以 totals.signups 为跨码去重估计，按 countingMethod 解释。群内配置的预置名称优先，合计不累加各学校的人数。
+仅在已授权的明细群设置 `operationsStats.localSchoolLabels: true`。显式要求绑定时，用 `bind_invitation_labels` 传当前 deliveryId 和 schools 数组（每项 code、school），一次返回保存结果和实时卡片。只接受当前文字明确列出的对应关系，逐项核对真实码，不覆盖已有名称。名称只进入该群本地收件箱。生产数据仍只读。查询使用 `get_operations_stats`，以 totals.signups 为跨码去重后的已核实注册人数，按 countingMethod 解释。群内配置的预置名称优先，合计不累加各学校的人数。
 
 启用进度通道的收件箱可设置 `progress.localPing: true`，单独的在线询问由进度卡直接响应。带其他问题或附件的请求仍交给 Codex。启用历史访问后可用 `read_history_image` 查看同一发送者此前在当前会话分享的图片，使用本次搜索返回的 ref，最多 10 MiB。
