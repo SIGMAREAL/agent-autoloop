@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { z } from "zod";
+import { z } from "zod/v4";
 import { measures } from "./governance.mjs";
 import { ghRequest } from "./github.mjs";
 import { privateData } from "./tools.mjs";
@@ -25,22 +25,37 @@ export function receipt(r) {
 const safe = z
   .string()
   .max(300)
-  .refine((t) => !privateData(t) && !/[<>\n\r@\x60]|https?:|\/Users\/|!\[|#\d+|(?:token|password|secret)\s*=/i.test(t));
+  .refine((t) => !privateData(t) && !/[\n\r@]|https?:|\/Users\/|!\[|#\d+|(?:token|password|secret)\s*=/i.test(t))
+  .transform((t) => t.replaceAll(">", "＞").replaceAll("<", "＜").replaceAll("\x60", ""));
+const report = z.strictObject({
+  impact: z
+    .number()
+    .int()
+    .refine((n) => [1, 3, 8].includes(n)),
+  emergency: z.boolean(),
+  ready: z.boolean(),
+  obstacle: z.enum([...Object.keys(measures), "none"]),
+  related: z.array(z.number().int().positive()).max(8),
+  root: safe,
+  evidence: safe,
+  test: safe,
+  next: safe,
+  gap: safe,
+});
+export function outputSchema(review) {
+  const schema = z.toJSONSchema(review ? z.strictObject({ verified: z.boolean() }) : report, { io: "input" });
+  if (!review) schema.properties.impact.enum = [1, 3, 8];
+  delete schema.$schema;
+  return JSON.stringify(schema);
+}
 export function validateAnalysis(input, candidates) {
-  const a = z
-    .object({
-      impact: z.union([z.literal(1), z.literal(3), z.literal(8)]),
-      emergency: z.boolean(),
-      ready: z.boolean(),
-      obstacle: z.enum([...Object.keys(measures), "none"]),
-      related: z.array(z.number().int().positive()).max(8),
-      root: safe,
-      evidence: safe,
-      test: safe,
-      next: safe,
-      gap: safe,
-    })
-    .parse(input);
+  const result = report.safeParse(input);
+  if (!result.success) {
+    const fields = [...new Set(result.error.issues.map((i) => String(i.path[0] ?? "object")))];
+    const code = "invalid_analysis_" + fields.join("_");
+    throw Object.assign(Error(code), { code });
+  }
+  const a = result.data;
   a.related = a.related.filter((n) => candidates.includes(n));
   if (!a.next || !a.test || a.gap) a.ready = false;
   return a;

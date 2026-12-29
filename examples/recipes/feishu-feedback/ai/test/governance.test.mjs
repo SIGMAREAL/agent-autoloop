@@ -232,3 +232,29 @@ test(
     assert.ok(!existsSync(join(dir, "executed")));
   },
 );
+
+test("diagnosis preserves technical comparisons in plain text and reports only invalid field names", () => {
+  const a = { ...item.analysis, related: [], gap: "", evidence: "length > 2000", ready: false, emergency: false };
+  assert.equal(validateAnalysis(a, []).evidence, "length ＞ 2000");
+  for (const next of [
+    "private@example.org",
+    "@all",
+    "ou_personal",
+    "https://example.org",
+    "Bearer abcdefghijklmnopqrstuvwxyz",
+  ]) {
+    assert.throws(
+      () => validateAnalysis({ ...a, next }, []),
+      (e) => e.code === "invalid_analysis_next" && !e.message.includes(next),
+    );
+  }
+});
+import { outputSchema } from "../bug-service.mjs";
+test("Codex receives closed output schemas for investigation and repair", () => {
+  for (const repair of [false, true]) {
+    const s = JSON.parse(outputSchema(repair));
+    assert.equal(s.additionalProperties, false);
+    assert.deepEqual(s.required, Object.keys(s.properties));
+    assert.equal(s.required.includes(repair ? "verified" : "root"), true);
+  }
+});
