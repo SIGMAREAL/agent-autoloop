@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, lstatSync, writeFileSync, readFileSync } from "node:fs";
 import { join, delimiter, isAbsolute } from "node:path";
 import { allowedPatch } from "./governance.mjs";
-import { validateAnalysis } from "./bug-service.mjs";
+import { validateAnalysis, outputSchema } from "./bug-service.mjs";
 import { ghRequest } from "./github.mjs";
 function run(cwd, program, args, options = {}) {
   return execFileSync(program, args, {
@@ -24,7 +24,7 @@ export function prepareDependencies(dir, nodeBin) {
   return env;
 }
 const diagnosis =
-  "只读排查本仓库这张缺陷工单，查代码、既有测试和历史提交，找出预期与实际第一次分歧。对照关联候选，严格区分症状、假设、可验证根因。证据要有实际文件和行号。不要猜，未证实根因填空且 ready=false。只有不需要业务决策、无风险、证据明确、有具体可执行的 Vitest 复现和回归方案的小改动才能 ready=true。当前只读排查阶段不修改文件，实际编写和运行失败用例由下一阶段独立完成，不得把计划表述为已验证。只返回 JSON 对象，字段 impact 数字 8阻断/3部分受损/1外观，emergency 布尔(资产丢失或大面积故障)，ready 布尔，obstacle 枚举 intake/telemetry/planning/regression/release/none，related 候选编号数组，root、evidence、test、next、gap 都是中文短文本，gap 只写仍缺少的用户信息，无则空。不要含换行、链接、账号、ID、井号或私密数据。";
+  "只读排查本仓库这张缺陷工单，查代码、既有测试和历史提交，找出预期与实际第一次分歧。对照关联候选，严格区分症状、假设、可验证根因。证据要有实际文件和行号。不要猜，未证实根因填空且 ready=false。只有不需要业务决策、无风险、证据明确、有具体可执行的 Vitest 复现和回归方案的小改动才能 ready=true。当前只读排查阶段不修改文件，实际编写和运行失败用例由下一阶段独立完成，不得把计划表述为已验证。只返回 JSON 对象，字段 impact 数字 8阻断/3部分受损/1外观，emergency 布尔(资产丢失或大面积故障)，ready 布尔，obstacle 枚举 intake/telemetry/planning/regression/release/none，related 候选编号数组，root、evidence、test、next、gap 都是中文短文本，gap 只写仍缺少的用户信息，无则空。每个文本字段最多 160 字，纯文本，不要含换行、链接、账号、ID、井号、反引号、艾特符号或私密数据。";
 const fix =
   '按已证实根因做最小修复。先写失败回归并验证，再修复、运行定向 Vitest，严格遵守仓库规则。不得改测试期望来掩盖失败。仅改 src 和 tests 的源代码，禁止 git 写操作和创建分支。不要改依赖、权限、发布、工作流、认证、支付、遥测与安全控制。无法完成则停止。成功仅返回 JSON {"verified":true}，其他情况返回 {"verified":false}。';
 export function branchFor(n) {
@@ -53,6 +53,8 @@ export async function investigate(c, issue, related, review, api) {
       related,
       review,
     });
+    const schemaPath = join(dir, ".git", "answer.schema.json");
+    writeFileSync(schemaPath, outputSchema(review));
     const result = run(
       dir,
       c.codexProgram,
@@ -61,6 +63,8 @@ export async function investigate(c, issue, related, review, api) {
         "--ignore-user-config",
         "--ignore-rules",
         "--ephemeral",
+        "--output-schema",
+        schemaPath,
         "--sandbox",
         review ? "workspace-write" : "read-only",
         "-c",
