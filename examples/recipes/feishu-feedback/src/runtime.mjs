@@ -44,8 +44,23 @@ export function messageRoutes(config, direct, createForwarder) {
       byConversation.set(conversation(chatId), createForwarder(target));
     }
   }
+  const dedicated = [];
+  for (const { chatId, target } of config.dedicatedGroups ?? []) {
+    if (
+      !standard ||
+      !/^oc_[\w]+$/.test(chatId || "") ||
+      byConversation.has(conversation(chatId)) ||
+      !target?.token ||
+      !/^http:\/\/127\.0\.0\.1:\d+\/feishu$/.test(target.url) ||
+      urls.has(target.url)
+    )
+      throw Error("invalid_dedicated_group");
+    urls.add(target.url);
+    dedicated.push(chatId);
+    byConversation.set(conversation(chatId), createForwarder(target));
+  }
   return {
-    allowedChats: [...config.chatIds, ...mentionOnly.keys()],
+    allowedChats: [...config.chatIds, ...mentionOnly.keys(), ...dedicated],
     mentionOnly,
     directUser: direct?.directUser,
     memberTenant: member && { key: member.tenantKey, appId: config.appId },

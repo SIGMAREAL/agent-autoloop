@@ -16,7 +16,7 @@ const config = {
   mentionGroups: { botOpenId: "ou_assistant", groups: [group("oc_alpha", 4002), group("oc_beta", 4003)] },
 };
 const dm = { directUser: "ou_me", target: group("oc_p2p", 4004).target };
-function fixture(t) {
+function fixture(t, routes = config) {
   const dir = mkdtempSync(join(tmpdir(), "mention-groups-"));
   const store = new Store(join(dir, "relay.sqlite"));
   t.after(() => {
@@ -25,7 +25,7 @@ function fixture(t) {
   });
   const sent = [],
     downloads = [];
-  const { forward, ...options } = messageRoutes(config, dm, (target) => async (envelope) => {
+  const { forward, ...options } = messageRoutes(routes, dm, (target) => async (envelope) => {
     sent.push([new URL(target.url).port, envelope.source.messageId]);
     return { accepted: true, deliveryId: envelope.deliveryId };
   });
@@ -98,4 +98,16 @@ test("refuse ambiguous destinations, missing identity and duplicate subscription
     () => messageRoutes({ ...config, mentionGroups: { groups: config.mentionGroups.groups } }, dm, () => () => {}),
     /invalid_mention/,
   );
+});
+
+test("a dedicated bug group accepts ordinary human messages, never bot echoes or an alias to an existing group", async (t) => {
+  const route = group("oc_bugs", 4005);
+  const { send, relay, sent } = fixture(t, { ...config, dedicatedGroups: [route] });
+  assert.equal(send("echo", "oc_bugs", undefined, "text", "app"), false);
+  assert.ok(send("bug", "oc_bugs"));
+  await relay.tick();
+  assert.deepEqual(sent, [["4005", "bug"]]);
+  for (const conflict of [group("oc_alpha", 4006), group("oc_main", 4007), group("oc_other", 4001)]) {
+    assert.throws(() => messageRoutes({ ...config, dedicatedGroups: [conflict] }, dm, () => () => {}));
+  }
 });

@@ -6,6 +6,7 @@ import { canonicalAvatarUrl } from "@agent-autoloop/feishu-a2ui/avatar-url";
 
 export type Config = {
   enabled: boolean;
+  privateBranches?: Record<string, string>;
   repositories: string[];
   stateDir: string;
   hubUrl: string;
@@ -192,10 +193,13 @@ export async function poll(
     try {
       const name = repo.toLowerCase();
       const cursor = state.repos[name];
+      const excluded = new Set<number>();
       const pending = new Map<number, PR>();
       for (let page = 1; ; page++) {
         const data = await io.list(repo, page);
         if (!Array.isArray(data)) throw new Error("GitHub 未返回 PR 清单");
+        const prefix = c.privateBranches?.[name];
+        if (prefix) for (const p of data as any[]) if (p.head?.ref?.startsWith(prefix)) excluded.add(p.number);
         const items = data.map((p: any) =>
           validatePR(c, {
             repo,
@@ -221,6 +225,11 @@ export async function poll(
         continue;
       }
       for (const pr of [...pending.values()].sort((a, b) => a.number - b.number)) {
+        if (excluded.has(pr.number)) {
+          state.repos[name] = pr.number;
+          save();
+          continue;
+        }
         const event: Event = {
           id: `github-pr:${key(pr)}`,
           type: TYPE,

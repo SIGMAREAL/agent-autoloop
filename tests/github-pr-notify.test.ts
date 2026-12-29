@@ -565,3 +565,13 @@ test(
     }
   },
 );
+
+test("privately managed PR branches never enter the general notification channel", async () => {
+  const { poll } = await load("core");
+  const c = { ...config("private"), privateBranches: { [repo]: "bug-feedback/" } };
+  const io = { list: async () => [pr(1)], emit: async () => accepted() };
+  await poll(c, io);
+  const next = { ...io, list: async () => [{ ...pr(3), head: { ref: "bug-feedback/42" } }, pr(2), pr(1)] };
+  assert.equal((await poll(c, next)).emitted, 1);
+  assert.equal((await poll(c, next)).emitted, 0);
+});
