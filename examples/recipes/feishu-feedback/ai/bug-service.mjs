@@ -130,7 +130,7 @@ export function buildNotice(p, repo) {
 export function github(c, request = ghRequest) {
   const prefix = "repos/" + c.repo + "/";
   const get = (path, data) => request("GET", prefix + path, data);
-  async function sync(p, id) {
+  async function assign(p) {
     const path = "issues/" + p.number;
     const issue = await get(path);
     if (issue.pull_request || issue.number !== p.number) throw Error("issue_mismatch");
@@ -139,6 +139,12 @@ export function github(c, request = ghRequest) {
       await request("POST", prefix + path + "/assignees", { assignees: [c.bugGovernance.owner] });
     if (!issue.labels.some((l) => l.name === "bug"))
       await request("POST", prefix + path + "/labels", { labels: ["bug"] });
+    return { issue, path };
+  }
+  async function sync(p, id) {
+    const result = await assign(p);
+    if (!result) return;
+    const { issue, path } = result;
     const marker = "<!-- bug-review:" + id + " -->";
     const comments = await get(path + "/comments", {
       per_page: 100,
@@ -158,5 +164,5 @@ export function github(c, request = ghRequest) {
       .filter((i) => i.number !== issue.number)
       .map(({ number, title, state }) => ({ number, title, state }));
   }
-  return { get, sync, candidates };
+  return { get, sync, assign, candidates };
 }

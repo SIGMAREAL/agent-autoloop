@@ -338,14 +338,14 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 
 启用进度通道的收件箱可设置 `progress.localPing: true`，单独的在线询问由进度卡直接响应。带其他问题或附件的请求仍交给 Codex。启用历史访问后可用 `read_history_image` 查看同一发送者此前在当前会话分享的图片，使用本次搜索返回的 ref，最多 10 MiB。
 
-## Bug 专群与自动排查（按需启用）
+## Bug 专群收集、查询和最终提醒（按需启用）
 
 本模式复用企业飞书的单一连接。企业接收端 `dedicatedGroups` 每项含唯一的 chatId 和独立回环地址及令牌 target。只收该群真人消息，不要求提及，不动普通群、提及群和私聊。使用独立私有收件箱、来源密钥和接单规则，规则提示词见 `bug-policy.md`。避免将群聊、个人标识、密钥或配置写入仓库。
 
-在权限为 0600 的专群 AI 配置中增加 `bugGovernance`，字段包括开始接单时间戳 `since`（毫秒）、企业应用 `tenantApp`、企业 CLI 配置名 `profile`、固定私群 `target`、群主 `ownerOpenId`、默认 GitHub 负责人 `owner`、本地源码目录 `source`、基准分支 `base`、独立私有状态目录 `work` 与显式开关 `live`。仅绑定该群的 SHA-256，使用相同的 cardNotifications.profile，关闭 cardNotifications.enabled。通用 PR 轮询配置 `privateBranches` 将小写仓库全名映射到 `bug-feedback/`，避免重复播报。
+在权限为 0600 的专群 AI 配置中增加 `bugGovernance`，字段包括开始接单时间戳 `since`（毫秒）、企业应用 `tenantApp`、企业 CLI 配置名 `profile`、固定私群 `target`、群主 `ownerOpenId`、默认 GitHub 负责人 `owner`、本地源码目录 `source`、基准分支 `base`、独立私有状态目录 `work`、历史清单路径 `historyFile`、专群事件源 `eventSource`、查询规则名 `queryRule`。指定 `mode: "tracking"` 和 `live: false`。仅绑定该群的 SHA-256，使用相同的 cardNotifications.profile，关闭 cardNotifications.enabled。通用 PR 轮询配置 privateBranches 排除专群分支。
 
-1. 运行 `node bug-worker.mjs check 配置路径`。核实收件箱、企业机器人、群主和目标群，未通过时停止外发。启用前记录原规则与配置，初次设置生效时间，升级后保留它及 queue.sqlite。
-2. 在 Agent Autoloop 增加独立的 command Agent，参数依次为 Node、bug-worker.mjs、tick、配置路径。定时规则建议每 5 分钟运行，串行、maxActive 为 1、tell 为 never，超时 20 分钟。主机需有 GitHub 读写权限、Git SSH、已登录的 Codex 和完整的 npm 离线缓存。项目限定 Node 版本时，配置 bugGovernance.nodeBin 为对应版本的 bin 绝对路径。每个隔离目录按自身锁文件执行 npm ci，禁止网络和安装脚本，不链接其他工作区。合并与发布均不自动执行。
-3. 每次核对队列，最多推进一项代码排查或修复。最近 14 天按可核实的反馈人去重，跨日确认复发最多加一次，有效人数每增加一人权重翻倍，最高 16 倍。排期以工单评论中的负责人、优先级和下一次核对时间为准。两次失败转人工。核实代码位置与根因后，隔离克隆校验同一个回归测试先失败再通过，限定改动范围，只能提交草稿 PR。没有可用的自动化复现时保留调查建议。相同障碍至少两张工单或单次严重阻断生成通用改进建议与回测条件。
-4. 人工发布后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`。实际复测后用同样参数执行 `accept`。下一轮更新工单和专群。工单关闭或主线合并均不代表已验收。仅暂停独立定时规则即可停止推进，恢复前核对未确认的 GitHub 写入与通知回执。
+1. 暂停旧定时任务。以 0600 权限保存历史 JSON，顶层为 repo 和 cases。每项含工单号 number、脱敏标题 title、影响权重 impact（1、3 或 8）和 events。每条记录含唯一摘要 key、毫秒时间 at 和核实后的 kind。report 和 repeat 表示独立上报和已核实复发，followup 为补充，unconfirmed 为待核实。没有历史时提供空数组。不要导入聊天原文和身份信息。
+2. 用 `node bug-worker.mjs check 配置路径` 核对企业私群，preview 预览历史清单。首次切换用 baseline 记录已有状态，不补发通知、不改 GitHub。升级保留原始 since 和 queue.sqlite。
+3. 在 Agent Autoloop 配置两个 command Agent，参数依次为 Node、bug-worker.mjs、query 或 tick、配置路径。两条规则均设置 maxActive 为 1、tell 为 never。查询规则仅匹配专群来源的 feishu.bug.query，收集仅匹配 feishu.feedback。先更新规则再重启专群收件箱。可问「现在有哪些一直在反馈的 BUG」「列出历史所有 Bug 的处理进度」「#123 谁在处理」。答案限跟踪清单，读取实时 GitHub 状态，分开显示关联记录和报障次数。无优先级标签时，按影响与近 14 天核实的独立反馈建议排期，权重逐次翻倍，最高 16 倍。
+4. tick 每五分钟更新本地排期与改进建议，仅为专群新建工单补默认负责人和 bug 标签。运行入口不调用开发、推送分支或创建 PR。直接关联修复 PR 退出草稿并通过检查后按提交提醒一次。人工核实版本和渠道后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`，下一轮发送验收提醒。复测通过后以相同参数运行 accept。普通进度、合并、关单、验收完成均静默。
 5. 回放使用 `node bug-replay.mjs 配置路径 评审清单 源码目录 基准分支 负责人 输出目录`。清单是包含 number 和 analysis 的 JSON 数组，analysis 使用脱敏评审结论。只读核对收件箱、原消息、GitHub 来源标记和本地提交，使用内存替身拦截工单、通知、开发，连续执行两遍检查幂等性。不要将回放结果写回线上队列。
