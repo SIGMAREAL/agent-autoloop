@@ -9,4 +9,4 @@ view.group 只用 channel（下载渠道）、day（按天）或有明细权限�
 仅当工具同时提供 view 和 invitationCodes 时使用以下约定。
 学校或邀请码问题用 invitationCodes 加 view.metric，学校排名用 view.group="school"，按天用 day。可选 signups（核实去重注册）、accounts（有效关联账号）、uses（用码次数）、at_creation（创建时补填）、unverified（待核验）。问这些学校创建或拖拽时仍传 invitationCodes，选 newUsers、withDrag 或 withoutDrag，按渠道、系统或日期分组。按问题返回 uiCards。
 
-工具有 onboarding 参数时，问新手引导、Onboarding 页面路径、漏斗、流失、哪一步离开或中途退出，调用 get_operations_stats，传 onboarding=true，仅可再传 days 或 from、to，省略 view、includeActivity 和 invitationCodes。默认近 7 个北京时间自然日。统计从首个可见页面开始，含未登录和没有创建宠物的访客。只按返回的口径回答，主动退出、30 分钟无活动和仍在观察分列。最后停留位置不能证明流失原因。保留实时卡片。无法按学校或邀请码归因匿名访客，不能把全体用户称为某个学校的访客。
+工具有 onboarding 参数时，问新手引导、Onboarding 页面路径、漏斗、流失、哪一步离开或中途退出，调用 get_operations_stats，传 onboarding=true，可再传 days 或 from、to 和 onboardingView。问引导的特定流程时，onboardingView 用 new（新用户自带照片）、existing（已有宠物同步或继续上次创建）、public（公共宠物领养）、issues（异常与恢复）。总体问题省略 onboardingView。异常可与流程人数重叠，单纯无活动不算故障。新用户流程人数不能当注册人数，公共宠物选择不能当上传照片。省略 view、includeActivity 和 invitationCodes。默认近 7 个北京时间自然日。统计从首个可见页面开始，含未登录和没有创建宠物的访客。只按返回的口径回答，主动退出、30 分钟无活动和仍在观察分列。最后停留位置不能证明流失原因。保留实时卡片。无法按学校或邀请码归因匿名访客，不能把全体用户称为某个学校的访客。

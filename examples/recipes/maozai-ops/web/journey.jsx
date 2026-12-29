@@ -1,4 +1,5 @@
 import React, { useState, useRef } from "react";
+import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -63,8 +64,111 @@ function PathLine({ path, selected }) {
   );
 }
 
-export function Journey({ data, brand, dark, setDark, logout, asOf, range, days, busy, refresh, save }) {
-  const { totals: t, paths, pages, order, beforeGeneration, desktopWithoutCompletion } = data;
+const flowNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
+const outcomes = { completed: "后续完成", resumed: "已恢复未完成", unconfirmed: "未确认恢复" };
+const flowHelp = {
+  new: "自带照片创建 · 包含首次注册和老用户新建",
+  existing: "同步已有宠物或恢复未完成的创建",
+  public: "选择公共宠物 · 领养记录来自业务库，完成以引导结束为准",
+  issues: "覆盖所有尝试，按人去重 · 同一人可遇到多种异常，超时不单独计入",
+};
+function Issues({ incidents }) {
+  const [label, select] = useState("");
+  const detail = useRef(null);
+  const group = incidents.groups.find((x) => x.label === label) ?? incidents.groups[0];
+  if (!group) return <LayerCard className="jr-empty">所选时段没有记录到异常或恢复事件。</LayerCard>;
+  return (
+    <div className="jr-grid jr-issues">
+      <LayerCard className="sheet jr-graph">
+        <div className="spread jr-padded">
+          <h2>哪里出现异常</h2>
+          <span className="soft">选择一行查看后续</span>
+        </div>
+        <div className="jr-row jr-caps">
+          <span>异常或恢复记录</span>
+          <span>涉及人数</span>
+          <span>记录</span>
+          <span>后续完成</span>
+          <span />
+        </div>
+        {incidents.groups.map((g, i) => (
+          <button
+            key={g.label}
+            className="jr-row jr-select"
+            aria-pressed={group === g}
+            onClick={() => {
+              select(g.label);
+              if (matchMedia("(max-width:880px)").matches)
+                detail.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          >
+            <span className="jr-step">
+              <i>{i + 1}</i>
+              {g.label}
+            </span>
+            <span className="jr-volume">
+              <span className="jr-track">
+                <span style={{ width: fmt(g.people, incidents.people) }} />
+              </span>
+              <b>{g.people}</b>
+            </span>
+            <b>{g.events}</b>
+            <span className="jr-completed">{g.completed}</span>
+            <CaretRightIcon size={14} />
+          </button>
+        ))}
+        <div className="jr-caption">
+          记录含重复上报和重试。人数按异常类型分别去重，不能相加。仅打开失败页时，具体原因仍待核实。
+        </div>
+      </LayerCard>
+      <LayerCard ref={detail} className="sheet jr-right">
+        <div className="spread jr-padded">
+          <h2>{group.label}</h2>
+          <span className="soft">
+            {group.people} 人 · {group.events} 条记录
+          </span>
+        </div>
+        <div className="jr-resolution">
+          {Object.entries(outcomes).map(([key, title]) => (
+            <div key={key}>
+              <b className={"jr-" + key}>{group[key]}</b>
+              <span>{title}</span>
+            </div>
+          ))}
+        </div>
+        {group.routes.map((x, i) => (
+          <div className="journey-path" key={i}>
+            <div className="jr-meta">
+              <b>{x.count} 人</b>
+              <span>{statuses[x.status]}</span>
+              <span className={"jr-" + x.result}>{outcomes[x.result]}</span>
+            </div>
+            <div className="jr-route">
+              <span>{x.from}</span>
+              {x.via && x.via !== x.last && (
+                <>
+                  <ArrowRightIcon size={13} />
+                  <span className="jr-mark">{x.via}</span>
+                </>
+              )}
+              <ArrowRightIcon size={13} />
+              <span>{x.last}</span>
+            </div>
+          </div>
+        ))}
+        <div className="jr-caption">
+          每人展示该类最近一次记录及后续进展。已恢复表示观察到了继续操作或恢复就绪，未必已完成整个引导。
+        </div>
+      </LayerCard>
+    </div>
+  );
+}
+
+export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, range, days, busy, refresh, save }) {
+  const [tab, setTab] = useState(initialTab || "new");
+  const { incidents, unassigned } = data;
+  const selectedFlow = data.flows[tab] || data.flows.new;
+  const { totals: t, paths, pages, order, beforeGeneration, desktopWithoutCompletion } = selectedFlow;
   const [focus, choose] = useState(""),
     [selected, pick] = useState(""),
     [mode, select] = useState("stopped"),
@@ -118,7 +222,7 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
   else period[days] ??= "近 " + days + " 天";
   const copy = async () => {
     try {
-      const url = await save();
+      const url = await save(tab);
       await navigator.clipboard.writeText(url);
       setNote("链接已复制");
     } catch {
@@ -126,12 +230,30 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
     }
     setTimeout(() => setNote(""), 3000);
   };
-  const kpis = [
-    ["进入引导", t.people, UsersIcon, t.attempts + " 次尝试", "entered"],
-    ["完成引导", t.completed, CheckCircleIcon, "完成率 " + fmt(t.completed, t.people), "completed"],
-    ["主动退出", t.quit, SignOutIcon, "明确取消或退出", "quit"],
-    ["超时未继续", t.inactive, ClockIcon, "超过 30 分钟无活动", "inactive"],
-  ];
+  const kpis =
+    tab === "issues"
+      ? [
+          ["涉及用户", incidents.people, UsersIcon, "跨流程去重", "entered"],
+          ["后续完成", incidents.completed, CheckCircleIcon, "最终完成了引导", "completed"],
+          ["已恢复未完成", incidents.resumed, ArrowCounterClockwiseIcon, "有继续操作的记录", "entered"],
+          ["未确认恢复", incidents.unconfirmed, ClockIcon, "未看到后续恢复证据", "inactive"],
+        ]
+      : [
+          ["进入流程", t.people, UsersIcon, "占全部进入者 " + fmt(t.people, data.totals.people), "entered"],
+          ...(tab === "public"
+            ? [["核实领养", selectedFlow.claimed, CheckIcon, "本次已生成领养记录", "completed"]]
+            : []),
+          ["完成引导", t.completed, CheckCircleIcon, "完成率 " + fmt(t.completed, t.people), "completed"],
+          ...(tab === "public" ? [] : [["主动退出", t.quit, SignOutIcon, "最后明确取消或退出", "quit"]]),
+          [
+            "超时未继续",
+            t.inactive,
+            ClockIcon,
+            tab === "public" ? "主动退出 " + t.quit + " 人" : "超过 30 分钟无引导活动",
+            "inactive",
+          ],
+        ];
+
   return (
     <div className="journey">
       <header className="mast">
@@ -198,6 +320,41 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
           </div>
         </div>
         <div className="stack">
+          <div className="jr-overview">
+            <div className="jr-scope">
+              <b>{data.totals.people} 人进入引导</b>
+              <span>{data.totals.attempts} 次尝试</span>
+              <span>{data.totals.completed} 人完成</span>
+              {unassigned.people > 0 && (
+                <details>
+                  <summary>{unassigned.people} 人未分流</summary>
+                  <div>
+                    尚未确认进入哪条流程，保留在总人数中。
+                    {unassigned.last.map((x) => x.label + " " + x.count + " 人").join("、")}
+                  </div>
+                </details>
+              )}
+            </div>
+            <Tabs
+              className="jr-tabs"
+              aria-label="引导流程"
+              value={tab}
+              onValueChange={(value) => {
+                setTab(value);
+                reset();
+              }}
+              tabs={Object.entries(flowNames).map(([value, label]) => ({
+                value,
+                label: (
+                  <span className="jr-tab">
+                    {label}
+                    <b>{value === "issues" ? incidents.people : data.flows[value].totals.people}</b>
+                  </span>
+                ),
+              }))}
+            />
+          </div>
+          <div className="jr-help">{flowHelp[tab]}</div>
           <LayerCard className="sheet jr-kpis">
             {kpis.map(([label, value, Icon, hint, key]) => (
               <div key={key}>
@@ -218,8 +375,10 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
               正在读取最新路径…
             </div>
           )}
-          {!t.people ? (
-            <LayerCard className="jr-empty">这个时段没有记录到新开始的引导。可以切换时间范围查看。</LayerCard>
+          {tab === "issues" ? (
+            <Issues incidents={incidents} />
+          ) : !t.people ? (
+            <LayerCard className="jr-empty">这个时段没有记录到{flowNames[tab]}流程。可以切换时间范围查看。</LayerCard>
           ) : (
             <>
               {lost(t) > 0 && (
@@ -227,12 +386,16 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
                   <span>
                     <b>{lost(t)} 人</b> 未继续
                   </span>
-                  <button onClick={() => go("early", true)}>
-                    {beforeGeneration} 人还没走到生成或同步 <ArrowRightIcon size={14} />
-                  </button>
-                  <button onClick={() => go("late", true)}>
-                    {desktopWithoutCompletion} 人已看到桌面引导，未收到完成记录 <ArrowRightIcon size={14} />
-                  </button>
+                  {beforeGeneration > 0 && (
+                    <button onClick={() => go("early", true)}>
+                      {beforeGeneration} 人还没走到{tab === "new" ? "生成" : "同步或恢复"} <ArrowRightIcon size={14} />
+                    </button>
+                  )}
+                  {desktopWithoutCompletion > 0 && (
+                    <button onClick={() => go("late", true)}>
+                      {desktopWithoutCompletion} 人已看到桌面引导，未收到完成记录 <ArrowRightIcon size={14} />
+                    </button>
+                  )}
                 </div>
               )}
               <div className="jr-grid">
@@ -267,6 +430,7 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
                       <span className="jr-step">
                         <i>{i + 1}</i>
                         {s.stage}
+                        {s.rank < 2 && <small className="jr-optional">可跳过</small>}
                       </span>
                       <span className="jr-volume">
                         <span className="jr-track">
@@ -282,7 +446,7 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
                     </button>
                   ))}
                   <div className="jr-caption">
-                    停留含主动退出和超时未继续。部分用户从中途进入或跳过步骤，各阶段独立计数。
+                    停留含主动退出和超时未继续。已登录或从中途恢复的用户可能跳过入口和登录，各阶段按实际到达分别计数。
                     {t.ongoing > 0 && t.ongoing + " 人仍在观察。"}
                   </div>
                 </LayerCard>
@@ -387,10 +551,11 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
             <summary>统计口径与数据来源</summary>
             <p>
               PostHog 生产环境 · 排除已标记的测试用户。统计在所选时段内开始的引导，包含未登录访客。按 PostHog
-              身份去重，同一人的多次尝试只选最后一次完成的路径，未完成者取最后活动的路径。仅统计实际显示过的页面，同一阶段、页面重复进入只算一次，去向取最后一次访问之后的页面。
+              身份去重，每人取最后完成的一次，未完成者取最后活动的一次。流程切换时按最后可确认的分支分流，当前分支不混入先前的生成与同步步骤。新用户指自带照片创建流程，不等于注册人数。异常汇总所有尝试，可与前三类重叠。同一阶段、页面重复进入只算一次，去向取最后一次访问之后的页面。
             </p>
             <p>
-              完成指 App 上报引导完成。主动退出看最后的明确退出事件。超过 30
+              旧版共用的页面按进入动作、拍照指引及当次领养记录区分。证据不足时保留为待确认。完成指 App
+              上报引导完成。主动退出看最后的明确退出事件。超过 30
               分钟无新引导事件且未完成记为超时，恢复后重新计算。最后停留页不能直接说明流失原因。
             </p>
           </details>

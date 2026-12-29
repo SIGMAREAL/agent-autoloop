@@ -42,10 +42,15 @@ test("query is prod-only, does not expose identities, validates range and reject
   let sql;
   const call = async (url, o) => {
     sql = JSON.parse(o.body).query.query;
-    return Response.json({ results: rows, hasMore: false });
+    return Response.json({
+      results: [
+        ["person", "attempt", "inactive", [[1, 1, "onboarding_state_entered", "newPet.guide"]], "account", 1, 1],
+      ],
+      hasMore: false,
+    });
   };
   const result = await queryJourney("test", { days: 7 }, undefined, call);
-  assert.equal(result.totals.people, 6);
+  assert.equal(result.totals.people, 1);
   assert.match(sql, /onboarding_started/);
   assert.match(sql, /onboarding_state_entered/);
   assert.match(sql, /environment='prod'/);

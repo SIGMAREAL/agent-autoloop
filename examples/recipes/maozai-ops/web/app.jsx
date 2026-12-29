@@ -696,15 +696,17 @@ function App() {
     );
   }
   const { layout: s, blocks: b, asOf, range } = screen;
+  if (b.Journey && !b.Journey.flows) return <main className="canvas jr-empty">引导看板正在更新，请稍后刷新。</main>;
   if (b.Journey)
     return (
       <Journey
         data={b.Journey}
+        initialTab={s.onboardingView}
         {...{ brand, dark, setDark, logout, asOf, range, busy }}
         days={s.period.days}
         refresh={load}
-        save={async () => {
-          const { id } = await request("save", last.current);
+        save={async (onboardingView) => {
+          const { id } = await request("save", { ...last.current, onboardingView });
           const url = location.origin + "/v/" + id;
           return url;
         }}
