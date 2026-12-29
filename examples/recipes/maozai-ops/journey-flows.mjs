@@ -56,7 +56,14 @@ function decode([person, id, status, events, account, start, end, version = 1], 
   for (const [time, , event, raw = "", transition = "", outcome = "", code = ""] of events) {
     const state = raw || "";
     if (event === "onboarding_error") {
-      issue(reason(code), state || last, time);
+      const at = state === "newPet.upload" && version < 2 ? last || "unknownUpload" : state || last;
+      const label =
+        code === "action_failed" && at === publicState
+          ? "公共宠物选择失败"
+          : code === "action_failed" && at === "newPet.upload"
+            ? "照片操作失败"
+            : reason(code);
+      issue(label, at, time);
       continue;
     }
     if (event === "onboarding_abandoned") {
@@ -72,9 +79,20 @@ function decode([person, id, status, events, account, start, end, version = 1], 
     }
     if (event === "onboarding_transition") {
       if (outcome !== "accepted" || !transition) continue;
-      if (/:(AUTH_SUCCEEDED|NEW_PET_SELECTED):newPet\.upload$/.test(transition)) pending = "public";
-      if (transition.includes(":NEW_PET_GUIDE_CONTINUED:")) pending = "new";
-      if (transition.includes(":NEW_PET_SELECTED:newPet.intro")) pending = "new";
+      if (transition.includes(":NEW_PET_SELECTED:newPet.auth")) pending = "choice";
+      if (
+        transition.includes(":NEW_PET_SELECTED:newPet.upload") ||
+        (pending === "choice" && transition.includes(":AUTH_SUCCEEDED:newPet.upload"))
+      )
+        pending = "public";
+      if (transition.includes(":SESSION_EXPIRED:")) pending = flow;
+      if (
+        /:(NEW_PET_INTAKE_RESTORED|NEW_PET_GUIDE_CONTINUED|NEW_PET_INTRO_CONTINUED|NEW_PET_CLASSIFICATION_BACK):/.test(
+          transition,
+        ) ||
+        transition.includes(":NEW_PET_SELECTED:newPet.intro")
+      )
+        pending = "new";
       if (transition.includes(":AUTH_SUCCEEDED:")) recovered.set("登录失败", { time, via: "登录通过" });
       continue;
     }
@@ -84,7 +102,7 @@ function decode([person, id, status, events, account, start, end, version = 1], 
     else if (state === "newPet.upload") {
       // Direct auth/selection -> upload was the official chooser. A visible
       // photo guide overrides account history. Never infer photos from upload alone.
-      const next = pending || (flow === "new" || flow === "public" ? flow : "");
+      const next = pending === "choice" ? "" : pending || (flow === "new" || flow === "public" ? flow : "");
       if (version >= 2) select("new");
       else if (next === "public" || (!next && adopted.some((t) => t >= time))) select("public");
       else if (next === "new") select("new");
@@ -106,7 +124,14 @@ function decode([person, id, status, events, account, start, end, version = 1], 
       select("existing");
     else if (state.startsWith("completedPetSync.") && flow !== "public") select("existing");
     else if (state.startsWith("newPet.auth.") && flow === "existing") select("");
-    if (state === "entry" || state === "newPet.upload" || state === publicState) pending = "";
+    if (
+      state === "entry" ||
+      state === "newPet.upload" ||
+      state === publicState ||
+      state === "newPet.guide" ||
+      state === "newPet.intro"
+    )
+      pending = "";
 
     const problem = errorPage(state);
     if (problem && last !== state) issue(problem, state, time, false);

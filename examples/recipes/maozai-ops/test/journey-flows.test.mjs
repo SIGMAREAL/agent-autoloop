@@ -16,6 +16,7 @@ function attempt(person, steps, status = "inactive", start = 1000) {
     start + steps.length * 20,
   ];
 }
+const startLogin = ["onboarding_transition", "", "entry:NEW_PET_SELECTED:newPet.auth", "accepted"];
 const auth = ["onboarding_transition", "", "newPet.auth:AUTH_SUCCEEDED:newPet.upload", "accepted"];
 const upload = "newPet.upload",
   choose = "newPet.officialSelection",
@@ -24,7 +25,7 @@ const failure = ["onboarding_error", "newPet.auth", "", "failed", "authenticatio
 test("visible public selection and old official transitions never count as photo uploads", () => {
   const d = analyze([
     attempt("p", ["entry", choose, sync, "completedPetSync.creation.ready"], "completed"),
-    attempt("o", ["entry", auth, upload, sync]),
+    attempt("o", ["entry", startLogin, auth, upload, sync]),
     attempt("u", ["entry", "newPet.guide", upload, "newPet.guide", upload]),
     attempt("a", ["entry", upload]),
     attempt("x", ["entry", "completedPetSync.detect", "completedPetSync.confirm", sync]),
@@ -142,4 +143,29 @@ test("a later verified login or a successful retry closes the earlier incident e
   assert.equal(x.incidents.completed, 1);
   assert.equal(x.incidents.resumed, 1);
   assert.equal(x.incidents.groups.find((g) => g.label === "同步失败").routes[0].status, "completed");
+});
+
+test("returning to v1 photo intake from reauthentication or draft restoration cannot become a public adoption", () => {
+  const restore = ["onboarding_transition", "", "entry:NEW_PET_INTAKE_RESTORED:newPet.auth", "accepted"];
+  const refresh = ["onboarding_transition", "", "newPet.upload:SESSION_EXPIRED:newPet.auth", "accepted"];
+  const d = analyze([
+    attempt("photo", ["entry", "newPet.guide", upload, refresh, "newPet.auth.methods", auth, upload]),
+    attempt("draft", ["entry", restore, "newPet.auth.methods", auth, upload]),
+    attempt("alone", [auth, upload]),
+    attempt("back", ["entry", "newPet.guide", upload, "entry", startLogin, "newPet.auth.methods", auth, upload]),
+  ]);
+  assert.equal(d.flows.new.totals.people, 2);
+  assert.equal(d.flows.public.totals.people, 1);
+  assert.equal(
+    d.flows.public.pages.some((x) => x.label === "上传照片"),
+    false,
+  );
+  assert.equal(d.unassigned.ambiguous, 1);
+});
+test("errors keep their actual visible page and never disclose the supplied raw error", () => {
+  const d = analyze([
+    attempt("photo", ["newPet.guide", upload, ["onboarding_error", upload, "", "failed", "action_failed"]]),
+    attempt("official", [choose, ["onboarding_error", choose, "", "failed", "action_failed"]]),
+  ]);
+  assert.deepEqual(d.incidents.groups.map((x) => x.label).sort(), ["照片操作失败", "公共宠物选择失败"].sort());
 });
