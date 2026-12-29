@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync, mkdirSync } from "node:fs";
-import { join, isAbsolute } from "node:path";
+import { readFileSync, statSync, mkdirSync, realpathSync } from "node:fs";
+import { join, isAbsolute, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readInbox, personFor, fixes } from "./bug-inbox.mjs";
 import { transport, github } from "./bug-service.mjs";
-import { cycle } from "./bug-cycle.mjs";
-import { investigate } from "./bug-repair.mjs";
-import { digest } from "./governance.mjs";
+import { answerQuestions, describe, loadIssues, linkedFix, notifyFinal, reportText } from "./bug-status.mjs";
+import { systemic } from "./governance.mjs";
 process.umask(0o077);
 const [command, path, number, version, channel] = process.argv.slice(2);
 if (!path || statSync(path).mode & 0o077) throw Error("private_config_required");
@@ -14,6 +13,13 @@ const c = JSON.parse(readFileSync(path, "utf8")),
   g = c.bugGovernance;
 if (
   !g ||
+  g.live !== false ||
+  g.mode !== "tracking" ||
+  !g.eventSource ||
+  !g.queryRule ||
+  g.queryRule === c.rule ||
+  !isAbsolute(g.historyFile) ||
+  statSync(g.historyFile).mode & 0o077 ||
   !Number.isSafeInteger(g.since) ||
   g.since < 1 ||
   !isAbsolute(g.source) ||
@@ -41,26 +47,70 @@ if (command === "check") {
   const set = db.prepare("INSERT OR REPLACE INTO facts VALUES(?,?)");
   const state = { get: (k) => JSON.parse(get.get(k)?.v ?? "null"), set: (k, v) => set.run(k, JSON.stringify(v)) };
   try {
-    if (command === "tick") {
-      const events = readInbox(c, g.since).filter((r) => r.bug);
+    async function snapshot() {
+      const history = JSON.parse(readFileSync(g.historyFile, "utf8"));
+      if (history.repo !== c.repo) throw Error("wrong_repository");
+      const cases = new Map(history.cases.map((row) => [row.number, { ...row, historical: true }]));
+      const events = readInbox(c, g.since).filter((e) => e.bug && e.issue);
       for (const e of events) {
         const k = "person:" + e.key;
-        e.person = state.get(k) || personFor(c, e);
-        if (e.person) state.set(k, e.person);
+        const person = state.get(k) || personFor(c, e);
+        if (person && command === "tick") state.set(k, person);
+        if (!cases.has(e.issue)) cases.set(e.issue, { number: e.issue, events: [] });
+        const row = cases.get(e.issue);
+        row.events.push({ kind: e.kind, at: e.at, key: e.key, person });
+        if (e.decision === "created" && !row.historical) row.created = true;
       }
-      const numbers = [...new Set(events.map((e) => e.issue).filter(Boolean))];
+      const numbers = [...cases.keys()];
+      const issues = await loadIssues(c.repo, numbers);
       const commits = fixes(g.source, g.base, numbers);
-      const result = await cycle({
-        c,
-        state,
-        events,
-        commits,
-        api: github(c),
-        send: out.send,
-        investigate,
-        now: Date.now(),
+      return [...cases.values()].map((row) => {
+        const issue = issues.get(row.number);
+        const pr = linkedFix(issue, c.repo, g.base);
+        return {
+          ...describe({ ...row, issue, pr, commit: commits.get(row.number), ...state.get("release:" + row.number) }),
+          historical: !!row.historical,
+          created: !!row.created,
+        };
       });
-      console.log("已核对 " + result.tracked + " 张 Bug，执行 " + result.investigated + " 项排查或修复。");
+    }
+    if (command === "query") {
+      const context = realpathSync(process.env.AGENT_AUTOLOOP_CONTEXT || "");
+      if (!context.startsWith(realpathSync(c.contextRoot) + sep) || statSync(context).size > 1024 * 1024)
+        throw Error("invalid_context");
+      const { events } = JSON.parse(readFileSync(context, "utf8"));
+      const inbox = new DatabaseSync(join(c.stateDir, "feedback.sqlite"), { readOnly: true });
+      try {
+        const row = inbox.prepare("SELECT envelope FROM feedback WHERE id=?");
+        await answerQuestions({
+          c,
+          events,
+          state,
+          read: (id) => JSON.parse(row.get(id).envelope),
+          snapshot,
+          send: out.send,
+        });
+        console.log("已答复专群 Bug 查询");
+      } finally {
+        inbox.close();
+      }
+    } else if (["tick", "baseline", "preview"].includes(command)) {
+      const rows = await snapshot();
+      if (command === "preview") {
+        console.log(reportText(rows, { historical: true, all: true }));
+      } else {
+        const api = github(c);
+        for (const p of rows) {
+          if (!p.created || p.closed || state.get("assigned:" + p.number)) continue;
+          if (command === "tick") await api.assign(p);
+          else if (p.owner === "未指派") continue;
+          state.set("assigned:" + p.number, true);
+        }
+        state.set("queue", rows);
+        state.set("improvements", systemic(rows));
+        await notifyFinal(rows, state, command === "baseline" ? () => true : out.send, c.repo);
+        console.log("已核对 " + rows.length + " 张 Bug。");
+      }
     } else if (command === "release" || command === "accept") {
       const p = state.get("queue")?.find((p) => p.number === Number(number));
       const key = "release:" + Number(number),
@@ -70,12 +120,6 @@ if (command === "check") {
       const release = version + " / " + channel;
       if (command === "accept" && prev?.release !== release) throw Error("confirmed_release_required");
       state.set(key, { release, accepted: command === "accept", at: prev?.release === release ? prev.at : Date.now() });
-    } else if (command === "summary") {
-      const message =
-        "Bug 治理已接入。这里是唯一的飞书通知群。新 Bug 会自动分诊、排期并在验证通过后提出修复 PR，合并和发布需要人工确认。";
-      const key = digest([g.since, message]);
-      if (!state.get(key)) state.set(key, out.send(message, key));
-      console.log("专群已确认接收");
     } else throw Error("invalid_command");
   } catch (e) {
     console.error("Bug 任务未完成", e.errors?.map((x) => x.code || x.name) || e.code || e.name);

@@ -1,3 +1,4 @@
+import { statusRequest } from "./bug-question.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync, chmodSync, writeFileSync, existsSync, readFileSync } from "node:fs";
@@ -568,6 +569,8 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
       .run(row.deliveryId);
     return { status: "local_ping" };
   }
+  const queryRule =
+    config.bugGovernance?.queryRule && statusRequest(row.envelope) ? config.bugGovernance.queryRule : null;
   const response = await fetchImpl(new URL("/v1/events", config.hubUrl), {
     method: "POST",
     headers: {
@@ -576,9 +579,9 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
     },
     body: JSON.stringify({
       id: row.deliveryId,
-      type: "feishu.feedback",
+      type: queryRule ? "feishu.bug.query" : "feishu.feedback",
       subject: row.envelope.source.conversationId,
-      summary: "飞书反馈，等待 AI 判断",
+      summary: queryRule ? "Bug 状态查询" : "飞书反馈，等待 AI 判断",
       detail: JSON.stringify({ deliveryId: row.deliveryId }),
     }),
     signal: AbortSignal.timeout(10_000),
@@ -586,7 +589,7 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
   if (!response.ok) throw new Error("autoloop_dispatch_failed");
   const receipt = await response.json();
   if (!Number.isInteger(receipt.event) || receipt.event < 1) throw new Error("autoloop_invalid_receipt");
-  if (!receipt.routed?.includes(config.rule)) {
+  if (!receipt.routed?.includes(queryRule || config.rule)) {
     inbox.holdRouting(row.deliveryId, receipt.event);
     return { status: "routing_held" };
   }
@@ -604,7 +607,11 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
     });
     if (!response.ok) throw new Error("routing_reconciliation_failed");
     const current = await response.json();
-    if (current.event === row.hub_event && current.runs?.some((run) => run.rule === config.rule)) {
+    const expected =
+      config.bugGovernance?.queryRule && statusRequest(inbox.get(row.id).envelope)
+        ? config.bugGovernance.queryRule
+        : config.rule;
+    if (current.event === row.hub_event && current.runs?.some((run) => run.rule === expected)) {
       inbox.dispatched(row.id, row.hub_event);
       resumed++;
     }
