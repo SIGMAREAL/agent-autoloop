@@ -345,7 +345,7 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 在权限为 0600 的专群 AI 配置中增加 `bugGovernance`，字段包括开始接单时间戳 `since`（毫秒）、企业应用 `tenantApp`、企业 CLI 配置名 `profile`、固定私群 `target`、群主 `ownerOpenId`、默认 GitHub 负责人 `owner`、本地源码目录 `source`、基准分支 `base`、独立私有状态目录 `work` 与显式开关 `live`。仅绑定该群的 SHA-256，使用相同的 cardNotifications.profile，关闭 cardNotifications.enabled。通用 PR 轮询配置 `privateBranches` 将小写仓库全名映射到 `bug-feedback/`，避免重复播报。
 
 1. 运行 `node bug-worker.mjs check 配置路径`。核实收件箱、企业机器人、群主和目标群，未通过时停止外发。启用前记录原规则与配置，初次设置生效时间，升级后保留它及 queue.sqlite。
-2. 在 Agent Autoloop 增加独立的 command Agent，参数依次为 Node、bug-worker.mjs、tick、配置路径。定时规则建议每 5 分钟运行，串行、maxActive 为 1、tell 为 never，超时 20 分钟。主机需有 GitHub 读写权限、Git SSH、已登录的 Codex 和项目的 Vitest 依赖。合并与发布均不自动执行。
+2. 在 Agent Autoloop 增加独立的 command Agent，参数依次为 Node、bug-worker.mjs、tick、配置路径。定时规则建议每 5 分钟运行，串行、maxActive 为 1、tell 为 never，超时 20 分钟。主机需有 GitHub 读写权限、Git SSH、已登录的 Codex 和完整的 npm 离线缓存。项目限定 Node 版本时，配置 bugGovernance.nodeBin 为对应版本的 bin 绝对路径。每个隔离目录按自身锁文件执行 npm ci，禁止网络和安装脚本，不链接其他工作区。合并与发布均不自动执行。
 3. 每次核对队列，最多推进一项代码排查或修复。最近 14 天按可核实的反馈人去重，跨日确认复发最多加一次，有效人数每增加一人权重翻倍，最高 16 倍。排期以工单评论中的负责人、优先级和下一次核对时间为准。两次失败转人工。核实代码位置与根因后，隔离克隆校验同一个回归测试先失败再通过，限定改动范围，只能提交草稿 PR。没有可用的自动化复现时保留调查建议。相同障碍至少两张工单或单次严重阻断生成通用改进建议与回测条件。
 4. 人工发布后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`。实际复测后用同样参数执行 `accept`。下一轮更新工单和专群。工单关闭或主线合并均不代表已验收。仅暂停独立定时规则即可停止推进，恢复前核对未确认的 GitHub 写入与通知回执。
 5. 回放使用 `node bug-replay.mjs 配置路径 评审清单 源码目录 基准分支 负责人 输出目录`。清单是包含 number 和 analysis 的 JSON 数组，analysis 使用脱敏评审结论。只读核对收件箱、原消息、GitHub 来源标记和本地提交，使用内存替身拦截工单、通知、开发，连续执行两遍检查幂等性。不要将回放结果写回线上队列。
