@@ -204,20 +204,18 @@ export function queryCards(dir, repo, rows, q) {
     " 个未指派";
   const notes = [
     repeats.length ? "确认多次独立报障 " + repeats.length + " 个。" : "暂未确认重复报障。",
-    multiple.length ? "有 " + multiple.length + " 个关联多条记录，补图和追问不重复计次。" : "",
+    multiple.length ? multiple.length + " 个有多条记录，补图和追问不重复计次。" : "",
     visible.some((p) => p.suggested) ? "建议优先级依据影响和近 14 天有效反馈估算。" : "",
     visible.length ? "发送「#" + visible[0].number + " 进度」查看详情和工单链接。" : "",
   ];
   const suggested = visible.every((p) => p.suggested);
   const table = reportTable(
     q.repeated && !q.all ? "多条记录的工单" : "工单明细",
-    ["工单与现象", "反馈 / 记录", suggested ? "建议优先级" : "优先级", "负责人", "处理进度"],
+    ["工单与现象", suggested ? "反馈/记录 · 建议优先级" : "反馈/记录 · 优先级", "负责人 · 进度"],
     visible.map((p) => [
       "#" + p.number + " " + p.title,
-      p.count + " 次 / " + p.records + " 条",
-      (!suggested && p.suggested ? "建议 " : "") + p.priority,
-      p.owner,
-      p.stage + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
+      `${p.count} 次/${p.records} 条 · ${!suggested && p.suggested ? "建议 " : ""}${p.priority}`,
+      `${p.owner} · ${p.stage}` + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
     ]),
   );
   return reportCards(
