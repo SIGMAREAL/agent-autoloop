@@ -71,11 +71,11 @@ test("name and no-drag followups retain reported OS and never infer failures fro
   const snapshot = {
     at,
     users: [user("a")],
-    sessions: [session("a", "d", "Solkatt")],
+    sessions: [session("a", "d", "DemoKitten")],
     drags: [],
     identities: [{ deviceId: "d", osVersion: "Windows 11，28000", appVersion: "0.1.104", platform: "windows" }],
   };
-  const result = newUserDragReport(snapshot, { petName: "solKATT", onlyWithoutDrag: true });
+  const result = newUserDragReport(snapshot, { petName: "dEMOkITTEN", onlyWithoutDrag: true });
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0].os, "Windows 11，28000");
   assert.match(result.text, /最后拖拽.*无/);
