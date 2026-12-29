@@ -42,6 +42,7 @@ export class FeedbackTools {
         type: "text",
         text: JSON.stringify({
           ...row.envelope,
+          source: { ...row.envelope.source, formReporter: undefined },
           decision: row.decision,
           issueNumber: row.issueNumber,
           issueNumbers: row.issueNumbers,

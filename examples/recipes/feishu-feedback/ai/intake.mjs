@@ -223,6 +223,9 @@ export class Inbox {
       deliveryId: e.deliveryId,
       source: {
         messageId: String(e.source.messageId || "").slice(0, 500),
+        ...(/^form_[a-f0-9]{64}$/.test(e.source.messageId) && isId(e.source.formReporter)
+          ? { formReporter: e.source.formReporter }
+          : {}),
         conversationId: e.source.conversationId,
         rootId: String(e.source.rootId || "").slice(0, 500),
         threadId: String(e.source.threadId || "").slice(0, 500),

@@ -37,6 +37,12 @@ export function readInbox(c, after = 0) {
 }
 export function personFor(c, row) {
   const { messageId, conversationId } = row.source;
+  if (
+    /^form_[a-f0-9]{64}$/.test(messageId) &&
+    /^[a-f0-9]{64}$/.test(row.source.formReporter) &&
+    ["report", "repeat"].includes(row.kind)
+  )
+    return row.source.formReporter;
   if (!/^om_[\w-]+$/.test(messageId) || !["report", "repeat"].includes(row.kind)) return null;
   const app = c.cardNotifications;
   try {

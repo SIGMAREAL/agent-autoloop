@@ -185,6 +185,7 @@ export class Relay {
           deliveryId: pending.id,
           source: {
             messageId: m.message_id,
+            ...(m.formReporter && m.message_id.startsWith("form_") ? { formReporter: m.formReporter } : {}),
             conversationId: hash(m.chat_id),
             ...(member ? { memberUser: m.chat_id, memberScope: m.memberScope } : {}),
             rootId: m.root_id || null,
