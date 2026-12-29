@@ -147,7 +147,7 @@ export function assetReceipt(text, transfers, live) {
 }
 // Use the complete prepared cards for a single detailed report. Other chats get only a daily table.
 export function operationsReceipt(text, stats, deliveryId) {
-  if (!text || !deliveryId || !stats?.totals || !stats.daily?.length) return text;
+  if (!text || !deliveryId || !stats?.totals || (!stats.daily?.length && !stats.uiCards?.length)) return text;
   const { outcome, receipt } = readMessage(text);
   if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
   const notice = receipt.notice[0];

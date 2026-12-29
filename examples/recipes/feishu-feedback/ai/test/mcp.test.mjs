@@ -348,3 +348,37 @@ test("only an opted-in history receiver may offer Excel conversion and cannot ta
     }
   }
 });
+
+test("the operations group can ask for invitation attribution without arbitrary database access", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "invite-schema-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      repo: "example/app",
+      allowedConversations: ["a".repeat(64)],
+      operationsDetailChatId: "oc_test",
+      operationsStats: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "ops-invites", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_operations_stats");
+  assert.ok(tool.inputSchema.properties.invitationCodes);
+  assert.equal(tool.annotations.readOnlyHint, true);
+  assert.ok(!tools.some((x) => x.name === "query_production_data"));
+  const result = await client.callTool({ name: tool.name, arguments: { invitationCodes: "configured" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_detail_scope/);
+});

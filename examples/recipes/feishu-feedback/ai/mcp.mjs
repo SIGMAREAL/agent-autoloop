@@ -13,6 +13,7 @@ import { PullRequests } from "./pull-requests.mjs";
 import { Documents } from "./documents.mjs";
 import { queryNewUserDrag, queryOperationsStats } from "./new-user-drag.mjs";
 import { detailDestination, operationsCards } from "./operations-view.mjs";
+import { queryInvitations } from "./invitation-stats.mjs";
 import { queryProductionData } from "./production-data.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/feishu-a2ui";
 
@@ -349,7 +350,7 @@ if (config.operationsStats) {
   register(
     "get_operations_stats",
     (config.operationsDetailChatId
-      ? "Live counts and authorized full user, contact, pet, device and behavior tables. Return every uiCards entry as a notice to this group without changing its title or text. "
+      ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
       : "Live aggregate counts only. ") +
       "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
     {
@@ -357,9 +358,17 @@ if (config.operationsStats) {
       from: z.string().max(40).optional(),
       to: z.string().max(40).optional(),
       includeActivity: z.boolean().optional(),
+      ...(config.operationsDetailChatId
+        ? {
+            invitationCodes: z
+              .union([z.literal("configured"), z.array(z.string().trim().min(1).max(64)).min(1).max(50)])
+              .optional(),
+          }
+        : {}),
     },
     async (args, extra) => {
       const dir = detailDestination(config, readContext, inbox);
+      if (args.invitationCodes !== undefined) return queryInvitations(dir, config.operationsStats, args, extra?.signal);
       const { details, ...stats } = await queryOperationsStats(
         config.operationsStats,
         args,

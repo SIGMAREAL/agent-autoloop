@@ -34,18 +34,17 @@ const row = (values) => "| " + values.map(cell).join(" | ") + " |";
 const when = (v) => (v ? local(v) : "无");
 const drag = (n) => (n ? "有（" + n + " 次）" : "无");
 
+export function reportTable(label, headers, rows) {
+  return { label, header: [row(headers), row(headers.map(() => "---"))], lines: rows.map(row) };
+}
+
 function tables(stats, { accounts, sessions, devices }) {
   const numbers = new Map(accounts.map((a, i) => [a.id, i + 1]));
   const daily = dailyTable(stats);
   const sections = [{ label: "每日人数 · 同一人跨天去重", ...daily }];
-  function add(label, headers, rows) {
-    if (rows.length)
-      sections.push({
-        label: label + " · " + rows.length + " 条",
-        header: [row(headers), row(headers.map(() => "---"))],
-        lines: rows.map(row),
-      });
-  }
+  const add = (label, headers, rows) => {
+    if (rows.length) sections.push(reportTable(label + " · " + rows.length + " 条", headers, rows));
+  };
   add(
     "账号 · 按序号关联下表",
     ["序号", "昵称", "所属人群", "创建后拖拽", "手机号", "邮箱", "注册时间", "登录方式", "用户 ID"],
@@ -179,12 +178,13 @@ export function operationsCards(dir, stats, details) {
       details.sessions.length +
       " 条创建记录。",
   ].join("\n");
-  return pages(tables(stats, details)).map((page, i, all) => {
-    const title =
-      "运营数据 · " +
-      stats.daily[0].date +
-      (stats.daily.length > 1 ? " 至 " + stats.daily.at(-1).date : "") +
-      (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
+  const title = "运营数据 · " + stats.daily[0].date + (stats.daily.length > 1 ? " 至 " + stats.daily.at(-1).date : "");
+  return reportCards(dir, title, period, summary, tables(stats, details));
+}
+
+export function reportCards(dir, heading, period, summary, sections) {
+  return pages(sections).map((page, i, all) => {
+    const title = heading + (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
     const text = [period, ...(i ? [] : [summary]), ...page.map((table) => table.join("\n"))].join("\n\n");
     const view = {
       title,
