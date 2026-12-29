@@ -183,7 +183,7 @@ export function operationsCards(dir, stats, details) {
 }
 
 export function reportCards(dir, heading, period, summary, sections) {
-  return pages(sections).map((page, i, all) => {
+  return (sections.length ? pages(sections) : [[]]).map((page, i, all) => {
     const title = heading + (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
     const text = [period, ...(i ? [] : [summary]), ...page.map((table) => table.join("\n"))].join("\n\n");
     const view = {

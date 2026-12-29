@@ -43,7 +43,7 @@ const inbox = members || new Inbox(config.stateDir, config.allowedConversations)
 if (!members) inbox.recoverCards();
 function consumer({ inbox, config }) {
   let sendCard, renderView;
-  if (config.cardNotifications?.enabled) {
+  if (config.cardNotifications?.enabled && !config.cardNotifications.viewRules) {
     const relayPath = config.cardNotifications.relayConfig;
     if (!relayPath || statSync(relayPath).mode & 0o077) throw new Error("private_relay_config_required");
     const relay = JSON.parse(readFileSync(relayPath, "utf8"));

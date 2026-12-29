@@ -262,3 +262,58 @@ test(
     }
   },
 );
+
+test("view-only routes share one destination, suppress failure chatter and reject unrelated rules", async () => {
+  const { saveView } = await import("../plugins/feishu-replies/ui.mjs");
+  const { createHash } = await import("node:crypto");
+  const dir = join(scratch, "view-only"),
+    capture = join(dir, "sent.jsonl"),
+    fake = join(dir, "send.mjs");
+  const config = settings(dir, [process.execPath, fake]);
+  const cfg = JSON.parse(readFileSync(config, "utf8"));
+  cfg.cardNotifications.viewRules = ["query", "final"];
+  cfg.stateDir = dir;
+  cfg.allowedConversations = [createHash("sha256").update("oc_test").digest("hex")];
+  writeFileSync(config, JSON.stringify(cfg));
+  writeFileSync(
+    fake,
+    `import {appendFileSync} from 'node:fs';let s='';for await(const c of process.stdin)s+=c;appendFileSync(${JSON.stringify(capture)},s+'\\n');console.log(JSON.stringify({ok:true,identity:process.argv.includes('feedback-reply-11')?'user':'bot',data:{message_id:'om_card'}}));`,
+  );
+  const { issueCreatedView } = await import("../plugins/feishu-replies/ui.mjs");
+  const text = saveView(dir, issueCreatedView("org/repo", { number: 1, title: "example" }));
+  const queue = [
+    { ...card, rule: "query", text },
+    { ...card, id: 8, rule: "final", text },
+    { ...card, id: 9, rule: "final", state: "open" },
+    { ...card, id: 10, rule: "unrelated", text },
+    { ...card, id: 11, rule: "query", text },
+  ];
+  const stop = new AbortController(),
+    seen: any[] = [],
+    failed: any[] = [];
+  await replies({
+    options: { config },
+    log: () => {},
+    signal: stop.signal,
+    hub: {
+      nextCard: async () => {
+        const next = queue.shift();
+        if (!next) stop.abort();
+        return { card: next ?? null };
+      },
+      delivered: async (id, v, ref) => {
+        seen.push([id, ref]);
+      },
+      failed: async (id) => {
+        failed.push(id);
+      },
+    },
+  });
+  assert.deepEqual(seen, [
+    [7, "om_card"],
+    [8, "om_card"],
+    [9, null],
+  ]);
+  assert.deepEqual(failed, [10, 11]);
+  assert.equal(readFileSync(capture, "utf8").trim().split("\n").length, 3);
+});

@@ -1,3 +1,5 @@
+import { issueResultView, saveView } from "@agent-autoloop/feishu-a2ui";
+import { reportTable, reportCards } from "./operations-view.mjs";
 import { ghRequest } from "./github.mjs";
 import { privateData } from "./tools.mjs";
 import { digest, plan } from "./governance.mjs";
@@ -16,7 +18,7 @@ export async function loadIssues(repo, numbers, request = ghRequest) {
           n +
           ":issue(number:" +
           n +
-          "){number title state labels(first:50){nodes{name}} assignees(first:20){nodes{login}} comments{totalCount} timelineItems(last:20,itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){nodes{...on CrossReferencedEvent{source{...fix}} ...on ConnectedEvent{subject{...fix}}}}}",
+          "){number title state updatedAt author{login avatarUrl} labels(first:50){nodes{name}} assignees(first:20){nodes{login}} comments{totalCount} timelineItems(last:20,itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){nodes{...on CrossReferencedEvent{source{...fix}} ...on ConnectedEvent{subject{...fix}}}}}",
       )
       .join(" ");
     const query =
@@ -132,6 +134,9 @@ export function describe({
               : "待排查";
   return {
     ...p,
+    author: issue.author?.login,
+    avatarUrl: issue.author?.avatarUrl,
+    updatedAt: issue.updatedAt,
     stage: progress,
     title: titleOf(title || issue.title),
     count,
@@ -146,69 +151,96 @@ export function describe({
     closed: issue.state === "CLOSED",
   };
 }
-export function reportText(rows, q) {
+function issueCard(dir, repo, p, action) {
+  const status = action ? (p.release ? "待验收" : "待审核") : p.stage;
+  const summary = [
+    action ? (p.release ? "验收版本与渠道 · " + p.release : "修复检查已通过，请审核 PR #" + p.pr.number) : null,
+    "反馈 " + p.count + " 次 · 关联 " + p.records + " 条" + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
+    (p.suggested ? "建议优先级" : "优先级") + " · " + p.priority + "　负责人 · " + p.owner,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const view = issueResultView({
+    repo,
+    number: p.number,
+    title: p.title,
+    author: p.author,
+    avatarUrl: p.avatarUrl,
+    updatedAt: p.updatedAt,
+    status,
+    summary,
+    timeZone: "Asia/Shanghai",
+    footerText: "关联修复",
+    prUrl: p.pr?.linked ? "https://github.com/" + repo + "/pull/" + p.pr.number : undefined,
+  });
+  return { title: view.title, text: saveView(dir, view) };
+}
+
+export function queryCards(dir, repo, rows, q) {
+  const heading = q.number ? "工单 #" + q.number : q.historical ? "历史 Bug" : q.repeated ? "重复反馈核查" : "Bug 进度";
+  const message = (text) => reportCards(dir, heading, text, "", []);
+  if (!rows) return message("未能取得完整的最新工单状态，请稍后再查。");
   const filtered = rows.filter(
     (p) =>
       (!q.historical || p.historical) &&
       (!q.number || q.number === p.number) &&
       (!q.unassigned || (!p.closed && p.owner === "未指派")),
   );
-  if (!filtered.length) return "当前跟踪清单中没有符合条件的 Bug。";
+  if (!filtered.length) return message("当前跟踪清单中没有符合条件的 Bug。");
+  if (q.number) return [issueCard(dir, repo, filtered[0], false)];
   filtered.sort((a, b) => b.count - a.count || b.records - a.records || b.score - a.score || a.number - b.number);
   const repeats = filtered.filter((p) => p.count > 1),
     multiple = filtered.filter((p) => p.records > 1);
-  const lines = [
-    (q.historical ? "历史 " : "跟踪中共 ") +
-      filtered.length +
-      " 个 Bug，" +
-      filtered.reduce((s, p) => s + p.records, 0) +
-      " 条关联记录。",
-    repeats.length ? "确认有多次报障的 Bug 共 " + repeats.length + " 个。" : "暂未发现可确认的第二次独立报障。",
+  const visible = q.repeated && !q.all ? multiple : filtered;
+  const open = filtered.filter((p) => !p.closed);
+  const stats =
+    filtered.length +
+    " 个 Bug　" +
+    filtered.reduce((sum, p) => sum + p.records, 0) +
+    " 条记录　" +
+    open.length +
+    " 个未关闭　" +
+    open.filter((p) => p.owner === "未指派").length +
+    " 个未指派";
+  const notes = [
+    repeats.length ? "确认多次独立报障 " + repeats.length + " 个。" : "暂未确认重复报障。",
+    multiple.length ? "有 " + multiple.length + " 个关联多条记录，补图和追问不重复计次。" : "",
+    visible.some((p) => p.suggested) ? "建议优先级依据影响和近 14 天有效反馈估算。" : "",
+    visible.length ? "发送「#" + visible[0].number + " 进度」查看详情和工单链接。" : "",
   ];
-  if (multiple.length) lines.push(multiple.length + " 个有多条记录。补图、转述和待核实线索不重复计次。");
-  const visible = q.repeated && !q.all && !q.number ? multiple : filtered;
-  if (visible.length) lines.push("\n工单 · 反馈次数 / 记录数 · 优先级 · 负责人 · 进度");
-  for (const p of visible) {
-    lines.push(
-      "#" +
-        p.number +
-        " " +
-        p.title +
-        " · " +
-        p.count +
-        " 次 / " +
-        p.records +
-        " 条 · " +
-        (p.suggested ? "建议 " : "") +
-        p.priority +
-        " · " +
-        p.owner +
-        " · " +
-        p.stage +
-        (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
-    );
-  }
-  if (visible.some((p) => p.suggested)) lines.push("\n「建议」根据影响和近 14 天有效反馈估算，未写入正式排期。");
-  return lines.join("\n");
+  const suggested = visible.every((p) => p.suggested);
+  const table = reportTable(
+    q.repeated && !q.all ? "多条记录的工单" : "工单明细",
+    ["工单与现象", "反馈 / 记录", suggested ? "建议优先级" : "优先级", "负责人", "处理进度"],
+    visible.map((p) => [
+      "#" + p.number + " " + p.title,
+      p.count + " 次 / " + p.records + " 条",
+      (!suggested && p.suggested ? "建议 " : "") + p.priority,
+      p.owner,
+      p.stage + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
+    ]),
+  );
+  return reportCards(
+    dir,
+    heading + " · " + filtered.length + " 个",
+    stats,
+    notes.filter(Boolean).join("\n"),
+    visible.length ? [table] : [],
+  );
 }
-export async function notifyFinal(rows, state, send, repo) {
+
+export function finalNotices(c, rows, known) {
+  const cards = [];
   for (const p of rows) {
     if (p.accepted || (!p.release && !p.ready)) continue;
-    const key = digest(["final", repo, p.number, p.release || [p.pr.number, p.pr.headRefOid]]);
-    if (state.get(key)) continue;
-    const text =
-      "#" +
-      p.number +
-      " " +
-      p.title +
-      "\n" +
-      (p.release
-        ? "待验收 · " + p.release + "\nhttps://github.com/" + repo + "/issues/" + p.number
-        : "修复检查已通过，待你审核\nhttps://github.com/" + repo + "/pull/" + p.pr.number);
-    state.set(key, (await send(text, key)) || true);
+    const key = digest(["final", c.repo, p.number, p.release || [p.pr.number, p.pr.headRefOid]]);
+    if (!known(key)) cards.push({ ...issueCard(c.stateDir, c.repo, p, true), key, fyi: true });
   }
+  return cards;
 }
-export async function answerQuestions({ c, events, read, state, snapshot, send }) {
+
+export async function answerQuestions({ c, events, read, known, snapshot }) {
+  const notices = new Map();
   let rows;
   for (const event of events) {
     if (
@@ -223,13 +255,16 @@ export async function answerQuestions({ c, events, read, state, snapshot, send }
     const q = statusRequest(envelope);
     if (envelope.source.conversationId !== event.subject || !q) throw Error("invalid_question");
     const key = digest(["question", deliveryId]);
-    if (state.get(key)) continue;
+    if (known(key) || notices.has(key)) continue;
     try {
       rows ??= await snapshot();
     } catch {
       rows = false;
     }
-    const text = rows ? reportText(rows, q) : "未能取得完整的最新工单状态，请稍后再查。";
-    state.set(key, (await send(text, key)) || true);
+    for (const [i, card] of queryCards(c.stateDir, c.repo, rows, q).entries()) {
+      const pageKey = i ? key + "-" + i : key;
+      notices.set(pageKey, { ...card, key: pageKey, fyi: true });
+    }
   }
+  return [...notices.values()];
 }

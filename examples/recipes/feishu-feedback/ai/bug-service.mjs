@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { run } from "@agent-autoloop/feishu-a2ui/cli";
 import { z } from "zod/v4";
 import { measures } from "./governance.mjs";
 import { ghRequest } from "./github.mjs";
@@ -17,10 +17,6 @@ export function assertTarget(g, app, chat) {
     chat.chat_type !== "private"
   )
     throw Error("bug_destination_mismatch");
-}
-export function receipt(r) {
-  if (!r.ok || r.identity !== "bot" || !/^om_[\w-]+$/.test(r.data?.message_id)) throw Error("bug_send_unconfirmed");
-  return r.data.message_id;
 }
 const safe = z
   .string()
@@ -60,43 +56,15 @@ export function validateAnalysis(input, candidates) {
   if (!a.next || !a.test || a.gap) a.ready = false;
   return a;
 }
-export function transport(c) {
+export async function checkTarget(c) {
   const g = c.bugGovernance;
-  function lark(args, input) {
-    return JSON.parse(
-      execFileSync(c.cardNotifications.program, [...args, "--profile", g.profile, "--as", "bot"], {
-        input,
-        stdio: ["pipe", "pipe", "ignore"],
-        encoding: "utf8",
-        timeout: 20000,
-      }),
+  const read = async (args) =>
+    JSON.parse(
+      await run([c.cardNotifications.program], [...args, "--profile", g.profile, "--as", "bot"], "", undefined, 20000),
     );
-  }
-  function check() {
-    const app = lark(["whoami"]);
-    const chat = lark(["im", "chats", "get", "--params", JSON.stringify({ chat_id: g.target })]);
-    assertTarget(g, app.appId, chat.data);
-  }
-  function send(text, key) {
-    check();
-    return receipt(
-      lark(
-        [
-          "im",
-          "+messages-send",
-          "--chat-id",
-          g.target,
-          "--text",
-          "-",
-          "--idempotency-key",
-          "bug-" + key.slice(0, 44),
-          "--json",
-        ],
-        text,
-      ),
-    );
-  }
-  return { send, check };
+  const app = await read(["whoami"]);
+  const chat = await read(["im", "chats", "get", "--params", JSON.stringify({ chat_id: g.target })]);
+  assertTarget(g, app.appId, chat.data);
 }
 export function buildNotice(p, repo) {
   const a = p.analysis;

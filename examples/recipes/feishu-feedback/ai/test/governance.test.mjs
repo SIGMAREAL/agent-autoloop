@@ -83,14 +83,13 @@ test("repair allows only source plus regression, never workflow or secret change
     assert.ok(!allowedPatch([name, "tests/a.test.ts"]));
   assert.ok(!allowedPatch(["src/a.ts"]));
 });
-import { buildNotice, assertTarget, receipt, canDispatch, validateAnalysis } from "../bug-service.mjs";
+import { buildNotice, assertTarget, canDispatch, validateAnalysis } from "../bug-service.mjs";
 test("enterprise bot and chat identity must both match, no source fallback", () => {
   const c = { target: "oc_private", tenantApp: "cli_enterprise", ownerOpenId: "ou_owner" };
   const chat = { owner_id: c.ownerOpenId, name: "BUG反馈", chat_type: "private", external: false };
   assertTarget(c, c.tenantApp, chat);
   assert.throws(() => assertTarget(c, "cli_personal", chat));
   assert.throws(() => assertTarget(c, c.tenantApp, { ...chat, external: true }));
-  assert.throws(() => receipt({ ok: true, identity: "user", data: { message_id: "om_x" } }));
   const p = plan({ ...item, analysis: { ...item.analysis, raw: "secret" } });
   assert.ok(!buildNotice(p, "demo/test").includes("secret"));
 });
