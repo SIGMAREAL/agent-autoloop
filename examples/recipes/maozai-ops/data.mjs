@@ -11,7 +11,13 @@ import {
   systemVersion,
 } from "../feishu-feedback/ai/new-user-drag.mjs";
 import { invitationQuery } from "../feishu-feedback/ai/invitation-stats.mjs";
-import { activityMetrics, invitationMetrics, viewInput, origin } from "../feishu-feedback/ai/view-link.mjs";
+import {
+  activityMetrics,
+  invitationMetrics,
+  viewInput,
+  onboardingView,
+  origin,
+} from "../feishu-feedback/ai/view-link.mjs";
 import { schoolLabels } from "../feishu-feedback/ai/school-labels.mjs";
 
 const dragFields = ["newUsers", "withDrag", "withoutDrag"];
@@ -28,11 +34,11 @@ const validEdit = viewInput.extend({
 });
 export function editPlan(plan, input) {
   if (plan.source === "onboarding") {
-    const { days } = z
-      .object({ days: validEdit.shape.days })
+    const { days, onboardingView: tab } = z
+      .object({ days: validEdit.shape.days, onboardingView: onboardingView.optional() })
       .strict()
       .parse(input ?? {});
-    return days ? { ...plan, period: { days } } : plan;
+    return { ...plan, ...(days ? { period: { days } } : {}), ...(tab ? { onboardingView: tab } : {}) };
   }
   const edit = validEdit.parse(input ?? {});
   const { days, where, ...opts } = edit;

@@ -1,4 +1,4 @@
-import { activationReply, attachView, viewInput, viewPlan } from "./view-link.mjs";
+import { activationReply, attachView, onboardingView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -398,7 +398,7 @@ if (config.operationsStats) {
   register(
     "get_operations_stats",
     (config.onboardingKeyFile && config.viewStore
-      ? "For onboarding pages, paths, abandonment, or funnel use onboarding=true and only optional days or from/to. Includes pre-login and non-creators. Do not pass view or invitationCodes in this mode. "
+      ? "For onboarding pages, paths, abandonment, or funnel use onboarding=true and optional onboardingView (new for photo creation, existing for syncing, public for adoption, issues for errors and recovery), days or from/to. Includes pre-login and non-creators. Do not pass view or invitationCodes in this mode. "
       : "") +
       (config.viewStore
         ? "For each question provide view with the requested metric, group and blocks. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
@@ -410,6 +410,7 @@ if (config.operationsStats) {
     {
       ...(config.viewStore && config.onboardingKeyFile
         ? {
+            onboardingView: onboardingView.optional(),
             onboarding: z
               .boolean()
               .optional()
@@ -441,6 +442,7 @@ if (config.operationsStats) {
     },
     async (args, extra) => {
       const dir = detailDestination(config, readContext, inbox);
+      if (args.onboardingView && !args.onboarding) throw Error("invalid_onboarding_view");
       if (args.onboarding && config.viewStore && config.onboardingKeyFile) {
         const { onboardingData, journeyReply } = await import("../../maozai-ops/onboarding.mjs");
         const page = await onboardingData(config, viewPlan(args, "", false), extra?.signal);

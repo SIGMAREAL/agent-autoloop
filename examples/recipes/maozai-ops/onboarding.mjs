@@ -1,4 +1,6 @@
-import { origin } from "../feishu-feedback/ai/view-link.mjs";
+import { splitJourneys } from "./journey-flows.mjs";
+import { queryProductionData } from "../feishu-feedback/ai/production-data.mjs";
+import { origin, onboardingNames } from "../feishu-feedback/ai/view-link.mjs";
 import { readFileSync } from "node:fs";
 import { local, statsWindow } from "../feishu-feedback/ai/new-user-drag.mjs";
 
@@ -41,6 +43,11 @@ const labels = {
 };
 const order = ["入口", "登录与注册", "照片准备", "填写资料", "生成与同步", "奖励与开箱", "桌面引导", "其他"];
 function page(raw) {
+  if (raw === "newPet.officialSelection") return [2, "选择公共宠物"];
+  if (raw === "unknownUpload") return [7, "选择页待确认"];
+  if (raw === "newPet.auth" || raw === "completedPetSync.auth") return [1, "登录验证"];
+  if (raw === "completedPetSync.recovery") return [4, "同步恢复页"];
+  if (raw === "incompleteSession.recovery") return [4, "恢复未完成任务"];
   const k = raw.replace(/^(newPet|completedPetSync|incompleteSession)\./, "").split(/\.(busy|error)\./)[0];
   if (k === "entry") return [0, labels[k]];
   if (k.startsWith("auth.")) {
@@ -91,7 +98,14 @@ function branch(path) {
   }
   return "未选择路径";
 }
-export function report(rows) {
+export function report(rows, flow) {
+  const stages = order.slice();
+  if (flow === "new") stages[4] = "生成宠物";
+  if (flow === "existing") stages[4] = "同步与恢复";
+  if (flow === "public") {
+    stages[2] = "选择公共宠物";
+    stages[4] = "同步领养宠物";
+  }
   const totals = { people: 0, attempts: 0, inactive: 0, quit: 0, ongoing: 0, completed: 0 };
   const pages = new Map(),
     paths = new Map();
@@ -112,7 +126,7 @@ export function report(rows) {
       if (!pages.has(label))
         pages.set(label, {
           label,
-          stage: order[rank],
+          stage: stages[rank],
           rank,
           reached: 0,
           inactive: 0,
@@ -124,7 +138,18 @@ export function report(rows) {
     }
     for (const name of new Set(steps)) pages.get(name).reached += count;
     pages.get(steps.at(-1))[status] += count;
-    const item = { status, steps, branch: branch(path) },
+    const item = {
+        status,
+        steps,
+        branch:
+          flow === "public"
+            ? "领养公共宠物"
+            : flow === "existing"
+              ? path.some((s) => s.startsWith("incompleteSession."))
+                ? "继续上次流程"
+                : "同步已有宠物"
+              : branch(path),
+      },
       key = JSON.stringify(item);
     if (!paths.has(key)) paths.set(key, { ...item, count: 0 });
     paths.get(key).count += count;
@@ -143,21 +168,72 @@ export function report(rows) {
     desktopWithoutCompletion,
     paths: [...paths.values()].sort((a, b) => b.count - a.count),
     pages: [...pages.values()].sort((a, b) => a.rank - b.rank || b.reached - a.reached),
-    order,
+    order: stages,
   };
 }
-// Use one representative attempt per PostHog identity, never stitch pages from different attempts.
+// Keep account and attempt identifiers inside this process. Match only claims
+// made during the observed attempt; previous ownership is not an adoption.
 function journeySql(from, to) {
-  const timestamp = (iso) => "fromUnixTimestamp64Milli(" + Date.parse(iso) + ")";
-  return `SELECT multiIf(finished>0,'completed',finish_type='onboarding_abandoned','quit',latest<${timestamp(to)}-INTERVAL 30 MINUTE,'inactive','ongoing') AS status, lastpath AS steps, count() AS people, sum(n_attempts) AS attempts
-FROM (SELECT pid,sum(done) AS finished,count() AS n_attempts,argMax(path,tuple(done>0,last_seen,attempt)) AS lastpath,argMax(last_event,tuple(last_seen,attempt)) AS finish_type,max(last_seen) AS latest
-FROM (SELECT properties.onboarding_attempt_id AS attempt,argMin(person_id,timestamp) AS pid,max(timestamp) AS last_seen,countIf(event='onboarding_started') AS started,countIf(event='onboarding_completed') AS done,
-argMax(event,tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)))) AS last_event,
-arrayMap(x->x.3,arraySort(groupUniqArrayIf(tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)),toString(properties.state_id),uuid),event='onboarding_state_entered'))) AS path
-FROM events WHERE timestamp>=${timestamp(from)} AND timestamp<${timestamp(to)} AND properties.analytics_source='app' AND properties.environment='prod' AND coalesce(toString(properties.is_test_user),'false')!='true' AND event LIKE 'onboarding_%' AND properties.onboarding_attempt_id IS NOT NULL GROUP BY attempt HAVING started>0) GROUP BY pid)
-GROUP BY status,steps ORDER BY people DESC LIMIT 5001`;
+  const ms = (iso) => "fromUnixTimestamp64Milli(" + Date.parse(iso) + ")";
+  return `SELECT toString(pid), attempt,
+ multiIf(done>0,'completed',last_event='onboarding_abandoned' AND last_outcome!='upgraded','quit',latest<${ms(to)}-INTERVAL 30 MINUTE,'inactive','ongoing'),
+ timeline,account,toUnixTimestamp64Milli(first_seen),toUnixTimestamp64Milli(latest),version
+ FROM (SELECT properties.onboarding_attempt_id AS attempt,argMin(person_id,timestamp) AS pid,
+ min(timestamp) AS first_seen,max(timestamp) AS latest, countIf(event='onboarding_started') AS started,
+ countIf(event='onboarding_completed') AS done,max(toInt64OrZero(toString(properties.flow_version))) AS version,
+ argMax(distinct_id,tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)))) AS account,
+ argMax(event,tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)))) AS last_event, argMax(coalesce(toString(properties.outcome),''),tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)))) AS last_outcome,
+ arraySort(groupArrayIf(tuple(toUnixTimestamp64Milli(timestamp),toInt64OrZero(toString(properties.event_sequence)),event,
+ toString(properties.state_id),toString(properties.transition_id),toString(properties.outcome),toString(properties.error_code)),
+ event IN ('onboarding_state_entered','onboarding_error','onboarding_abandoned','onboarding_resumed') OR
+ (event='onboarding_transition' AND properties.outcome='accepted'))) AS timeline
+ FROM events WHERE timestamp>=${ms(from)} AND timestamp<${ms(to)} AND properties.analytics_source='app'
+ AND properties.environment='prod' AND coalesce(toString(properties.is_test_user),'false')!='true'
+ AND event LIKE 'onboarding_%' AND properties.onboarding_attempt_id IS NOT NULL
+ GROUP BY attempt HAVING started>0) ORDER BY first_seen,attempt LIMIT 5001`;
 }
-export async function queryJourney(key, period, signal, send = fetch) {
+export function analyze(rows, claims = []) {
+  const { flows, unassigned, incidents, all } = splitJourneys(rows, claims, page);
+  const summary = report(all);
+
+  const sections = Object.fromEntries(
+    Object.entries(flows).map(([key, items]) => [
+      key,
+      { ...report(items, key), claimed: items.filter((x) => x[4]).length },
+    ]),
+  );
+  return { ...summary, flows: sections, unassigned, incidents };
+}
+async function claimsFor(config, rows, from, to, signal) {
+  const users = [
+    ...new Set(
+      rows
+        .filter((r) =>
+          r[3].some(
+            (e) => e[2] === "onboarding_state_entered" && ["newPet.upload", "newPet.officialSelection"].includes(e[3]),
+          ),
+        )
+        .map((r) => r[4])
+        .filter((uid) => /^[a-zA-Z0-9_-]{1,100}$/.test(uid)),
+    ),
+  ];
+  const claims = [];
+  for (let i = 0; i < users.length; i += 150) {
+    const ids = users
+      .slice(i, i + 150)
+      .map((uid) => "'" + uid + "'")
+      .join(",");
+    const sql = `SELECT user_id::text AS account, floor(extract(epoch from created_at)*1000)::bigint AS at
+   FROM public.petwins_public_pet_adoptions WHERE created_at>=to_timestamp(${Date.parse(from)}/1000.0)
+   AND created_at<to_timestamp(${Date.parse(to)}/1000.0) AND user_id::text IN (${ids})`;
+    const result = await queryProductionData(config, { sql, limit: 1000 }, signal);
+    if (!result.complete || !result.readOnly || !Array.isArray(result.rows))
+      throw Error("onboarding_claims_incomplete");
+    claims.push(...result.rows);
+  }
+  return claims;
+}
+export async function queryJourney(key, period, signal, send = fetch, database) {
   const { from, to } = statsWindow(period);
   const response = await send("https://us.posthog.com/api/projects/783473/query/", {
     method: "POST",
@@ -176,8 +252,9 @@ export async function queryJourney(key, period, signal, send = fetch) {
     result.error
   )
     throw Error("onboarding_query_incomplete");
+  const claims = database ? await claimsFor(database, result.results, from, to, signal) : [];
   return {
-    ...report(result.results),
+    ...analyze(result.results, claims),
     range: [local(from).slice(0, 10), local(Date.parse(to) - 1).slice(0, 10)],
     asOf: local(to),
   };
@@ -185,7 +262,7 @@ export async function queryJourney(key, period, signal, send = fetch) {
 export async function onboardingData(config, plan, signal) {
   const key = readFileSync(config.onboardingKeyFile, "utf8").trim();
   if (!/^phx_[\w-]+$/.test(key)) throw Error("onboarding_unavailable");
-  const { asOf, range, ...data } = await queryJourney(key, plan.period, signal);
+  const { asOf, range, ...data } = await queryJourney(key, plan.period, signal, fetch, config.operationsStats);
   const { scope, ...layout } = plan;
   return {
     layout,
@@ -206,38 +283,97 @@ export async function onboardingData(config, plan, signal) {
   };
 }
 
-export function journeyReply({ asOf, range, surface }) {
-  const { totals, pages, beforeGeneration, desktopWithoutCompletion } = surface.createSurface.dataModel.Journey;
-  const stops = pages.filter((p) => p.inactive + p.quit).sort((a, b) => b.inactive + b.quit - a.inactive - a.quit);
-  const summary =
-    range.join(" 至 ") +
-    "（北京时间）\n" +
-    totals.people +
-    " 人进入，" +
-    totals.completed +
-    " 人完成，" +
-    totals.quit +
-    " 人主动退出，" +
-    totals.inactive +
-    " 人超过 30 分钟无活动，" +
-    totals.ongoing +
-    " 人仍在观察。" +
-    (stops.length
-      ? "\n最后停留最多的页面 · " +
-        stops
-          .slice(0, 3)
-          .map((p) => p.label + " " + (p.quit + p.inactive) + " 人")
-          .join("、")
-      : "");
+export function journeyReply({ asOf, range, surface, layout }) {
+  const { totals, flows, incidents, unassigned } = surface.createSurface.dataModel.Journey;
+  const tab = layout.onboardingView;
+  const title = range.join(" 至 ") + "（北京时间）";
+  const perFlow = Object.fromEntries(
+    Object.entries(flows).map(([key, f]) => [
+      key,
+      {
+        totals: f.totals,
+        pages: f.pages,
+        claimed: f.claimed,
+        beforeGeneration: f.beforeGeneration,
+        desktopWithoutCompletion: f.desktopWithoutCompletion,
+      },
+    ]),
+  );
+  function line(key) {
+    const f = flows[key],
+      t = f.totals;
+    const stops = f.pages
+      .filter((p) => p.inactive + p.quit)
+      .sort((a, b) => b.inactive + b.quit - (a.inactive + a.quit));
+    const lead =
+      onboardingNames[key] +
+      " " +
+      t.people +
+      " 人，完成 " +
+      t.completed +
+      " 人" +
+      (key === "public" ? "，已核实领养 " + f.claimed + " 人" : "");
+    if (!tab || !t.people) return lead;
+    return (
+      lead +
+      "，主动退出 " +
+      t.quit +
+      " 人，超时未继续 " +
+      t.inactive +
+      " 人，观察中 " +
+      t.ongoing +
+      " 人。" +
+      (stops.length
+        ? "\n停留最多 · " +
+          stops
+            .slice(0, 3)
+            .map((p) => p.label + " " + (p.quit + p.inactive) + " 人")
+            .join("、")
+        : "")
+    );
+  }
+  const issues =
+    "异常与恢复 " +
+    incidents.people +
+    " 人，后续完成 " +
+    incidents.completed +
+    " 人，已恢复未完成 " +
+    incidents.resumed +
+    " 人，未确认恢复 " +
+    incidents.unconfirmed +
+    " 人";
+  const summary = [
+    title,
+    ...(tab === "issues"
+      ? [issues, ...incidents.groups.slice(0, 4).map((g) => g.label + " " + g.people + " 人")]
+      : tab
+        ? [line(tab)]
+        : [
+            "进入引导 " +
+              totals.people +
+              " 人，完成 " +
+              totals.completed +
+              " 人，超时未继续 " +
+              totals.inactive +
+              " 人，主动退出 " +
+              totals.quit +
+              " 人，观察中 " +
+              totals.ongoing +
+              " 人。",
+            ...Object.keys(flows).map(line),
+            "未分流 " + unassigned.people + " 人",
+            issues + "（与流程重叠）",
+          ]),
+  ].join("\n");
   return {
     asOf,
     range,
     totals,
-    beforeGeneration,
-    desktopWithoutCompletion,
+    flows: perFlow,
+    unassigned,
+    incidents,
     summary,
-    pages,
     method:
-      "首次可见即纳入，包含匿名访客。按 PostHog 身份去重；完成者取最后完成的一次，其他人取最后活动的一次。超过 30 分钟无活动仅代表推定流失，最后一页不代表原因。",
+      "全体按 PostHog 身份去重，分流使用最后完成、否则最近活动的一次。新用户指自带照片创建路径，包含未注册访客，不等同于新增账号。公共宠物单独统计，已领养按当次服务端记录核实。异常跨尝试且可与前三类重叠，单纯超时不算异常。页面停留无法证明失败原因。",
   };
 }

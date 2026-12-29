@@ -6,6 +6,8 @@ import { z } from "zod";
 import { saveView, loadView } from "@agent-autoloop/feishu-a2ui";
 import { statsWindow } from "./new-user-drag.mjs";
 
+export const onboardingNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
+export const onboardingView = z.enum(Object.keys(onboardingNames));
 export const origin = "https://maozai-ops.zhuyuxiang2xpi.workers.dev";
 export const invitationMetrics = ["signups", "uses", "accounts", "at_creation", "unverified"];
 export const activityMetrics = [
@@ -30,11 +32,19 @@ const digest = (s) => createHash("sha256").update(s).digest("hex");
 
 export function viewPlan(args, scope, detail) {
   const { days, from, to, invitationCodes } = args;
+  if (args.onboardingView && !args.onboarding) throw Error("invalid_onboarding_view");
   if (args.onboarding) {
     if (invitationCodes !== undefined || args.includeActivity || args.view) throw Error("incompatible_onboarding_view");
     const period = days !== undefined || from || to ? { days, from, to } : { days: 7 };
     statsWindow(period);
-    return { source: "onboarding", detail: false, scope, period, blocks: ["Journey"] };
+    return {
+      source: "onboarding",
+      detail: false,
+      scope,
+      period,
+      ...(args.onboardingView ? { onboardingView: onboardingView.parse(args.onboardingView) } : {}),
+      blocks: ["Journey"],
+    };
   }
   const invite = invitationCodes !== undefined;
   if (invite && !detail) throw Error("invalid_detail_scope");
@@ -104,7 +114,7 @@ export function attachView(config, args, stats, detailDir) {
   const first = cards[0];
   const title =
     plan.source === "onboarding"
-      ? "新手引导 · 路径与流失"
+      ? "新手引导 · " + (onboardingNames[plan.onboardingView] || "路径与流失")
       : first?.title || (plan.source === "invitations" ? "邀请码使用与注册" : "运营数据");
   const t = stats.totals;
   const summary =
