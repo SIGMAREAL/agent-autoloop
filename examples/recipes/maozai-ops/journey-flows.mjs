@@ -40,6 +40,8 @@ function decode([person, id, status, events, account, start, end, version = 1], 
   const recovered = new Map(),
     issues = [],
     steps = [];
+  // Flow v2 added nickname editing. Only v3 split the shared controller route.
+  const separateIntake = version >= 3;
   function issue(label, state, time, resumed = false) {
     issues.push({ label, state, time, resumed });
   }
@@ -56,7 +58,7 @@ function decode([person, id, status, events, account, start, end, version = 1], 
   for (const [time, , event, raw = "", transition = "", outcome = "", code = ""] of events) {
     const state = raw || "";
     if (event === "onboarding_error") {
-      const at = state === "newPet.upload" && version < 2 ? last || "unknownUpload" : state || last;
+      const at = state === "newPet.upload" && !separateIntake ? last || "unknownUpload" : state || last;
       const label =
         code === "action_failed" && at === publicState
           ? "公共宠物选择失败"
@@ -103,7 +105,7 @@ function decode([person, id, status, events, account, start, end, version = 1], 
       // Direct auth/selection -> upload was the official chooser. A visible
       // photo guide overrides account history. Never infer photos from upload alone.
       const next = pending === "choice" ? "" : pending || (flow === "new" || flow === "public" ? flow : "");
-      if (version >= 2) select("new");
+      if (separateIntake) select("new");
       else if (next === "public" || (!next && adopted.some((t) => t >= time))) select("public");
       else if (next === "new") select("new");
       else if (
