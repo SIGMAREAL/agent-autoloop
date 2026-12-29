@@ -1,3 +1,4 @@
+import { activationReply, attachView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -383,11 +384,12 @@ if (config.operationsStats) {
         const pairs = Object.fromEntries(schools.map(({ code, school }) => [code, school]));
         const invitationCodes = Object.keys(pairs);
         if (invitationCodes.length !== schools.length) throw Error("duplicate_invitation_code");
-        return queryInvitations(dir, invitationConfig(), { invitationCodes }, extra?.signal, {
+        const stats = await queryInvitations(dir, invitationConfig(), { invitationCodes }, extra?.signal, {
           db: inbox.db,
           text: inbox.get(deliveryId).envelope.message.text,
           pairs,
         });
+        return attachView(config, { invitationCodes }, stats, dir);
       },
       false,
       false,
@@ -395,11 +397,23 @@ if (config.operationsStats) {
   }
   register(
     "get_operations_stats",
-    (config.operationsDetailChatId
-      ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
-      : "Live aggregate counts only. ") +
+    (config.viewStore
+      ? "For each question provide view with the requested metric, group and blocks. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
+      : "") +
+      (config.operationsDetailChatId
+        ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
+        : "Live aggregate counts only. ") +
       "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
     {
+      ...(config.viewStore
+        ? {
+            view: viewInput
+              .describe(
+                "Compose the live A2UI view for this question. Choose metric, group, chart and blocks in reading order. For school ranking use invitationCodes and signups/school. For users without drags use withoutDrag. Add Records only for authorized detail questions. Use Trend for time series, Ranking for comparisons, Notes to explain counting. Preserve previous constraints on follow-ups.",
+              )
+              .optional(),
+          }
+        : {}),
       days: z.number().int().min(1).max(3660).optional(),
       from: z.string().max(40).optional(),
       to: z.string().max(40).optional(),
@@ -414,15 +428,34 @@ if (config.operationsStats) {
     },
     async (args, extra) => {
       const dir = detailDestination(config, readContext, inbox);
-      if (args.invitationCodes !== undefined) return queryInvitations(dir, invitationConfig(), args, extra?.signal);
+      if (
+        config.viewStore &&
+        dir &&
+        args.invitationCodes !== undefined &&
+        ["newUsers", "withDrag", "withoutDrag"].includes(args.view?.metric)
+      ) {
+        const { liveData } = await import("../../maozai-ops/data.mjs");
+        const plan = viewPlan(args, config.operationsDetailChatId, true);
+        const data = await liveData(config, { ...plan, blocks: ["MetricStrip", "Records"] }, extra?.signal);
+        return attachView(config, args, activationReply(dir, data), dir);
+      }
+      if (args.invitationCodes !== undefined)
+        return attachView(config, args, await queryInvitations(dir, invitationConfig(), args, extra?.signal), dir);
+      if (["activeUsers", "interactingUsers"].includes(args.view?.metric)) args.includeActivity = true;
       const { details, ...stats } = await queryOperationsStats(
         config.operationsStats,
         args,
         extra?.signal,
         Boolean(dir),
       );
-      if (dir) stats.uiCards = operationsCards(dir, stats, details);
-      return stats;
+      if (dir) {
+        try {
+          stats.uiCards = operationsCards(dir, stats, details);
+        } catch (e) {
+          if (!config.viewStore || e.message !== "operations_detail_range_too_large") throw e;
+        }
+      }
+      return attachView(config, args, stats, dir);
     },
     true,
   );

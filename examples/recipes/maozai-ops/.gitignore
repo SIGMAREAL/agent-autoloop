@@ -1,0 +1,5 @@
+dist/
+.wrangler/
+*.private
+.env*
+.dev.vars*
