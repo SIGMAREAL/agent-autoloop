@@ -162,7 +162,7 @@ export function Journey({ data, brand, dark, setDark, logout, asOf, range, days,
             </div>
             <div className="sub">
               {range.join(" – ")}
-              <span>·</span>北京时间 {asOf.slice(11)} 更新
+              <span>·</span>截至北京时间 {asOf.slice(0, 10) === range[1] ? asOf.slice(11) : asOf}
               <Button
                 shape="square"
                 size="sm"

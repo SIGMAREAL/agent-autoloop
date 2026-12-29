@@ -70,3 +70,13 @@ test("people who reached the desktop and then went back are not counted as losse
   assert.equal(data.beforeGeneration, 1);
   assert.equal(data.desktopWithoutCompletion, 1);
 });
+
+test("historical reports leave late arrivals under observation at the requested cutoff", async () => {
+  let sql;
+  await queryJourney("test", { from: "2026-12-24", to: "2026-12-24" }, undefined, async (url, o) => {
+    sql = JSON.parse(o.body).query.query;
+    return Response.json({ results: [] });
+  });
+  const end = Date.parse("2026-12-25T00:00:00+08:00");
+  assert(sql.includes("latest<fromUnixTimestamp64Milli(" + end + ")-INTERVAL 30 MINUTE"));
+});

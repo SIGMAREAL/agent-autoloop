@@ -149,7 +149,7 @@ export function report(rows) {
 // Use one representative attempt per PostHog identity, never stitch pages from different attempts.
 function journeySql(from, to) {
   const timestamp = (iso) => "fromUnixTimestamp64Milli(" + Date.parse(iso) + ")";
-  return `SELECT multiIf(finished>0,'completed',finish_type='onboarding_abandoned','quit',latest<now()-INTERVAL 30 MINUTE,'inactive','ongoing') AS status, lastpath AS steps, count() AS people, sum(n_attempts) AS attempts
+  return `SELECT multiIf(finished>0,'completed',finish_type='onboarding_abandoned','quit',latest<${timestamp(to)}-INTERVAL 30 MINUTE,'inactive','ongoing') AS status, lastpath AS steps, count() AS people, sum(n_attempts) AS attempts
 FROM (SELECT pid,sum(done) AS finished,count() AS n_attempts,argMax(path,tuple(done>0,last_seen,attempt)) AS lastpath,argMax(last_event,tuple(last_seen,attempt)) AS finish_type,max(last_seen) AS latest
 FROM (SELECT properties.onboarding_attempt_id AS attempt,argMin(person_id,timestamp) AS pid,max(timestamp) AS last_seen,countIf(event='onboarding_started') AS started,countIf(event='onboarding_completed') AS done,
 argMax(event,tuple(timestamp,toInt64OrZero(toString(properties.event_sequence)))) AS last_event,
