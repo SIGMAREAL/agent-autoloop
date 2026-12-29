@@ -157,26 +157,39 @@ export async function confirmationCard(d, result) {
   const title =
     "【演练】" + (expired ? "已过期" : canceled ? "已取消" : result ? "已确认" : "待确认") + " · " + d.title;
   const impact = result?.impact || d.impact;
-  const lines = [
-    d.summary,
-    "模块 · " + d.module + "　用户 · " + status,
-    d.environment && "用户提供 · " + d.environment,
-    device.environment && "设备记录 · " + device.environment,
-    device.timeline && "遥测 · " + device.timeline,
-    d.cause && "排查 · " + d.cause,
-    d.next && "待核实 · " + d.next,
-    d.issue && "相似工单 · #" + d.issue + "  " + (result?.relation || "待核对"),
-    impact && "影响 · " + impact,
-    result?.note && "补充 · " + result.note,
-  ];
   const card = await renderReply(
-    { kind: "notice", rule: "intake", state: "open", text: lines.filter(Boolean).join("\n\n"), title },
+    { kind: "notice", rule: "intake", state: "open", text: "现象 · " + d.summary, title },
     "intake",
   );
   card.config.enable_forward = false;
   card.header.template = canceled ? "grey" : result ? "green" : "blue";
   const plain = (content) => ({ tag: "plain_text", content });
-  const add = (content) => card.body.elements.push({ tag: "div", text: plain(content) });
+  const paragraph = (content) => ({ tag: "div", text: plain(content) });
+  const add = (content) => card.body.elements.push(paragraph(content));
+  add("模块 · " + d.module + "　用户 · " + status);
+  if (d.issue) add("相似工单 · #" + d.issue + "  " + (result?.relation || "待核对"));
+  if (d.environment) add("用户提供 · " + d.environment);
+  if (device.environment) add("设备记录 · " + device.environment);
+  if (impact) add("影响 · " + impact);
+  if (result?.note) add("补充 · " + result.note);
+  const details = [
+    device.timeline && "遥测 · " + device.timeline,
+    d.cause && "排查 · " + d.cause,
+    d.next && "待核实 · " + d.next,
+    ...[...new Set((d.references || []).map((r) => r.file.split("/").pop() + ":" + r.line + " @ " + r.commit))],
+  ].filter(Boolean);
+  if (details.length)
+    card.body.elements.push({
+      tag: "collapsible_panel",
+      expanded: false,
+      header: {
+        title: plain(device.timeline ? "查看遥测和代码排查" : "查看排查依据"),
+        icon: { tag: "standard_icon", token: "down-small-ccm_outlined" },
+        icon_position: "right",
+        icon_expanded_angle: 180,
+      },
+      elements: details.map(paragraph),
+    });
   if (result) {
     if (!canceled) add("提交人已确认");
     add("演练结束，未建单、未计次、未启动修复。");

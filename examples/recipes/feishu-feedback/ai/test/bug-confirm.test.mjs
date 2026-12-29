@@ -143,3 +143,25 @@ test("operators see only native form controls, never a reaction fallback", async
   assert.match(JSON.stringify(payload), /进度层未退出/);
   assert.doesNotMatch(JSON.stringify(payload), /表情/);
 });
+
+test("long technical findings stay behind one disclosure and never truncate the similar issue", async () => {
+  const cause = "桌面确认超时。".repeat(30),
+    next = "排查监听。".repeat(40);
+  const d = {
+    ...input,
+    cause,
+    next,
+    device: { state: "candidate", environment: "macos · 0.1.116", timeline: "本地创建成功 · 180 秒" },
+  };
+  for (const answer of [undefined, { choice: "confirm", relation: "同一次反馈", note: "补充".repeat(99) }]) {
+    const { body } = await confirmationCard(d, answer);
+    const details = body.elements.find((x) => x.tag === "collapsible_panel");
+    assert.ok(details && !details.expanded);
+    assert.ok(JSON.stringify(details).includes(cause) && JSON.stringify(details).includes(next));
+    const visible = JSON.stringify(body.elements.filter((x) => x !== details));
+    assert.match(visible, /#41/);
+    assert.match(visible, /唯一候选/);
+    assert.equal(visible.includes("确认提交"), !answer);
+    if (answer) assert.ok(visible.includes(answer.note));
+  }
+});

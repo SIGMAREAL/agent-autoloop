@@ -23,11 +23,20 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    f.error_code AS failure,f.duration_ms AS duration,f.metadata_json#>>'{runtimePreparation,phase}' AS phase,
    EXISTS(SELECT 1 FROM public.petwins_creation_events WHERE session_id=s.session_id AND event_type='creation_local_pet_created' AND created_at<=f.created_at) AS local,
    (SELECT duration_ms FROM public.petwins_creation_events WHERE session_id=s.session_id AND created_at>f.created_at AND metadata_json#>>'{runtimePreparation,phase}'='ready' ORDER BY created_at LIMIT 1) AS recovered,
+   stages.received,stages.acknowledged,stages.later_ack,
    a.platform,a.app_version AS ver,a.properties_json#>>'{session,identity,osVersion}' AS os,
    coalesce(a.properties_json->>'distribution',a.properties_json#>>'{session,identity,distribution}') AS channel
  FROM candidates s
  LEFT JOIN LATERAL (SELECT * FROM public.petwins_creation_events WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
      AND created_at BETWEEN s.created_at AND least(s.created_at+interval '1 day',to_timestamp(${at}/1000.0)+interval '2 minutes') ORDER BY created_at DESC LIMIT 1) f ON true
+ LEFT JOIN LATERAL (
+   SELECT count(*) FILTER (WHERE created_at<=f.created_at AND metadata_json->>'stage'='prepare_received')>0 AS received,
+          count(*) FILTER (WHERE created_at<=f.created_at AND metadata_json->>'stage'='ack_issued')>0 AS acknowledged,
+          count(*) FILTER (WHERE created_at>f.created_at AND metadata_json->>'stage'='ack_issued')>0 AS later_ack
+   FROM public.petwins_creation_events WHERE session_id=s.session_id AND event_type='creation_desktop_preparation_observed'
+     AND created_at >= (SELECT max(created_at) FROM public.petwins_creation_events WHERE session_id=s.session_id
+         AND event_type='creation_completion_runtime_started' AND created_at<=f.created_at)
+ ) stages ON f.metadata_json#>>'{runtimePreparation,phase}'='await_ack'
  LEFT JOIN LATERAL (SELECT platform,app_version,properties_json FROM public.petwins_app_analytics_events WHERE user_id=s.user_id AND device_id=s.device_id
    AND received_at BETWEEN f.created_at-interval '10 minutes' AND f.created_at+interval '10 minutes' AND app_version IS NOT NULL
    ORDER BY (properties_json#>>'{session,identity,osVersion}' IS NOT NULL) DESC,abs(extract(epoch FROM received_at-f.created_at)) LIMIT 1) a ON true`;
@@ -51,6 +60,9 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       r.phase && /^[\w_]{1,50}$/.test(r.phase) && r.phase,
       r.failure,
       r.duration > 0 && Math.round(r.duration / 1000) + " 秒",
+      typeof r.received === "boolean" && (r.received ? "桌面已接收" : "未见桌面接收记录"),
+      typeof r.acknowledged === "boolean" && (r.acknowledged ? "桌面已应答" : "未见桌面应答记录"),
+      r.later_ack && "后续已应答",
       r.recovered > 0 && "后续就绪 " + (r.recovered / 1000).toFixed(1) + " 秒",
     ]
       .filter(Boolean)

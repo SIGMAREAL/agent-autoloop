@@ -14,6 +14,9 @@ const record = {
   duration: 180010,
   recovered: 4200,
   local: true,
+  received: false,
+  acknowledged: false,
+  later_ack: true,
   at: "2026-12-20 19:10",
 };
 test("only unique corroborated creation history is a candidate and identities never leave the reader", async () => {
@@ -24,6 +27,12 @@ test("only unique corroborated creation history is a candidate and identities ne
   assert.ok(!JSON.stringify(r).includes("account-123") && !JSON.stringify(r).includes("session-123"));
   assert.match(r.environment, /0\.1\.123/);
   assert.match(r.timeline, /await_ack/);
+  assert.match(r.timeline, /未见桌面接收记录.*未见桌面应答记录.*后续已应答/);
+  const partial = await creationEvidence(input, {}, async () => ({
+    rows: [{ ...record, received: true, acknowledged: null, later_ack: null }],
+  }));
+  assert.match(partial.timeline, /桌面已接收/);
+  assert.doesNotMatch(partial.timeline, /未见桌面应答记录|后续已应答/);
   assert.equal((await creationEvidence(input, {}, async () => ({ rows: [record, record] }))).state, "ambiguous");
   assert.equal(
     (await creationEvidence(input, {}, async () => ({ rows: [{ ...record, failure: null }] }))).state,
