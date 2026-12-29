@@ -201,3 +201,34 @@ test("dedicated intake fails closed on general tasks, missing duplicate evidence
   assert.equal(readInbox(c, now).length, 0);
   assert.equal(readInbox(c, now - 1)[0].kind, "gap");
 });
+
+import { prepareDependencies } from "../bug-repair.mjs";
+import { writeFileSync, existsSync, realpathSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+test(
+  "a fresh repair can read its locked dependencies inside the checkout without running install hooks",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "bug-deps-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "fixture"));
+    writeFileSync(join(dir, "fixture", "package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "demo",
+        version: "1.0.0",
+        dependencies: { fixture: "file:fixture" },
+        scripts: { postinstall: "touch executed" },
+      }),
+    );
+    execFileSync(
+      "npm",
+      ["install", "--package-lock-only", "--ignore-scripts", "--offline", "--no-audit", "--no-fund"],
+      { cwd: dir },
+    );
+    prepareDependencies(dir);
+    assert.ok(realpathSync(join(dir, "node_modules", "fixture", "package.json")).startsWith(realpathSync(dir) + "/"));
+    assert.ok(!existsSync(join(dir, "executed")));
+  },
+);

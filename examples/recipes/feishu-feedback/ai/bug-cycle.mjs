@@ -64,7 +64,7 @@ export async function cycle({ c, state, api, send, events, commits, investigate,
       const branch = branchFor(n);
       const [pr] = await api.get("pulls", { head: c.repo.split("/")[0] + ":" + branch, base: g.base, state: "all" });
       const checkpoint = state.get("release:" + n) || {};
-      const revision = digest([n, issue.title, issue.body]);
+      const revision = digest([n, issue.title, issue.body, ...(g.nodeBin ? [g.nodeBin] : [])]);
       const saved = state.get(revision) || {};
       const attempts = saved.attempts || 0;
       const analysis = saved.analysis || pending;
