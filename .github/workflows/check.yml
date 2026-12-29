@@ -45,6 +45,9 @@ jobs:
         run: npm run typecheck
       - if: runner.os != 'Windows' && steps.scope.outputs.scope != 'docs'
         run: npm run test:feedback
+      - if: runner.os == 'Linux' && steps.scope.outputs.scope != 'docs'
+        working-directory: examples/recipes/maozai-ops
+        run: npm ci --legacy-peer-deps && npm test && npm run build
       - if: runner.os != 'Windows' && (steps.scope.outputs.scope == 'normal' || steps.scope.outputs.scope == 'kernel')
         run: npm run test:quick
       - if: steps.scope.outputs.scope == 'kernel'

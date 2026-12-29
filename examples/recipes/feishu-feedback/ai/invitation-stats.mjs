@@ -19,7 +19,7 @@ export function invitationRequest(args, labels, now = new Date().toISOString()) 
   return { codes: [...codes], ...range };
 }
 
-export function invitationQuery(args, labels) {
+export function invitationQuery(args, labels, web = false) {
   const { codes, from, to } = invitationRequest(args, labels);
   // Only canonical ASCII codes and ISO timestamps generated above enter this fixed read.
   // A multi-use code stays active after redemption. Its last-user field loses earlier accounts.
@@ -47,8 +47,8 @@ export function invitationQuery(args, labels) {
   SELECT current_timestamp AS at,(SELECT to_jsonb(t) FROM totals t) AS totals,
     (SELECT jsonb_agg(to_jsonb(p)-'ord' ORDER BY ord) FROM per_code p) AS invitations,
     COALESCE((SELECT jsonb_agg(to_jsonb(d)) FROM (
-      SELECT code,id,registered,redeemed,context,signup,name,phone,email FROM hits WHERE id IS NOT NULL
-      ORDER BY redeemed DESC,code,id LIMIT 501
+      SELECT code,id,registered,redeemed,context,signup,name,phone,email FROM hits WHERE ${web ? "redemption IS NOT NULL" : "id IS NOT NULL"}
+      ORDER BY redeemed DESC,code,id LIMIT ${web ? 10001 : 501}
     ) d),'[]'::jsonb) AS details`;
   return { codes, from, to, sql };
 }

@@ -8,6 +8,8 @@ export { saveView, loadView } from "./artifacts.mjs";
 
 const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image"]);
 function navigation(url) {
+  if (typeof url === "string" && /^https:\/\/maozai-ops\.zhuyuxiang2xpi\.workers\.dev\/v\/[a-f0-9]{64}$/.test(url))
+    return url;
   if (
     typeof url === "string" &&
     /^https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/sheets\/[A-Za-z0-9]{10,128}$/.test(url)

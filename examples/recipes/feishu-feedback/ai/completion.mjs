@@ -152,6 +152,10 @@ export function operationsReceipt(text, stats, deliveryId) {
   if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
   const notice = receipt.notice[0];
   if (notice?.key !== deliveryId || notice.fyi !== true) return text;
+  if (stats.viewCard && notice.text !== stats.viewCard.text) {
+    receipt.notice.push({ ...stats.viewCard, key: deliveryId + "-view", fyi: true });
+    text = rewriteReceipt(text, receipt);
+  }
   if (stats.uiCards?.length) {
     receipt.notice = stats.uiCards.map((card, i) => ({
       ...card,
