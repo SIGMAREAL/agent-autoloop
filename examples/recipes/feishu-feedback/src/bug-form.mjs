@@ -14,7 +14,8 @@ const fields = [
   ["env", "系统和版本（选填）", "例如 macOS 15、App 版本号。不清楚可留空。", 120, false],
   ["expected", "预期结果（选填）", "原本希望看到什么？", 300, false],
 ];
-const submit = "bug_submit_v1";
+const previewButton = "bug_submit_v1";
+const liveButton = "bug_submit_live_v1";
 export function bugForm({ preview = false } = {}) {
   const elements = fields.map(([name, label, placeholder, max_length, required]) => ({
     name,
@@ -36,7 +37,7 @@ export function bugForm({ preview = false } = {}) {
   elements.push({
     tag: "button",
     type: "primary",
-    name: submit,
+    name: preview ? previewButton : liveButton,
     form_action_type: "submit",
     text: plain(preview ? "试填验证（不建单）" : "提交 Bug"),
   });
@@ -62,11 +63,12 @@ export function bugForm({ preview = false } = {}) {
 const toast = (type, content) => ({ toast: { type, content } });
 export function submitBug(config, event, store) {
   const { context, operator, action } = event;
-  if (action?.name !== submit) return {};
+  if (![previewButton, liveButton].includes(action?.name)) return {};
   const group = config.dedicatedGroups?.find((row) => row.chatId === context?.open_chat_id);
   const form = group?.bugForm;
   if (
     !form ||
+    action.name !== (form.preview ? previewButton : liveButton) ||
     event.app_id !== config.appId ||
     !/^om_[\w-]+$/.test(form.messageId) ||
     context.open_message_id !== form.messageId ||

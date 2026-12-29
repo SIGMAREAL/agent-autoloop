@@ -1,6 +1,6 @@
 // Only standalone, read-only requests may bypass report triage.
-export function statusRequest({ message, attachments = [] }) {
-  if (message?.type !== "text" || attachments.length) return null;
+export function statusRequest({ message, attachments = [], source }) {
+  if (source?.formReporter || message?.type !== "text" || attachments.length) return null;
   const text = message.text.replace(/@_user_\d+/g, "").trim();
   const number = Number(/[#＃](\d+)/.exec(text)?.[1]) || undefined;
   if (text.length > 260 || !(number || /bug|缺陷|问题|工单|报障|反馈/i.test(text))) return null;

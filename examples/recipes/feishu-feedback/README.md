@@ -135,3 +135,11 @@ Petwins 只保留迁移指引和历史证据。
 保持原 chatIds 和 directConfig 不变。需要在其他群仅处理明确提及应用的消息时，在接收端私有配置中增加 mentionGroups。botOpenId 使用此应用在当前企业的机器人 open_id。groups 数组中的每项包含 chatId 和独立 target（url、token）。同一个群只能出现一次，每个新群使用独立接收端、消息数据库、会话工作目录、规则及回复通道。每个回复通道仍绑定单一群，AI 的 allowedConversations 只填该群 ID 的 SHA-256。
 
 接收端在入队、下载附件之前检查飞书事件的 mentions[].id.open_id。普通文本、同名成员、@所有人和其他应用不会触发处理。原群的素材库自助授权仍只认 assetSetup.chatId，额外群的权限通过各自的 AI 配置单独限定。
+
+### 企业 Bug 专群表单
+
+在企业应用的「事件与回调 → 回调配置」使用现有长连接，添加「卡片回传交互」(`card.action.trigger`)。这与「接收消息」分开配置。无需新增服务。只给专群启用，保留原有群消息订阅。
+
+用 `src/bug-form.mjs` 的 `bugForm({preview:true})` 生成试填卡，通过已有 `createCardSender` 发到经 `checkTarget` 核对的专群。把回执写到对应的 `dedicatedGroups[]` 项下，例如 `"bugForm":{"messageId":"om_example","preview":true}`。重启接收器后从飞书填写试验，核对「试填校验通过，未建单」及接收日志中的 `bug_form_success`，此时不会写入收件箱。
+
+确认后将原卡更新为 `bugForm()`，保留消息 ID，将 `preview` 改为 `false` 并重载接收器。试填、正式按钮分开校验，旧试填页面不能建单。可将正式卡置顶供群成员重复使用。移除该群的 `bugForm` 并重载即可关闭。接收器只保留必要的报告内容和按群区分的报告人摘要，不记录回调令牌。普通群消息和进度查询仍走原入口。
