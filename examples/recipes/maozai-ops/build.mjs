@@ -16,7 +16,9 @@ writeFileSync(
   "dist/app.css",
   readFileSync("node_modules/@cloudflare/kumo/dist/styles/kumo-standalone.css", "utf8") +
     "\n" +
-    readFileSync("web/layout.css", "utf8"),
+    readFileSync("web/layout.css", "utf8") +
+    "\n" +
+    readFileSync("web/journey.css", "utf8"),
 );
 writeFileSync(
   "dist/index.html",

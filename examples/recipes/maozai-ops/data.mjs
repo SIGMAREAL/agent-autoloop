@@ -27,6 +27,13 @@ const validEdit = viewInput.extend({
     .optional(),
 });
 export function editPlan(plan, input) {
+  if (plan.source === "onboarding") {
+    const { days } = z
+      .object({ days: validEdit.shape.days })
+      .strict()
+      .parse(input ?? {});
+    return days ? { ...plan, period: { days } } : plan;
+  }
   const edit = validEdit.parse(input ?? {});
   const { days, where, ...opts } = edit;
   const v = { ...plan, ...opts };
@@ -249,6 +256,10 @@ export function surface(plan, data) {
   };
 }
 export async function liveData(ai, plan, signal) {
+  if (plan.source === "onboarding") {
+    const { onboardingData } = await import("./onboarding.mjs");
+    return onboardingData(ai, plan, signal);
+  }
   let result,
     eligible,
     period = plan.period;
