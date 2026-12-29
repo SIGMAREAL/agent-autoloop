@@ -1,7 +1,8 @@
+import { dailyTable } from "./operations-view.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
-import { receiptBlock } from "../../../../worker/contract.ts";
+import { receiptBlock, readMessage } from "../../../../worker/contract.ts";
 
 export function verifyDecisions(config, contextPath) {
   if (!contextPath) return { partialResults: [] };
@@ -16,14 +17,17 @@ export function verifyDecisions(config, contextPath) {
     readOnly: true,
   });
   try {
-    const partialResults = [];
+    const partialResults = [],
+      requests = [];
     const hasAttempts = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issue_write_attempts'")
       .get();
     for (const id of ids) {
       if (!/^[a-f0-9]{64}$/.test(id || "")) throw new Error("invalid_feedback_id");
-      const row = db.prepare("SELECT decision,reason,issue FROM feedback WHERE id=?").get(id);
+      const row = db.prepare("SELECT decision,reason,issue,envelope FROM feedback WHERE id=?").get(id);
       if (!row) throw new Error("feedback_decision_missing");
+      if (config.assets?.history && config.cardNotifications?.enabled)
+        requests.push({ id, messageId: JSON.parse(row.envelope).source.messageId });
       const actions = config.multiIssue
         ? db.prepare("SELECT * FROM feedback_actions WHERE feedback_id=? ORDER BY rowid").all(id)
         : [];
@@ -56,7 +60,7 @@ export function verifyDecisions(config, contextPath) {
       if (blocked.length) partialResults.push({ deliveryId: id, completed, blocked });
       else if (!row.decision) throw new Error("feedback_decision_missing");
     }
-    return { partialResults };
+    return { partialResults, requests, singleDeliveryId: ids.length === 1 ? ids[0] : undefined };
   } finally {
     db.close();
   }
@@ -117,4 +121,96 @@ export function partialReceipt(config, partialResults, originalText = "") {
     JSON.stringify({ notice: [...originalNotices, notice] }) +
     "\n```"
   );
+}
+
+// A failed run is requeued. A terminal FYI would close the live card and consume the
+// hub's once-per-run key before the next attempt can publish the real download.
+export function assetReceipt(text, transfers, live) {
+  if (!transfers.size || !text) return text;
+  const { outcome, receipt } = readMessage(text);
+  if (!Array.isArray(receipt?.notice)) return text;
+  let changed = false;
+  receipt.notice = receipt.notice.filter((n) => {
+    if (n?.fyi !== true) return true;
+    const state = transfers.get(n.key);
+    if (live && outcome === "failed" && state === "failed") {
+      changed = true;
+      return false;
+    }
+    if (outcome === "done" && state === "saved") {
+      n.key += "-asset-saved";
+      changed = true;
+    }
+    return true;
+  });
+  return changed ? rewriteReceipt(text, receipt) : text;
+}
+// Use the complete prepared cards for a single detailed report. Other chats get only a daily table.
+export function operationsReceipt(text, stats, deliveryId) {
+  if (!text || !deliveryId || !stats?.totals || (!stats.daily?.length && !stats.uiCards?.length)) return text;
+  const { outcome, receipt } = readMessage(text);
+  if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
+  const notice = receipt.notice[0];
+  if (notice?.key !== deliveryId || notice.fyi !== true) return text;
+  if (stats.uiCards?.length) {
+    receipt.notice = stats.uiCards.map((card, i) => ({
+      ...card,
+      key: i ? deliveryId + "-ops-" + i : deliveryId,
+      fyi: true,
+    }));
+    return rewriteReceipt(text, receipt);
+  }
+  if (
+    typeof notice.text !== "string" ||
+    notice.text.startsWith("a2ui:") ||
+    /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(notice.text)
+  )
+    return text;
+  const { header, lines, total } = dailyTable(stats);
+  const note = stats.daily.length > 1 ? "\n\n同一用户可能多天创建宠物，时段人数按用户去重。" : "";
+  const intro = notice.text.trimEnd() + "\n\n" + header.join("\n") + "\n";
+  let body = intro + lines.join("\n") + note;
+  if (body.length > 4000) body = intro + total + "\n\n所选时段较长，表格仅展示去重合计。";
+  if (body.length > 4000) return text;
+  notice.text = body;
+  return rewriteReceipt(text, receipt);
+}
+
+function rewriteReceipt(text, receipt) {
+  const block = receiptBlock(text);
+  const offset = text.lastIndexOf(block);
+  const updated = "```agent-autoloop\n" + JSON.stringify(receipt) + "\n```";
+  return text.slice(0, offset) + updated + text.slice(offset + block.length);
+}
+
+// A lookup failure is not proof of recall. Check the same immutable message IDs just before delivery.
+export async function checkRecalls(text, requests, client, known) {
+  if (!requests?.length || !text) return text;
+  const recalled = new Set(known);
+  await Promise.all(
+    requests.map(async ({ id, messageId }) => {
+      if (recalled.has(id) || !/^om_[\w-]+$/.test(messageId)) return;
+      try {
+        const msg = await client.get(messageId, 5000);
+        if (msg?.message_id === messageId && msg.deleted === true) recalled.add(id);
+      } catch {}
+    }),
+  );
+  return withoutRecalled(
+    text,
+    requests.map((r) => r.id),
+    recalled,
+  );
+}
+export function withoutRecalled(text, ids, recalled) {
+  if (!recalled.size) return text;
+  if (ids.length && ids.every((id) => recalled.has(id))) return "没事可做，原消息已撤回。";
+  const { receipt } = readMessage(text);
+  if (!receipt) return text;
+  for (const kind of ["notice", "ask"])
+    if (Array.isArray(receipt[kind]))
+      receipt[kind] = receipt[kind].filter(
+        (n) => ![...recalled].some((id) => n?.key === id || n?.key?.startsWith?.(id + "-")),
+      );
+  return rewriteReceipt(text, receipt);
 }

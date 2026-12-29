@@ -31,7 +31,32 @@ export function renderReportText(text, textSize, takeTable) {
   const plain = (content) => ({ tag: "div", text: { tag: "plain_text", content, text_size: textSize } });
   const flush = () => {
     const content = pending.join("\n");
-    if (content.trim()) elements.push(plain(content));
+    if (content.trim()) {
+      // Enable only trusted formatting. Preserve literal HTML, addresses, code and arbitrary links as plain text.
+      if (
+        textSize !== "normal" ||
+        !/(^#{1,4} |^[-*] |\*\*[^*]+\*\*)/m.test(content) ||
+        /\x60\x60\x60|~~~/u.test(content)
+      )
+        elements.push(plain(content));
+      else {
+        const chunks = [];
+        for (const line of pending) {
+          const safe = !/[<>@\[\]\\\x60]|(?:https?|mailto|ftp):|www\./iu.test(line);
+          const formatted = safe
+            ? line.replace(/^#{1,4}\s+(.+)$/, (_, h) => "**" + h.replaceAll("**", "") + "**").replace(/^[-*] /, "• ")
+            : line;
+          if (chunks.at(-1)?.safe === safe) chunks.at(-1).lines.push(formatted);
+          else chunks.push({ safe, lines: [formatted] });
+        }
+        if (chunks.length > 12) elements.push(plain(content));
+        else
+          for (const chunk of chunks) {
+            const value = chunk.lines.join("\n").trim();
+            if (value) elements.push(chunk.safe ? { tag: "markdown", content: value } : plain(value));
+          }
+      }
+    }
     pending.length = 0;
   };
   let fence;

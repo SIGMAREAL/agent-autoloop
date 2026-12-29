@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { setImmediate as yieldToHub } from "node:timers/promises";
 import path from "node:path";
 import { HubError, type Hub } from "../protocol/client.ts";
 import { HOME } from "../host/home.ts";
@@ -204,11 +205,15 @@ export function createWorker({
   };
   mkdirSync(RUNS, { recursive: true, mode: 0o700 });
 
+  // Only this worker creates entries. Rebuild the index on restart and each scheduled history sweep.
+  // Keep the files authoritative for recovery, including partially written or temporarily unreadable entries.
+  let candidates: Set<string> | undefined;
   const entries = () =>
-    readdirSync(RUNS).flatMap((id) => {
+    [...(candidates ??= new Set(readdirSync(RUNS)))].flatMap((id) => {
       try {
         return [JSON.parse(readFileSync(path.join(RUNS, id, "entry.json"), "utf8")) as Entry];
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") candidates?.delete(id);
         return [];
       }
     });
@@ -327,6 +332,7 @@ export function createWorker({
       repairs: 0,
       triedFresh: false,
     };
+    candidates?.add(path.basename(dir));
     // Kept before anything slow: a worker stopped from here on still has the job.
     save(entry);
     try {
@@ -535,6 +541,7 @@ export function createWorker({
       log(`run ${entry.run}: the hub refused its result (${error.status}: ${error.message}); dropped`);
     }
     unlinkSync(path.join(entry.dir, "entry.json"));
+    candidates?.delete(path.basename(entry.dir));
   }
 
   /** Nothing else can tell the owner when the hub is what's gone. */
@@ -572,10 +579,12 @@ export function createWorker({
 
   /** One round: look at what's in hand, hand in what's ended, come for more. Whether the hub could be reached. */
   async function tick() {
+    // The run directory can disappear even when the active index is empty.
+    if (!statSync(RUNS).isDirectory()) throw new Error("Worker run directory unavailable");
     // Here and not in run: whatever drives the worker comes through here.
     if (now() - tidied >= TIDY_EVERY) {
       tidied = now();
-      tidy(tidied);
+      for (const _ of sweep(tidied)) await yieldToHub();
     }
     await eachEntry(check);
     await eachEntry(settle);
@@ -605,15 +614,27 @@ export function createWorker({
   }
 
   /** Output of finished runs is kept a while for looking into, then goes. */
-  function tidy(moment = now()) {
-    for (const id of readdirSync(RUNS)) {
+  function* sweep(moment: number) {
+    candidates = new Set(readdirSync(RUNS));
+    let count = 0;
+    for (const id of candidates) {
+      // Large histories share this process with the HTTP listener and reply channels.
+      if (++count % 64 === 0) yield;
       const dir = path.join(RUNS, id);
       try {
+        if (statSync(path.join(dir, "entry.json"), { throwIfNoEntry: false })) continue;
+        candidates.delete(id);
         const expired = moment - statSync(dir).mtimeMs > KEEP_DAYS * 24 * 3600_000;
-        if (!existsSync(path.join(dir, "entry.json")) && expired) rmSync(dir, { recursive: true, force: true });
+        if (expired) rmSync(dir, { recursive: true, force: true });
       } catch (error) {
         sayOnce(`couldn't clear ${dir}: ${error}`);
       }
+    }
+  }
+
+  function tidy(moment = now()) {
+    for (const _ of sweep(moment)) {
+      // Explicit maintenance is synchronous.
     }
   }
 

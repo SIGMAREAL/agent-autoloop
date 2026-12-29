@@ -51,6 +51,8 @@ test("feedback Codex preauthorizes only the two approved writes while retaining 
       prRepositoriesFile: join(dir, "private-repos.json"),
       documents: { enabled: true },
       multiIssue: true,
+      newUserDrag: { sshHost: "production-example", readonlyRole: "readonly_test" },
+      rawProductionData: true,
     }),
     { mode: 0o600 },
   );
@@ -69,6 +71,9 @@ test("feedback Codex preauthorizes only the two approved writes while retaining 
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("read_shared_document"));
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("read_shared_document_image"));
   assert.ok(JSON.parse(enabled.split("=")[1]).includes("plan_actions"));
+  assert.ok(JSON.parse(enabled.split("=")[1]).includes("get_new_user_drag_report"));
+  assert.ok(JSON.parse(enabled.split("=")[1]).includes("query_production_data"));
+  assert.ok(!configured.some((v) => v.includes("tools.query_production_data.approval_mode")));
   assert.ok(configured.includes('mcp_servers.feedback.tools.plan_actions.approval_mode="approve"'));
   assert.ok(!configured.some((v) => v.includes("tools.read_shared_document.approval_mode")));
   assert.ok(!configured.some((v) => v.includes("tools.read_shared_document_image.approval_mode")));
@@ -152,4 +157,102 @@ test("a successful model exit is not completion until every feedback has a recor
   const complete = run();
   assert.match(complete, /done/);
   assert.equal(adapter.read(complete, 0, "").error, undefined);
+});
+
+test("a completed Codex process stuck in cleanup releases the slot and preserves the final reply", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "feedback-exit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = join(dir, "codex"),
+    cfg = join(dir, "cfg.json");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env node
+ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"ok"}}))
+ console.log(JSON.stringify({type:"turn.completed",usage:{}}))
+ setTimeout(()=>process.exit(9),6500)`,
+    { mode: 0o700 },
+  );
+  writeFileSync(cfg, JSON.stringify({ codexProgram: fake, model: "test", effort: "medium", fastFinish: true }));
+  const out = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("../codex-wrapper.mjs", import.meta.url)), "exec", "--json", "task"],
+    {
+      env: { ...process.env, AGENT_AUTOLOOP_CONTEXT: "", PETWINS_FEEDBACK_AI_CONFIG: cfg },
+      encoding: "utf8",
+      timeout: 12000,
+    },
+  );
+  assert.match(out, /turn.completed/);
+  assert.match(out, /"text":"ok"/);
+});
+
+test("a retrying upload keeps progress live and never masks the final download card", async () => {
+  const { assetReceipt } = await import("../completion.mjs");
+  const { readMessage, resultFrom } = await import("../../../../../worker/contract.ts");
+  const id = "a".repeat(64);
+  const extra = { title: "other", text: "kept", key: "other", fyi: true };
+  const card = { title: "已保存", text: "a2ui:" + "f".repeat(64), key: id, fyi: true };
+  const fence = "```";
+  function message(first, notice) {
+    return first + "\n" + fence + "agent-autoloop\n" + JSON.stringify({ notice: [notice, extra] }) + "\n" + fence;
+  }
+  const first = message("没跑成", { title: "上传失败", text: "请重发", key: id, fyi: true });
+  const second = message("完成", card);
+  const parse = (text) => {
+    const r = resultFrom(readMessage(text), {});
+    assert.equal(r.problem, undefined);
+    return r.result;
+  };
+  const retry = parse(assetReceipt(first, new Map([[id, "failed"]]), true));
+  assert.equal(retry.outcome, "failed");
+  assert.deepEqual(retry.notice, [extra]);
+  const success = assetReceipt(second, new Map([[id, "saved"]]), true);
+  assert.deepEqual(parse(success).notice, [{ ...card, key: id + "-asset-saved" }, extra]);
+  assert.equal(assetReceipt(success, new Map([[id, "saved"]]), true), success);
+  assert.equal(assetReceipt(first, new Map(), true), first);
+  assert.equal(assetReceipt(first, new Map([[id, "failed"]]), false), first);
+  assert.equal(assetReceipt(second, new Map([[id, "partial"]]), true), second);
+});
+
+test("a confirmed recall cancels the follow-up without losing a different question's reply", async () => {
+  const { withoutRecalled } = await import("../completion.mjs");
+  const { readMessage } = await import("../../../../../worker/contract.ts");
+  const id = "c".repeat(64),
+    other = "a".repeat(64);
+  const msg = (keys) =>
+    "完成\n" +
+    "```agent-autoloop" +
+    "\n" +
+    JSON.stringify({ notice: keys.map((key) => ({ title: "追问", text: "请重发", key, fyi: true })) }) +
+    "\n" +
+    "```";
+  const kept = readMessage(withoutRecalled(msg([id + "-page1", other]), [id, other], new Set([id])));
+  assert.deepEqual(
+    kept.receipt.notice.map((n) => n.key),
+    [other],
+  );
+  assert.equal(readMessage(withoutRecalled(msg([id]), [id], new Set([id]))).outcome, "nothing");
+  assert.equal(withoutRecalled(msg([id]), [id], new Set()), msg([id]));
+});
+
+test("a Feishu lookup outage never cancels an answer, an exact deleted message does", async () => {
+  const { checkRecalls } = await import("../completion.mjs");
+  const ids = [{ id: "d".repeat(64), messageId: "om_test" }];
+  const answer = "已处理";
+  assert.equal(
+    await checkRecalls(answer, ids, {
+      get: async () => {
+        throw Error("offline");
+      },
+    }),
+    answer,
+  );
+  assert.equal(
+    await checkRecalls(answer, ids, { get: async () => ({ message_id: "om_other", deleted: true }) }),
+    answer,
+  );
+  assert.match(
+    await checkRecalls(answer, ids, { get: async () => ({ message_id: "om_test", deleted: true }) }),
+    /已撤回/,
+  );
 });

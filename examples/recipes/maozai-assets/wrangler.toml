@@ -1,0 +1,19 @@
+name = "maozai-assets-api"
+main = "worker.mjs"
+compatibility_date = "2026-05-15"
+workers_dev = true
+preview_urls = false
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "maozai-assets-private"
+
+[[r2_buckets]]
+binding = "ACCESS"
+bucket_name = "maozai-assets-access"
+
+[build]
+command = "npm run build"
+
+[assets]
+directory = "./dist"
+binding = "SKILL"

@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Avatars } from "./avatars.mjs";
+import { LiveReplies, destination, memberSubject } from "./live.mjs";
 import { run } from "./cli.mjs";
 
 type Card = {
@@ -57,19 +60,32 @@ export async function renderReply(
           },
         ],
       };
-  return renderA2ui(view, { image });
+  const payload = await renderA2ui(view, { image });
+  return {
+    ...payload,
+    config: { ...payload.config, update_multi: true },
+    header: { ...payload.header, template: card.state === "open" ? "orange" : card.result ? "green" : "turquoise" },
+  };
 }
 
-function settings(file: string) {
+function settings(file: string, subject?: string) {
   const config = JSON.parse(readFileSync(file, "utf8"));
   const c = config.cardNotifications;
+  if (subject) {
+    if (!config.members || !config.progress || !/^[a-f0-9]{64}$/.test(subject)) throw Error("invalid_member_reply");
+    config.stateDir = join(config.stateDir, subject);
+    config.allowedConversations = [subject];
+    c.relayConfig = join(config.stateDir, "relay.json");
+  }
   if (!c?.enabled || typeof config.rule !== "string" || !/^[\w-]+$/.test(c.profile || ""))
     throw new Error("reply_config_required");
   const relay = JSON.parse(readFileSync(c.relayConfig, "utf8"));
-  // The current feedback rule shares one session and one authorized group. Never guess among multiple destinations.
-  if (!Array.isArray(relay.chatIds) || relay.chatIds.length !== 1 || !/^oc_[a-zA-Z0-9]+$/.test(relay.chatIds[0])) {
-    throw new Error("single_authorized_chat_required");
-  }
+  const target = destination(relay);
+  if (
+    subject &&
+    (target[0] !== "--user-id" || target[1] === config.members.owner || relay.appId !== config.members.appId)
+  )
+    throw Error("invalid_member_destination");
   const command = c.command ?? [c.program];
   if (!Array.isArray(command) || !command.length || command.some((p) => typeof p !== "string" || !p))
     throw new Error("reply_command_required");
@@ -77,85 +93,184 @@ function settings(file: string) {
     rule: config.rule,
     stateDir: config.stateDir,
     scope: relay.appId || c.profile,
-    chatId: relay.chatIds[0],
+    target,
+    config,
     profile: c.profile,
     command: command as string[],
   };
 }
 
-// Only output is added here. The existing SDK listener still owns incoming human messages.
-export default async function replies({ hub, options, signal, log }: Context) {
-  while (!signal.aborted) {
-    const { card } = await hub.nextCard(50);
-    if (!card) continue;
-    try {
-      const c = settings(String(options.config));
-      if (card.ref && !card.result) {
-        await hub.delivered(card.id, card.version, card.ref);
-        continue;
-      }
-      const avatars = new Avatars({ ...c, signal, log });
-      const content = JSON.stringify(await renderReply(card, c.rule, c.stateDir, (url) => avatars.resolve(url)));
-      if (card.ref) {
-        if (!/^om_[\w-]+$/.test(card.ref)) throw new Error("reply_message_ref_required");
-        const patched = JSON.parse(
-          await run(
-            c.command,
-            [
-              "im",
-              "messages",
-              "patch",
-              "--profile",
-              c.profile,
-              "--as",
-              "bot",
-              "--message-id",
-              card.ref,
-              "--data",
-              "-",
-              "--json",
-            ],
-            JSON.stringify({ content }),
-            signal,
-          ),
-        );
-        if (patched.ok !== true || patched.identity !== "bot") throw new Error("reply_update_unconfirmed");
-        await hub.delivered(card.id, card.version, card.ref);
-        continue;
-      }
-      const result = JSON.parse(
+function binding(file: string, signal: AbortSignal, progress: boolean, subject?: string) {
+  const readSettings = () => settings(file, subject);
+  const initial = progress ? readSettings() : null;
+  const active = () => {
+    const c = readSettings();
+    if (
+      initial &&
+      (initial.target[1] !== c.target[1] ||
+        initial.scope !== c.scope ||
+        initial.profile !== c.profile ||
+        initial.stateDir !== c.stateDir ||
+        initial.rule !== c.rule)
+    )
+      throw Error("reply_binding_changed");
+    return c;
+  };
+  const publish = async (payload: unknown, ref: string | null, key: string) => {
+    const c = active();
+    const content = JSON.stringify(payload);
+    if (ref) {
+      if (!/^om_[\w-]+$/.test(ref)) throw Error("reply_message_ref_required");
+      const patched = JSON.parse(
         await run(
           c.command,
           [
             "im",
-            "+messages-send",
+            "messages",
+            "patch",
             "--profile",
             c.profile,
             "--as",
             "bot",
-            "--chat-id",
-            c.chatId,
-            "--msg-type",
-            "interactive",
-            "--content",
+            "--message-id",
+            ref,
+            "--data",
             "-",
-            "--idempotency-key",
-            `feedback-reply-${card.id}`,
             "--json",
           ],
-          content,
+          JSON.stringify({ content }),
           signal,
+          15000,
         ),
       );
-      const ref = result.data?.message_id;
-      if (result.ok !== true || result.identity !== "bot" || typeof ref !== "string" || !/^om_[\w-]+$/.test(ref)) {
-        throw new Error("reply_send_unconfirmed");
-      }
-      await hub.delivered(card.id, card.version, ref);
-    } catch (error) {
-      const message = String(error).slice(-500);
-      log(`reply card ${card.id}: ${message}`);
-      await hub.failed(card.id, card.version, message);
+      if (patched.ok !== true || patched.identity !== "bot") throw Error("reply_update_unconfirmed");
+      return ref;
     }
+    const result = JSON.parse(
+      await run(
+        c.command,
+        [
+          "im",
+          "+messages-send",
+          "--profile",
+          c.profile,
+          "--as",
+          "bot",
+          ...c.target,
+          "--msg-type",
+          "interactive",
+          "--content",
+          "-",
+          "--idempotency-key",
+          key,
+          "--json",
+        ],
+        content,
+        signal,
+        15000,
+      ),
+    );
+    const id = result.data?.message_id;
+    if (result.ok !== true || result.identity !== "bot" || typeof id !== "string" || !/^om_[\w-]+$/.test(id))
+      throw Error("reply_send_unconfirmed");
+    return id;
+  };
+  const live = initial ? new LiveReplies(initial.config, initial.target[1]) : null;
+  return { live, active, publish };
+}
+
+// Each DM has its own immutable Feishu destination, A2UI artifacts, and progress cursor.
+export default async function replies({ hub, options, signal, log }: Context) {
+  const file = String(options.config);
+  const root = JSON.parse(readFileSync(file, "utf8"));
+  const db = root.members ? new DatabaseSync(root.progress.hubDb, { readOnly: true }) : null;
+  const bindings = new Map<string, ReturnType<typeof binding>>();
+  function get(subject?: string) {
+    const key = subject ?? "";
+    let b = bindings.get(key);
+    if (!b) {
+      b = binding(file, signal, Boolean(root.progress), subject);
+      bindings.set(key, b);
+    }
+    return b;
+  }
+  if (!db) get();
+  async function progress() {
+    if (db)
+      for (const id of readdirSync(root.stateDir)) {
+        if (/^[a-f0-9]{64}$/.test(id) && !bindings.has(id) && existsSync(join(root.stateDir, id, "relay.json"))) {
+          try {
+            get(id);
+          } catch {
+            log("invalid member progress binding");
+          }
+        }
+      }
+    await Promise.all(
+      [...bindings.values()].map(({ live, publish }) =>
+        live?.tick(publish).catch(() => log("progress update unavailable")),
+      ),
+    );
+  }
+  let busy = false,
+    current = Promise.resolve();
+  const timer = root.progress
+    ? setInterval(() => {
+        if (busy) return;
+        busy = true;
+        current = progress()
+          .catch(() => log("progress unavailable"))
+          .finally(() => {
+            busy = false;
+          });
+      }, 650)
+    : null;
+  try {
+    while (!signal.aborted) {
+      const { card } = await hub.nextCard(50);
+      if (!card) continue;
+      await current;
+      busy = true;
+      try {
+        const subject = db ? memberSubject(db, card.id, root.rule, root.members.source) : undefined;
+        const { active, live, publish } = get(subject);
+        const c = active();
+        if (card.ref && !card.result) {
+          await hub.delivered(card.id, card.version, card.ref);
+          continue;
+        }
+        const avatars = new Avatars({ ...c, signal, log });
+        const payload = await renderReply(card, c.rule, c.stateDir, (url) => avatars.resolve(url));
+        const key = "feedback-reply-" + card.id;
+        let placeholder = null;
+        if (!card.ref && live) {
+          try {
+            placeholder = live.claim(card.id);
+          } catch {
+            log("progress lookup unavailable");
+          }
+        }
+        let ref;
+        try {
+          ref = await publish(payload, card.ref || placeholder, key);
+        } catch (error) {
+          if (!placeholder || signal.aborted) throw error;
+          ref = await publish(payload, null, key);
+        }
+        if (!card.ref && card.result) await publish(payload, ref, key);
+        await hub.delivered(card.id, card.version, ref);
+      } catch (error) {
+        const message = String(error).slice(-500);
+        log(`reply card ${card.id}: ${message}`);
+        await hub.failed(card.id, card.version, message);
+      } finally {
+        busy = false;
+      }
+    }
+  } finally {
+    if (timer) clearInterval(timer);
+    await current;
+    for (const b of bindings.values()) b.live?.close();
+    db?.close();
   }
 }

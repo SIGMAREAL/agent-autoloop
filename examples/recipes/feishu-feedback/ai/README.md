@@ -1,5 +1,44 @@
 # Agent Autoloop + Codex 反馈分诊
 
+## 可选的运营问答
+
+只开放汇总时，在私有配置中设置 `"operationsStats": { "sshHost": "operator-production-alias", "readonlyRole": "operator_readonly_login" }`，不启用 `newUserDrag` 和 `rawProductionData`。将 [统计查询说明](operations-instructions.md) 加入对应规则。群聊从明细切到汇总时使用新的 Agent 名称，避免续接含旧明细的对话。
+
+`get_operations_stats` 在生产只读事务内聚合，返回时段去重总数、逐日人数和官网、商店、其他、未上报四类渠道统计。汇总查询只接受日期范围或含今天的最近天数，以及是否查询活动。创建用户沿用原报表口径。注册人数按时段内注册、当前有效、未合并、未删除的非测试账号计算。逐日注册转化以注册日分组，拖拽以创建日分组，观察至查询时段结束。不同日期、不同渠道可能有重复用户。
+
+如已授权某个群的所有成员查看运营明细，在该群独立的私有配置中另设 `operationsDetailChatId` 为该群的 open_chat_id。收件箱、唯一允许的会话和唯一回执群必须匹配。使用独立的 `stateDir`，将汇总规则中禁止展示个人明细的内容替换为下面这段。
+
+> 本群全体成员已获授权查看完整运营明细。直接实时查数，不要求成员手工提供报表或改用私聊。get_operations_stats 返回的 uiCards 已包含逐日汇总、真实用户 ID、注册资料、手机号、邮箱、宠物创建、设备和行为明细，未采集的字段会注明。把每页的 title、text 原样放入本群 notice，fyi 为 true，第一页 key 是原 deliveryId，其余页加 -ops-1、-ops-2 依次递增。不要改写引用，不转发到其他会话、素材库或公开工单。若问题还需要比较或分析，另加一条简短结论。查询失败说明实际原因，不能让成员自己统计。
+
+明细群还可在私有配置 `operationsStats.invitationLabels` 内存放邀请码到渠道名的映射（例如 `{"DEMO1234":"示例学校"}`）。邀请码按实际使用记录计算，多次可用的码可能始终为 active。有效账号按合并后的账号去重。认证用码也可能来自登录，注册时用码以账号创建后 1 秒内的认证用码估算。仅在原群卡片展示绑定资料。明细超过 500 条时返回合计并提示缩小范围。将下面内容附加到该群规则。
+
+> 查询邀请码、学校渠道、用码人数或绑定的注册账号时，调用 get_operations_stats，传 invitationCodes 数组（邀请码或学校名）。追问这批高校邀请码、全部已配置渠道、没有重新列码时传 invitationCodes="configured"。未指定时段默认累计，可用 days 或 from、to 按用码时间筛选。只用邀请码查询结果回答，禁止用整体注册数替代。有效绑定账号和注册时用码估计分开。邀请码明细卡片按上述 uiCards 规则原样回复。没有查到码、没有使用记录和查询失败要区分。
+
+工具只把汇总和卡片引用返回模型。明细在该群私有目录内保存为 A2UI 表格，超出单卡时分页，每轮最多十张。此选项不开放任意 SQL。
+
+成员私聊使用按发送者分开的会话。仅在 `members.fullAccessSubjects` 列出经核实的私聊 subject（应用内 open_id 的 SHA-256 十六进制摘要）。当前事件的来源、subject、原会话身份和应用必须一致，才为获授权的私聊启用同一只读连接的明细和原始查询。删除授权时同时切换 Agent 名称，避免续接旧会话。不要在共享成员配置的顶层启用明细权限。
+
+私有配置设置 `"newUserDrag": { "sshHost": "operator-production-alias", "readonlyRole": "operator_readonly_login" }` 后，现有 Codex 增加
+只读 `get_new_user_drag_report`，沿原群回复卡片回答“今天新增多少人、是否都成功”“谁没有拖拽”及名字追问。
+默认统计北京时间今天有宠物创建记录的用户，包括此前注册者；排除后台标记测试用户及 pet-sync 恢复，按用户去重。
+支持任意 `from` / `to`：日期包含首尾两天，ISO时间可精确到小时，结束不含；缺省仍是北京时间今天。
+`channel` 可筛官网、应用商店或实际其他渠道；表中直接展示渠道及原始上报证据，不从版本号猜渠道。
+不按注册日期筛选，不混入尚未创建的账号。成功只看对应设备创建后的拖拽，
+`pet_id` 缺失不阻塞。返回全部用户/宠物明细、Native 上报系统版本、App 版本、渠道、次数与最后时间。
+缺字段标未上报，不增加云端完成、截图等门槛，不从无拖拽推断故障，不重试创建或生成。
+
+查询每次从现行生产配置发现 API、数据库与连接，核对生产角色及实际数据库网络，固定 SQL 在
+只读可重复读事务执行；不接受消息里的主机、路径或凭据。SSH 使用接单机器已有身份及 known_hosts。
+另设 `"rawProductionData": true` 才启用 `query_production_data`，让 AI 用 SELECT/WITH 直接查原始业务表及
+information_schema，支持时段、任意联表与统计。结果默认100行、最多1000行，超过时明确 complete=false。
+SQL限定单条 SELECT/WITH，支持普通引号和行注释；反斜杠、美元语法、块注释不在只读子集内。
+数据库必须预先配置独立 LOGIN（非管理员、无角色成员资格、无业务写权限），通过容器内 Unix socket 登录；
+只授 CONNECT、public USAGE、现有业务表 SELECT，默认事务只读。工具会在同一事务检查实际身份和权限，
+不用管理员连接 SET ROLE；无密码生成或凭据返回。原始数据默认仅作回答依据；联系方式及业务标识的展示范围服从可信部署规则。仅在规则明确授权的原群、用户明确请求的业务查询中返回相关实际值，缺失不猜。公开 Issue 继续脱敏，凭据始终不输出。
+生产无需部署此脚本，App 无需更新。不开启配置时，原 MCP 工具集不变。
+
+单条统计问答复用现有 A2UI 表格适配器。模型只写文字时，按同一次查询结果补上每日数据和时段去重合计。已有表格、其他视图和多次查询的比较结果保持原样。超过单条回执长度时只附去重合计，并标注范围。
+
 此目录是独立的 AI 侧包。飞书传输端只向本机接口投递消息；AI 侧负责保存资料、
 调用 Autoloop 和提供 GitHub 工具。传输端不导入此包，也不持有 GitHub 凭据。
 
@@ -273,3 +312,26 @@ node main.mjs --config /private/ai.json --reconcile-routing
 不以本地合成测试代替真实链路证据。不为验证创建用户未授权的公开测试 Issue。
 
 PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次查询生成的官方 A2UI 1.0 文件，存放在本配置 `stateDir/a2ui`；中台只传短引用，由只发送通道校验并渲染，不增加 MCP 工具或任意群发送能力。布局、样式与支持范围见[官方 A2UI 适配说明](../../../../plugins/feishu-replies/README.md#官方-a2ui-与飞书映射)。普通答案同样经过官方 A2UI Text surface，保持原有纯文本内容安全边界。
+
+### 私有素材的历史附件与分享
+
+为已授权的企业会话配置 `assets.keyFile` 和 `assets.history: true`，并复用 `cardNotifications.program`、`profile` 的飞书机器人身份。规则纳入 [素材处理说明](asset-instructions.md)。每次检索均返回全量分类和可分页的文件清单。分享必须由用户提出，卡片只用工具生成的 A2UI 引用。文件链接有效期 24 小时，可被转发，不能当作企业身份验证。
+
+收到当前会话的真实请求后，历史工具才查询飞书。同一发送者的历史附件按当前请求绑定，默认 24 小时，最多 7 天，超过查询范围会标记不完整。上传仅接受本轮搜索得到的引用，最多 10 项，每项最大 100 MB，原文件名保留。同名异内容不覆盖。群提及范围和素材库设备绑定仍由原接收端控制。
+
+历史附件单次下载最多 180 秒。超时或临时网络错误只重试出错的下载或上传步骤一次，权限不足、同名冲突和校验失败直接报告。启用实时进度后，自动重试期间保留进度卡。保存成功的回执使用独立的去重标识，重复投递只显示一次。专用群中同一个人重复确认同一设备只绑定一次，回执发送失败后可再次确认补发。
+
+后台可用 `modelCatalog` 指向与当前 Codex 版本和模型一致的本机模型目录 JSON。切换模型时同步更新。开启 `fastFinish` 后，收到 Codex 完成事件和最终答复才会收尾，仍检查持久化决策。
+
+### 把原会话的 Excel 附件转成飞书在线表格
+
+在已启用历史附件的会话设置 `sheetImport: true`，把[素材处理说明](asset-instructions.md)中的导入规则加入助手提示，允许按发送者明确要求将本人附件导入原会话。通过 `docs:document.media:upload`、`docs:document:import` 导入，使用 `sheets:spreadsheet:read` 核实新表，使用 `docs:permission.member:create` 和 `docs:permission.member:retrieve` 为原群或私聊本人添加并核对编辑权限。使用应用身份，无个人账号授权或公开分享。
+
+`import_chat_sheet` 只接收当前请求的 `deliveryId` 和 `search_chat_history` 返回的 `ref`，支持单个 20 MiB 以内的 xlsx、xls 和 csv。导入结果和任务票据保存在原会话的私有收件箱，重复请求复用同一张表。创建请求结果不明且没有票据时，先人工核对应用云空间，避免重复创建。若已确认原请求撤回，助手会取消待发的追问。
+
+
+### 群内邀请码与进度
+
+仅在已授权的明细群设置 `operationsStats.localSchoolLabels: true`。显式要求绑定时，用 `bind_invitation_labels` 传当前 deliveryId 和 schools 数组（每项 code、school），一次返回保存结果和实时卡片。只接受当前文字明确列出的对应关系，逐项核对真实码，不覆盖已有名称。名称只进入该群本地收件箱。生产数据仍只读。查询使用 `get_operations_stats`，以 totals.signups 为跨码去重估计，按 countingMethod 解释。群内配置的预置名称优先，合计不累加各学校的人数。
+
+启用进度通道的收件箱可设置 `progress.localPing: true`，单独的在线询问由进度卡直接响应。带其他问题或附件的请求仍交给 Codex。启用历史访问后可用 `read_history_image` 查看同一发送者此前在当前会话分享的图片，使用本次搜索返回的 ref，最多 10 MiB。

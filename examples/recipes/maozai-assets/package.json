@@ -1,0 +1,20 @@
+{
+  "name": "maozai-assets-share",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/kumo": "2.22.0",
+    "@phosphor-icons/react": "2.1.10",
+    "client-zip": "2.6.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}

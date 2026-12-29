@@ -501,3 +501,19 @@ test("concurrent create calls cannot race into two GitHub writes", async (t) => 
   assert.equal(writes, 1);
   assert.equal(inbox.get(id).issueNumber, 303);
 });
+
+test("an exact status ping bypasses the Codex queue only when progress replies are enabled", async (t) => {
+  const { inbox } = fixture(t);
+  inbox.accept(envelope({ message: { type: "text", text: "@_user_1 还活着吗？", content: {} } }));
+  const noHub = async () => {
+    throw Error("hub called");
+  };
+  await assert.rejects(dispatchOne(inbox, { hubUrl: "http://localhost" }, noHub), /hub called/);
+  const cfg = { hubUrl: "http://localhost", progress: { localPing: true } };
+  assert.equal((await dispatchOne(inbox, cfg, noHub)).status, "local_ping");
+  assert.equal(inbox.pending(), null);
+  inbox.accept(
+    envelope({ deliveryId: "d".repeat(64), message: { type: "text", text: "还活着吗？帮我查下注册", content: {} } }),
+  );
+  await assert.rejects(dispatchOne(inbox, cfg, noHub), /hub called/);
+});

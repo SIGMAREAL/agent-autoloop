@@ -246,3 +246,23 @@ test("shutdown abort leaves the resource message pending for restart", async (t)
   await h.relay.tick();
   assert.equal(h.calls.forwarded.length, 1);
 });
+
+test("one listener isolates authorized direct messages from group traffic and rejects other senders", async (t) => {
+  const { store, io, calls } = setup(t);
+  const relay = new Relay({ store, allowedChats: ["target"], directUser: "ou_owner", io });
+  const user = event("om_dm");
+  user.message.chat_type = "p2p";
+  user.message.chat_id = "oc_private";
+  user.sender.sender_id = { open_id: "ou_other" };
+  assert.equal(relay.receive(user), false);
+  user.sender.sender_id.open_id = "ou_owner";
+  assert.equal(relay.receive(user), true);
+  assert.equal(relay.receive(user), false);
+  assert.equal(relay.receive(event("om_group")), true);
+  assert.equal(relay.receive(event("om_spoof", "text", "ou_owner")), false);
+  await relay.tick();
+  await relay.tick();
+  assert.equal(calls.forwarded.length, 2);
+  assert.notEqual(calls.forwarded[0].source.conversationId, calls.forwarded[1].source.conversationId);
+  assert.equal(JSON.stringify(calls.forwarded).includes("ou_owner"), false);
+});

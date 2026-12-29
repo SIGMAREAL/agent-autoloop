@@ -9,6 +9,16 @@ export { saveView, loadView } from "./artifacts.mjs";
 const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image"]);
 function navigation(url) {
   if (
+    typeof url === "string" &&
+    /^https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/sheets\/[A-Za-z0-9]{10,128}$/.test(url)
+  )
+    return url;
+  if (
+    typeof url === "string" &&
+    /^https:\/\/maozai-assets-api\.zhuyuxiang2xpi\.workers\.dev\/s\/[A-Za-z0-9_-]{43}(?:\/[0-9]{1,5})?$/.test(url)
+  )
+    return url;
+  if (
     typeof url !== "string" ||
     !/^https:\/\/github\.com\/(?:apps\/[A-Za-z0-9-]{1,100}|[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]{1,100}\/(?:(?:pull|issues)\/[1-9]\d*(?:#issuecomment-[1-9]\d*)?|pulls))?)$/.test(
       url,

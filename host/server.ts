@@ -2,6 +2,7 @@
 // rules file to watch, the log as a stream and the webhook plugins.
 import { realpathSync, watch } from "node:fs";
 import { basename, dirname } from "node:path";
+import { readStatus } from "./status-reader.ts";
 import { RULES_FILE } from "./home.ts";
 import { loadPlugin } from "./plugins.ts";
 import * as hub from "./runtime.ts";
@@ -114,7 +115,7 @@ export function makeHandler(commit = "dev") {
     view: hub.getView,
     environment: hub.environment,
     dispatch: hub.execute,
-    state: hub.stateOf,
+    state: readStatus,
     skipped: hub.skipped,
     why: hub.why,
     card: hub.cardByToken,

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { Relay, Store } from "./core.mjs";
 import { createMediaReader, createForwarder, createBoundedHttp } from "./adapters.mjs";
-import { loadConfig, acquireLock } from "./runtime.mjs";
+import { loadConfig, acquireLock, messageRoutes } from "./runtime.mjs";
 
 process.umask(0o077);
 const args = process.argv.slice(2);
@@ -25,19 +25,40 @@ try {
     connectOnly: connectOnly || statusOnly || Boolean(operatorCommand),
   });
   const shutdown = new AbortController();
-  const forward =
-    connectOnly || statusOnly || operatorCommand ? null : createForwarder(config.target, { signal: shutdown.signal });
+  let direct;
+  if (config.directConfig && !connectOnly) {
+    direct = loadConfig(config.directConfig, { connectOnly: true });
+    if (
+      direct.appId !== config.appId ||
+      direct.chatIds.length ||
+      !/^ou_[a-zA-Z0-9_]+$/.test(direct.directUser || "") ||
+      direct.target?.url === config.target?.url
+    )
+      throw Error("invalid_direct_config");
+  }
+  const { forward, ...routes } = connectOnly
+    ? {}
+    : messageRoutes(config, direct, (target) => createForwarder(target, { signal: shutdown.signal }));
+  const allowedChats = routes.allowedChats?.length ?? config.chatIds.length;
   const databasePath = join(config.stateDir, "relay.sqlite");
+  const enrollment = config.assetSetup;
+  let setupApi, publish;
+  if (enrollment && !connectOnly) {
+    if (config.chatIds.length !== 1 || config.chatIds[0] !== enrollment.chatId)
+      throw Error("asset_setup_chat_mismatch");
+    setupApi = await import("./asset-setup.mjs");
+    publish = setupApi.publisher(enrollment.keyFile, shutdown.signal);
+  }
   if (statusOnly) {
     log("queue_status", {
-      allowedChats: config.chatIds.length,
+      allowedChats,
       targetConfigured: Boolean(config.target?.url),
       ...Store.inspect(databasePath),
     });
     process.exit(0);
   }
   if (args.includes("--check")) {
-    log("config_valid", { allowedChats: config.chatIds.length, connectOnly });
+    log("config_valid", { allowedChats, connectOnly });
     process.exit(0);
   }
   const release = acquireLock(config.stateDir);
@@ -90,11 +111,25 @@ try {
     onError: () => log("websocket_failed"),
   });
   const store = connectOnly ? null : new Store(databasePath);
+  const setup =
+    store && publish
+      ? new setupApi.AssetSetup({
+          db: store.db,
+          chat: enrollment.chatId,
+          publish,
+          members: () => setupApi.groupMembers(client, enrollment.chatId),
+          reply: (...args) => setupApi.setupReply(client, ...args),
+        })
+      : null;
+  const sync = () => setup.refresh().catch(() => log("asset_membership_sync_failed"));
+  const refresh = setup ? setInterval(sync, 900000) : null;
+  if (setup) void sync();
   const bot = store
     ? new Relay({
         store,
-        allowedChats: config.chatIds,
+        ...routes,
         io: {
+          setup,
           download: createMediaReader(client, { signal: shutdown.signal }),
           forward,
         },
@@ -140,15 +175,17 @@ try {
           .finally(() => {
             current = null;
           });
-      }, 1000)
+      }, 180)
     : null;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     if (timer) clearInterval(timer);
+    if (refresh) clearInterval(refresh);
     shutdown.abort();
     ws.close({ force: true });
     await current;
+    await setup?.pending;
     store?.close();
     release();
     log("stopped");
@@ -158,7 +195,7 @@ try {
   process.once("SIGINT", () => void stop());
   await ws.start({ eventDispatcher: dispatcher });
   log(connectOnly ? "metadata_receiver_started" : "receiver_started", {
-    allowedChats: config.chatIds.length,
+    allowedChats,
     connectionState: ws.getConnectionStatus().state,
   });
 } catch (error) {

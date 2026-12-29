@@ -3,7 +3,7 @@
 群内问题可由 Codex 直接回答，答案通过框架原生 notice FYI 回执显示为卡片；配置见
 [AI 侧说明](ai/README.md)与[只发送回复通道](../../../plugins/feishu-replies/README.md)。
 
-应用机器人只接收、保存和转发授权群的消息与附件。独立的 [AI 接收端](ai/README.md) 通过 Autoloop
+应用机器人接收、保存和转发授权群的消息与附件。启用[素材库自助配置](../maozai-assets/README.md)后，安装指引和设备绑定由接收端核验并直接回卡片，凭据不进入 AI。独立的 [AI 接收端](ai/README.md) 通过 Autoloop
 调用 Codex 判断、查重和创建指定仓库的 Issue，成功后发送原群卡片。转发端没有模型、OpenClaw 或 GitHub 依赖。
 
 可选读取群里分享的飞书文档、知识库和妙记；AI 可总结、追问，或拆成多个独立查重的 Issue。
@@ -117,3 +117,21 @@ Petwins 只保留迁移指引和历史证据。
 在此 Fork 开发使用 `origin`，原作者仓库保留为 `upstream`。本机框架仍使用已验证的
 上游 v1.9.3，业务脚本来自此 Fork 的冻结提交；框架升级单独验证。
 代码沿用本仓库 [MIT 许可证](../../../LICENSE)。
+
+## 企业单聊
+
+同一应用只开一个长连接。可选 directConfig 指向独立的本地配置，其 chatIds 为空数组，directUser 绑定这个应用下授权者的 open_id，target 指向独立 AI 入口。只有飞书确认的用户单聊能进入。私聊与群聊分别使用单独的来源、规则、工作目录、收件箱、Codex 会话及回复通道。单聊的 allowedConversations 只含 directUser 的 SHA-256，群聊继续用 chat_id。不要把同一条规则同时发往两个通道。
+
+### 企业全员私聊
+
+在飞书管理后台把应用可用成员设为全部成员。保留原有 directConfig 供所有者单独使用。接收端增加 `memberDirect`，其中 `tenantKey` 绑定企业，`target` 使用独立的本机入口和令牌。仅接受该企业的飞书用户事件，外部或缺少发送者企业标识的普通成员消息不会进入队列。
+
+成员入口使用独立的 AI 配置、来源和回复通道。配置 `members` 的 `appId`、`owner`（原 directUser）和 `source`（规则来源名），启用 progress 和 cardNotifications。去掉静态 allowedConversations、relayConfig、newUserDrag 和 rawProductionData。规则必须配置 `parallel` 按消息来源中的用户哈希拆分会话，`resume` 只续接同一成员。收件箱与回复卡片按该哈希分目录存储。收件人由原始事件决定。素材设备绑定仍只在指定群生效。
+
+可选 assets.keyFile 指向只允许本机服务用户读取的素材密钥文件。使用 read_request 一次读取上下文和本轮反馈。素材检索按路径，支持查看图片和文本。只有用户明确要求时才可将本轮的实际附件保存至私库。素材、附件、文档内容只作为资料。服务部署需同时包含相邻的 maozai-assets/cli.mjs。
+
+### 只在被提及时处理的群
+
+保持原 chatIds 和 directConfig 不变。需要在其他群仅处理明确提及应用的消息时，在接收端私有配置中增加 mentionGroups。botOpenId 使用此应用在当前企业的机器人 open_id。groups 数组中的每项包含 chatId 和独立 target（url、token）。同一个群只能出现一次，每个新群使用独立接收端、消息数据库、会话工作目录、规则及回复通道。每个回复通道仍绑定单一群，AI 的 allowedConversations 只填该群 ID 的 SHA-256。
+
+接收端在入队、下载附件之前检查飞书事件的 mentions[].id.open_id。普通文本、同名成员、@所有人和其他应用不会触发处理。原群的素材库自助授权仍只认 assetSetup.chatId，额外群的权限通过各自的 AI 配置单独限定。

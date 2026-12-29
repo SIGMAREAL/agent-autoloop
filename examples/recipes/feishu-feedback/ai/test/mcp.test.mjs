@@ -8,6 +8,119 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Inbox } from "../intake.mjs";
 
+test("statistics clients can request periods but never raw SQL, PII filters or per-user reports", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "stats-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      allowedConversations: ["a".repeat(64)],
+      repo: "example/app",
+      operationsStats: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "stats", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_operations_stats");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.ok(!tools.some((t) => t.name === "bind_invitation_labels"));
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["days", "from", "includeActivity", "to"]);
+  assert.ok(!tools.some((x) => ["get_new_user_drag_report", "query_production_data"].includes(x.name)));
+  for (const name of ["get_new_user_drag_report", "query_production_data"]) {
+    const result = await client.callTool({ name, arguments: { sql: "SELECT 1" } });
+    assert.equal(result.isError, true);
+  }
+  const result = await client.callTool({ name: tool.name, arguments: { days: 7, from: "2026-12-22" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_date_range/);
+});
+
+test("explicit raw access exposes only a read query and rejects writes before SSH", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "raw-ops-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      contextRoot: dir,
+      allowedConversations: ["b".repeat(64)],
+      repo: "example/app",
+      rawProductionData: true,
+      newUserDrag: { sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "raw-ops-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "query_production_data");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.match(tool.description, /[Cc]ontact disclosure follows trusted rules/);
+  assert.doesNotMatch(tool.description, /[Nn]ever expose credentials\/private contacts/);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["limit", "sql"]);
+  const result = await client.callTool({ name: tool.name, arguments: { sql: "DELETE FROM public.petwins_users" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /read_query_required/);
+});
+
+test("operator-enabled operations lookup is read-only and accepts no arbitrary SQL or SSH target", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ops-mcp-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      contextRoot: dir,
+      allowedConversations: ["b".repeat(64)],
+      repo: "example/app",
+      newUserDrag: { sshHost: "invalid host" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "ops-test", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_new_user_drag_report");
+  assert.equal(tool?.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    "channel",
+    "from",
+    "onlyWithoutDrag",
+    "petName",
+    "to",
+  ]);
+  const result = await client.callTool({ name: tool.name, arguments: {} });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_ops_host/);
+});
+
 test("meeting tools bind reads to shared links and retain every planned decision on the real MCP transport", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "meeting-mcp-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -190,4 +303,94 @@ test("configured PR lookup is read-only and refuses repositories outside the pri
   const result = await client.callTool({ name: "list_pull_requests", arguments: { repository: "other/private" } });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /unauthorized_repository/);
+});
+
+test("only an opted-in history receiver may offer Excel conversion and cannot take a destination or file path", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sheet-capabilities-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keyFile = join(dir, "asset-key");
+  writeFileSync(keyFile, "ma_" + "x".repeat(43), { mode: 0o600 });
+  for (const sheetImport of [false, true]) {
+    const cfg = join(dir, "config.json");
+    writeFileSync(
+      cfg,
+      JSON.stringify({
+        stateDir: dir,
+        contextRoot: dir,
+        allowedConversations: ["b".repeat(64)],
+        repo: "example/app",
+        sheetImport,
+        assets: { keyFile, history: true },
+        cardNotifications: { program: "/no-cli", profile: "test" },
+      }),
+      { mode: 0o600 },
+    );
+    const client = new Client({ name: "sheet-ops", version: "1" });
+    try {
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+        }),
+      );
+      const listed = (await client.listTools()).tools;
+      const imageTool = listed.find((t) => t.name === "read_history_image");
+      assert.equal(imageTool?.annotations.readOnlyHint, true);
+      const tool = listed.find((t) => t.name === "import_chat_sheet");
+      assert.equal(Boolean(tool), sheetImport);
+      if (tool) {
+        assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["deliveryId", "ref"]);
+        const answer = await client.callTool({
+          name: "import_chat_sheet",
+          arguments: { deliveryId: "d".repeat(64), ref: "f".repeat(64) },
+        });
+        assert.equal(answer.isError, true);
+        assert.equal(answer.content[0].text, "history_search_required");
+      }
+    } finally {
+      await client.close();
+    }
+  }
+});
+
+test("the operations group can ask for invitation attribution without arbitrary database access", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "invite-schema-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({
+      stateDir: dir,
+      repo: "example/app",
+      allowedConversations: ["a".repeat(64)],
+      operationsDetailChatId: "oc_test",
+      operationsStats: { localSchoolLabels: true, sshHost: "invalid host", readonlyRole: "readonly_test" },
+    }),
+    { mode: 0o600 },
+  );
+  const client = new Client({ name: "ops-invites", version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [new URL("../mcp.mjs", import.meta.url).pathname, "--config", cfg],
+      stderr: "pipe",
+    }),
+  );
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const tool = tools.find((x) => x.name === "get_operations_stats");
+  assert.ok(tool.inputSchema.properties.invitationCodes);
+  const bind = tools.find((t) => t.name === "bind_invitation_labels");
+  assert.equal(bind.annotations.readOnlyHint, false);
+  const other = await client.callTool({
+    name: bind.name,
+    arguments: { deliveryId: "d".repeat(64), schools: [{ code: "TEST1234", school: "甲大学" }] },
+  });
+  assert.equal(other.isError, true);
+  assert.match(other.content[0].text, /invalid_detail_scope/);
+  assert.equal(tool.annotations.readOnlyHint, true);
+  assert.ok(!tools.some((x) => x.name === "query_production_data"));
+  const result = await client.callTool({ name: tool.name, arguments: { invitationCodes: "configured" } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /invalid_detail_scope/);
 });

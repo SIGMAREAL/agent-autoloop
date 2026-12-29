@@ -104,6 +104,11 @@ export function imageBytes(path, directory) {
     throw new Error("unsafe_document_image_path");
   if (st.size > MAX_IMAGE || st.size < 4) throw new Error("invalid_document_image");
   const bytes = readFileSync(path);
+  return checkedImage(bytes);
+}
+
+export function checkedImage(bytes) {
+  if (bytes.length > MAX_IMAGE || bytes.length < 4) throw Error("invalid_document_image");
   const mimeType = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     ? "image/png"
     : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255

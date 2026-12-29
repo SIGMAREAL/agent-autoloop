@@ -1,0 +1,134 @@
+import { saveSchools } from "./school-labels.mjs";
+import { local, statsWindow } from "./new-user-drag.mjs";
+import { reportCards, reportTable } from "./operations-view.mjs";
+import { queryProductionData } from "./production-data.mjs";
+
+export function invitationRequest(args, labels, now = new Date().toISOString()) {
+  const requested = args.invitationCodes === "configured" ? Object.keys(labels) : args.invitationCodes;
+  if (!Array.isArray(requested) || !requested.length || requested.length > 50) throw Error("invitation_codes_required");
+  const codes = new Set();
+  for (const input of requested) {
+    const matches = Object.keys(labels).filter((code) => labels[code] === input || labels[code] === input + "猫协");
+    for (const code of matches.length ? matches : [input.trim().toUpperCase()]) {
+      if (!/^[A-Z0-9]{1,64}$/.test(code)) throw Error("invalid_invitation_code");
+      codes.add(code);
+    }
+  }
+  if (codes.size > 50) throw Error("invitation_code_limit");
+  const range = args.days === undefined && !args.from && !args.to ? {} : statsWindow(args, now);
+  return { codes: [...codes], ...range };
+}
+
+export async function queryInvitations(dir, config, args, signal, binding) {
+  if (!dir) throw Error("invalid_detail_scope");
+  const labels = config.invitationLabels ?? {};
+  const { codes, from, to } = invitationRequest(args, labels);
+  // Only canonical ASCII codes and ISO timestamps generated above enter this fixed read.
+  // A multi-use code stays active after redemption. Its last-user field loses earlier accounts.
+  const metrics = `count(redemption) AS uses, count(DISTINCT id) AS accounts,
+    count(DISTINCT id) FILTER (WHERE signup) AS signups`;
+  const sql = `WITH wanted AS (
+    SELECT code, ord FROM unnest(ARRAY[${codes.map((c) => "'" + c + "'").join(",")}]) WITH ORDINALITY AS w(code,ord)
+  ), hits AS (
+    SELECT w.code, w.ord, c.id IS NOT NULL AS found, r.id AS redemption, r.redeemed_at AS redeemed, r.context,
+      u.id, u.created_at AS registered, u.display_name AS name, u.phone, u.email,
+      r.context = 'auth' AND r.redeemed_at >= u.created_at
+        AND r.redeemed_at < u.created_at + interval '1 second' AS signup
+    FROM wanted w LEFT JOIN public.petwins_invitation_codes c ON c.code=w.code
+    LEFT JOIN public.petwins_invitation_redemptions r ON r.invitation_code_id=c.id
+      ${from ? "AND r.redeemed_at >= '" + from + "'::timestamptz AND r.redeemed_at < '" + to + "'::timestamptz" : "AND r.redeemed_at < current_timestamp"}
+    LEFT JOIN public.petwins_users u ON u.id=public.petwins_invitation_canonical_user(r.user_id)
+      AND u.account_state='active' AND u.deleted_at IS NULL AND u.merged_into_user_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM public.petwins_analytics_user_flags f WHERE f.user_id IN (r.user_id,u.id) AND f.is_test)
+  ), per_code AS (
+    SELECT code,ord,found,${metrics} FROM hits GROUP BY code,ord,found
+  ), totals AS (SELECT ${metrics} FROM hits)
+  SELECT current_timestamp AS at,(SELECT to_jsonb(t) FROM totals t) AS totals,
+    (SELECT jsonb_agg(to_jsonb(p)-'ord' ORDER BY ord) FROM per_code p) AS invitations,
+    COALESCE((SELECT jsonb_agg(to_jsonb(d)) FROM (
+      SELECT code,id,registered,redeemed,context,signup,name,phone,email FROM hits WHERE id IS NOT NULL
+      ORDER BY redeemed DESC,code,id LIMIT 501
+    ) d),'[]'::jsonb) AS details`;
+  const response = await queryProductionData(config, { sql, limit: 1 }, signal);
+  const data = response.rows?.[0];
+  if (!response.complete || data?.invitations?.length !== codes.length || !Array.isArray(data.details))
+    throw Error("invitation_query_unavailable");
+  if (binding) {
+    if (
+      data.invitations.some((i) => !i.found) ||
+      codes.some((code) => !Object.hasOwn(binding.pairs, code)) ||
+      Object.keys(binding.pairs).length !== codes.length
+    )
+      throw Error("invitation_not_found");
+    saveSchools(binding.db, labels, binding.text, binding.pairs);
+  }
+  return invitationReport(
+    dir,
+    { ...labels, ...binding?.pairs },
+    { ...data, from, to, bound: binding ? codes.length : 0 },
+  );
+}
+
+export function invitationReport(dir, labels, { at, from, to, totals, invitations, details, bound = 0 }) {
+  const period = from
+    ? "北京时间 " + local(from) + " 至 " + local(to) + "（按用码时间，不含结束时刻）"
+    : "累计至北京时间 " + local(at);
+  const channels = invitations
+    .map((i) => ({ ...i, label: labels[i.code] || "" }))
+    .sort((a, b) => b.signups - a.signups || b.accounts - a.accounts || Number(b.found) - Number(a.found));
+  const countingMethod =
+    "有效账号和注册人数均按合并后的有效账号 ID 去重，合计跨邀请码统一去重。注册按账号创建后 1 秒内在认证环节用码估算，排除创建宠物时补填。";
+  const sections = [
+    reportTable(
+      "各渠道用码情况",
+      ["渠道", "邀请码", "用码次数", "有效账号", "去重注册（估计）"],
+      channels.map((i) => [
+        i.label || "未标注",
+        i.code,
+        ...(i.found ? [i.uses, i.accounts, i.signups] : ["未找到", "—", "—"]),
+      ]),
+    ),
+  ];
+  const summary = [
+    `${channels.length === 1 && channels[0].label ? channels[0].label + " · " : ""}去重注册约 ${totals.signups} 人，关联 ${totals.accounts} 个有效账号，共用码 ${totals.uses} 次。`,
+    countingMethod,
+  ];
+  if (bound) summary.unshift(`已在本群保存 ${bound} 组学校与邀请码的对应关系。`);
+  if (channels.every((i) => !i.found)) summary.splice(0, summary.length, "未找到对应的邀请码，无法统计注册人数。");
+  else if (channels.some((i) => !i.found)) summary.push("未找到的邀请码不计入合计。");
+  if (details.length > 500) summary.push("明细超过 500 条，请指定更短的时段或单个邀请码查询明细。");
+  else if (details.length)
+    sections.push(
+      reportTable(
+        "绑定账号明细",
+        ["渠道", "邀请码", "使用环节", "昵称", "注册时间", "用码时间", "手机号", "邮箱", "用户 ID"],
+        details.map((d) => [
+          labels[d.code] || "未标注",
+          d.code,
+          d.signup
+            ? "注册时认证"
+            : d.context === "auth"
+              ? "认证"
+              : d.context === "first_pet_bootstrap"
+                ? "创建宠物"
+                : d.context || "其他",
+          d.name,
+          local(d.registered),
+          local(d.redeemed),
+          d.phone,
+          d.email,
+          d.id,
+        ]),
+      ),
+    );
+  return {
+    at,
+    from,
+    to,
+    totals,
+    countingMethod,
+    bound,
+    invitations: channels,
+    uiCards: reportCards(dir, "邀请码使用与注册", period, summary.join("\n"), sections),
+  };
+}
