@@ -6,5 +6,5 @@ view.metric 只用以下字段名：newUsers 创建宠物的去重人数，withD
 view.group 只用 channel（下载渠道）、day（按天）或有明细权限时的 system（系统版本）。只有创建和拖拽指标支持分渠道、系统，其他普通指标按天。view.chart 用 bar 或 line。view.blocks 是有序数组，按需要选 MetricStrip（数字）、Trend（趋势）、Ranking（分组对比）、Records（获授权的明细）、Notes（口径）。不自造字段名。
 沿用追问中的时间和筛选条件。固定地址由工具生成，卡片自带入口，不要自己拼接网址。
 
-仅当工具提供 invitationCodes 时使用以下约定。
+仅当工具同时提供 view 和 invitationCodes 时使用以下约定。
 学校或邀请码问题用 invitationCodes 加 view.metric，学校排名用 view.group="school"，按天用 day。可选 signups（核实去重注册）、accounts（有效关联账号）、uses（用码次数）、at_creation（创建时补填）、unverified（待核验）。问这些学校创建或拖拽时仍传 invitationCodes，选 newUsers、withDrag 或 withoutDrag，按渠道、系统或日期分组。按问题返回 uiCards。
