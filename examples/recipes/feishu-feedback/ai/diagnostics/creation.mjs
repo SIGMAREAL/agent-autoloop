@@ -69,6 +69,21 @@ export function creationQuery(start, end) {
  AND s.created_at<hi AND (s.created_at>=lo OR EXISTS(SELECT 1 FROM public.petwins_creation_events x WHERE x.session_id=s.session_id AND x.created_at>=lo AND x.created_at<hi))),
  events AS (SELECT e.*, ${classifySQL} AS reason FROM public.petwins_creation_events e JOIN sessions s USING(session_id)
  WHERE e.created_at>=s.lo AND e.created_at<s.hi),
+ captures AS MATERIALIZED (
+ SELECT a.user_id,a.device_id,a.app_session_id,a.app_version,a.received_at,
+ a.properties_json#>'{session,telemetryIntegrity}' integrity,c->'causal' op,
+ c->>'observationSequence' observed,c->>'atMs' stamp,
+ EXISTS(SELECT 1 FROM jsonb_array_elements(a.properties_json#>'{session,recentFaults}') z
+ WHERE z#>>'{integrity,failed}' IS NOT NULL AND z#>>'{integrity,failed}' <> '0') lost
+ FROM public.petwins_app_analytics_events a CROSS JOIN bounds
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(a.properties_json#>'{session,recentFaults}')='array'
+ THEN a.properties_json#>'{session,recentFaults}' ELSE '[]'::jsonb END) c
+ WHERE a.received_at>=lo AND a.received_at<hi AND a.event_type IN ('app.process_heartbeat','app.process_ended')
+ AND a.properties_json#>>'{session,identity,sessionId}'=a.app_session_id
+ AND a.properties_json#>>'{session,identity,appVersion}'=a.app_version
+ AND c->>'operation'='operation:observed' AND c#>>'{causal,contextRef}' IS NOT NULL
+ AND EXISTS(SELECT 1 FROM events ev WHERE ev.status='failed' AND ev.metadata_json->>'diagnosticId'=a.app_session_id
+ AND ev.user_id=a.user_id AND ev.device_id=a.device_id)),
  failures AS (SELECT f.session_id,f.created_at,f.error_code,f.reason,r.upstream,f.device_id,f.user_id FROM events f LEFT JOIN LATERAL
  (${rendererSQL(true)}) r ON true WHERE f.status='failed')
  SELECT row_number() over(order by s.created_at,s.session_id) AS seq,
@@ -103,6 +118,34 @@ export function creationQuery(start, end) {
  FROM events e WHERE e.session_id=s.session_id AND e.status='failed' AND e.metadata_json#>>'{clientContext,appVersion}' SIMILAR TO '[0-9]+[.][0-9]+[.][0-9]+') versions,
  (SELECT coalesce(json_agg(distinct e.metadata_json#>>'{clientContext,platform}'),'[]'::json)
  FROM events e WHERE e.session_id=s.session_id AND e.status='failed' AND e.metadata_json#>>'{clientContext,platform}' IN ('windows','macos')) platforms,
+ (SELECT coalesce(json_agg(json_build_object(
+ 'attempt',a.ordinal,'version',CASE WHEN a.version SIMILAR TO '[0-9]+[.][0-9]+[.][0-9]+' THEN a.version END,
+ 'observations',(SELECT json_agg(obs) FROM (
+ SELECT DISTINCT jsonb_build_object('trace',op->>'traceId','span',op->>'spanId','parent',op->>'parentSpanId',
+ 'action',op->>'name','phase',op->>'phase','outcome',op->>'outcome','seq',op->>'sequence','stamp',stamp,'observed',observed,
+ 'last',integrity->>'lastSequence','lost',lost OR (integrity->>'droppedCommands') IS DISTINCT FROM '0') obs
+ FROM captures o WHERE o.user_id=a.user_id AND o.device_id=a.device_id AND o.app_version=a.version
+ AND o.app_session_id=a.metadata_json->>'diagnosticId'
+ AND o.received_at BETWEEN a.created_at-interval '5 minutes' AND a.created_at+interval '10 minutes'
+ AND op->>'contextRef'=encode(sha256(convert_to(coalesce(nullif(a.prep->>'requestId',''),nullif(a.metadata_json->>'requestId','')),'UTF8')),'hex')
+ LIMIT 65) matched),
+ 'checkpoint',CASE WHEN a.step='runtime' AND nullif(a.prep->>'requestId','') IS NOT NULL AND a.prep->>'phase' IN ('await_ack','stage_box','begin','prepare_desktop') THEN
+ json_build_object('phase',a.prep->>'phase','timeout',a.error_code='completion_runtime_timeout',
+ 'nativePrepared',CASE WHEN a.prep->>'nativePrepared' IN ('true','false') THEN (a.prep->>'nativePrepared')::boolean END,
+ 'desktopPrepared',CASE WHEN a.prep->>'desktopPrepared' IN ('true','false') THEN (a.prep->>'desktopPrepared')::boolean END,
+ 'boxPrepared',CASE WHEN a.prep->>'boxPrepared' IN ('true','false') THEN (a.prep->>'boxPrepared')::boolean END,
+ 'runtimeCaptured',CASE WHEN a.prep->>'runtimeCaptured' IN ('true','false') THEN (a.prep->>'runtimeCaptured')::boolean END,
+ 'failed',CASE WHEN a.prep#>>'{native,failed}' IN ('true','false') THEN (a.prep#>>'{native,failed}')::boolean END,
+ 'progressReady',CASE WHEN a.prep#>>'{native,progressReady}' IN ('true','false') THEN (a.prep#>>'{native,progressReady}')::boolean END) END,
+ 'reason',a.reason,'account',a.user_id=s.user_id AND nullif(a.device_id,'') IS NOT NULL,
+ 'source',CASE WHEN a.error_code='renderer_startup_failed' AND a.step='runtime_resources' THEN 'renderer'
+ WHEN a.error_code='creation_start_failed' AND a.step IN ('floating-fallback','questionnaire-entry') THEN 'start' ELSE 'other' END,
+ 'exact',a.error_message IN ('insufficient storage for runtime content','invalid CDN grant lifetime','cloud model configuration unavailable: HTTP 401')
+ ) order by a.created_at,a.id),'[]'::json) FROM (
+ SELECT e.*,e.metadata_json->'runtimePreparation' AS prep,e.metadata_json#>>'{clientContext,appVersion}' AS version,
+ dense_rank() over(order by e.device_id,coalesce(nullif(e.metadata_json#>>'{runtimePreparation,requestId}',''),nullif(e.metadata_json->>'requestId',''),e.id::text)) ordinal
+ FROM events e WHERE e.session_id=s.session_id AND e.status='failed' ORDER BY e.created_at,e.id LIMIT 512) a) AS facts,
+ fail.total>512 AS truncated,
  fail.errors,fail.linked,fail.unlinked,fail.total
  FROM sessions s
  CROSS JOIN LATERAL (SELECT max(created_at) FILTER(WHERE metadata_json#>>'{runtimePreparation,phase}'='ready' AND event_type='creation_completion_runtime_observed' AND device_id=s.device_id AND user_id=s.user_id) last_ready,
