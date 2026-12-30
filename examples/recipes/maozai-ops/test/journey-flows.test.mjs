@@ -120,11 +120,29 @@ test("the four deep links cannot enable other sources, records, or change audien
   assert.equal(answer.totals.people, 1);
 });
 
-test("v2 states outrank old action heuristics and new photo visits do not become adoptions", () => {
+for (const version of [2, 3]) {
+  test(`v${version} still shares the upload route for public selection and its errors`, () => {
+    const x = analyze([
+      [
+        ...attempt("p", [startLogin, auth, upload, ["onboarding_error", upload, "", "failed", "action_failed"]]),
+        version,
+      ],
+      [...attempt("u", ["newPet.guide", upload]), version],
+      [...attempt("unknown", [upload]), version],
+      [...attempt("restored", [auth, upload]), version],
+    ]);
+    assert.equal(x.flows.public.totals.people, 1);
+    assert.equal(x.flows.new.totals.people, 1);
+    assert.equal(x.incidents.groups[0].routes[0].from, "选择公共宠物");
+    assert.equal(x.incidents.groups[0].label, "公共宠物选择失败");
+  });
+}
+
+test("v4 states outrank old action heuristics and new photo visits do not become adoptions", () => {
   const x = analyze(
     [
-      [...attempt("n", [auth, upload]), 2],
-      [...attempt("p", [choose, ["onboarding_error", choose, "", "failed", "action_failed"]]), 2],
+      [...attempt("n", [auth, upload]), 4],
+      [...attempt("p", [choose, ["onboarding_error", choose, "", "failed", "action_failed"]]), 4],
     ],
     [{ account: "n-account", at: 1025 }],
   );
