@@ -1,0 +1,127 @@
+// Classify at the read boundary. No paths, error payloads, accounts or request IDs leave SQL.
+export const reasonNames = {
+  body: "HTTP 响应体读取失败",
+  network: "网络请求超时",
+  disk: "运行资源空间不足",
+  grantTTL: "CDN 授权有效期无效",
+  path: "路径不存在",
+  nonempty: "目录非空",
+  db: "数据库锁冲突",
+  io: "磁盘读写错误",
+  memory: "内存不足",
+  login: "未登录",
+  account: "当前登录会话缺失或账号不匹配",
+  unauthorized: "模型配置返回 401",
+  window: "窗口句柄不可用",
+  bridge: "桌面通信超时",
+  scale: "窗口缩放读取失败",
+  prewarm: "预热窗口冲突",
+  ack: "等待桌面应答超时",
+  reward: "奖励阶段超时",
+  cloud: "云请求失败，缺下游原因",
+  native: "原生准备失败",
+  other: "缺少具体错误",
+};
+const classifications = [
+  ["body", "[body_read]"],
+  ["network", "[timeout]"],
+  ["network", "cloud runtime timeout"],
+  ["disk", "insufficient storage for runtime content"],
+  ["grantTTL", "invalid CDN grant lifetime"],
+  ["path", "(os error 3)"],
+  ["nonempty", "(os error 145)"],
+  ["db", "database is locked"],
+  ["io", "disk I/O error"],
+  ["memory", "out of memory"],
+  ["login", "requires login"],
+  ["account", "account_library_account_changed"],
+  ["unauthorized", "model configuration unavailable: HTTP 401"],
+  ["window", "Windows desktop HWND"],
+  ["bridge", "sidecar bridge response"],
+  ["scale", "window scale factor"],
+  ["prewarm", "staged prewarm"],
+  ["cloud", "cloud runtime request failed"],
+];
+export const classifySQL = `CASE ${classifications.map(([name, part]) => "WHEN strpos(lower(e.error_message),lower('" + part + "'))>0 THEN '" + name + "'").join("\n")}
+ WHEN e.error_code='completion_runtime_timeout' AND e.metadata_json#>>'{runtimePreparation,phase}'='await_ack' THEN 'ack'
+ WHEN e.error_code='completion_rewards_timeout' THEN 'reward'
+ WHEN e.error_code='runtime_prepare_failed' THEN 'native'
+ ELSE 'other' END`;
+
+// Native wraps the renderer failure under a nested request. Reject conflicting matches.
+export const rendererSQL = (
+  bounded = false,
+) => `SELECT CASE WHEN count(distinct reason)=1 THEN min(reason) END AS upstream
+ FROM (SELECT ${classifySQL} as reason FROM public.petwins_creation_events e
+ WHERE e.session_id=f.session_id AND e.device_id=f.device_id AND e.user_id=f.user_id
+ AND nullif(e.device_id,'') IS NOT NULL AND f.error_code='runtime_prepare_failed' AND f.metadata_json#>>'{runtimePreparation,native,failed}'='true'
+ AND e.error_code='renderer_startup_failed' AND e.status='failed'
+ AND nullif(e.metadata_json->>'requestId','')=f.metadata_json#>>'{runtimePreparation,requestId}'
+ AND abs(extract(epoch from (e.created_at-f.created_at)))<=180 ${bounded ? "AND e.created_at>=(SELECT lo FROM bounds) AND e.created_at<(SELECT hi FROM bounds)" : ""}) matching`;
+
+export function creationQuery(start, end) {
+  if (![start, end].every((n) => Number.isSafeInteger(n) && n > 0) || end <= start || end - start > 31 * 86400000)
+    throw Error("invalid window");
+  return `WITH bounds AS (SELECT to_timestamp(${start}/1000.0) lo,least(now(),to_timestamp(${end}/1000.0)) hi),
+ sessions AS (SELECT s.*,lo,hi FROM public.petwins_creation_sessions s CROSS JOIN bounds
+ LEFT JOIN public.petwins_analytics_user_flags u ON u.user_id=s.user_id
+ WHERE NOT coalesce(u.is_test,false) AND s.session_id NOT LIKE 'pet-sync:%'
+ AND s.created_at<hi AND (s.created_at>=lo OR EXISTS(SELECT 1 FROM public.petwins_creation_events x WHERE x.session_id=s.session_id AND x.created_at>=lo AND x.created_at<hi))),
+ events AS (SELECT e.*, ${classifySQL} AS reason FROM public.petwins_creation_events e JOIN sessions s USING(session_id)
+ WHERE e.created_at>=s.lo AND e.created_at<s.hi),
+ failures AS (SELECT f.session_id,f.created_at,f.error_code,f.reason,r.upstream,f.device_id,f.user_id FROM events f LEFT JOIN LATERAL
+ (${rendererSQL(true)}) r ON true WHERE f.status='failed')
+ SELECT row_number() over(order by s.created_at,s.session_id) AS seq,
+ CASE WHEN s.user_id IS NOT NULL THEN dense_rank() over(order by s.user_id) END AS subject,
+ to_char(s.hi AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS cutoff,
+ to_char(s.created_at AT TIME ZONE 'Asia/Shanghai','MM-DD HH24:MI') AS started,
+ s.status,s.phase,s.created_at<s.lo AS prior,
+ CASE WHEN EXISTS(SELECT 1 FROM events x WHERE x.session_id=s.session_id AND x.metadata_json->>'skippedForAccountSync'='true')
+ AND NOT EXISTS(SELECT 1 FROM public.petwins_creation_workflow_runs w WHERE w.session_id=s.session_id) THEN 'sync'
+ WHEN EXISTS(SELECT 1 FROM public.petwins_web_creation_origins o WHERE o.session_id=s.session_id) THEN 'web'
+ WHEN s.session_id LIKE 'onboarding:%' THEN 'desktop'
+ WHEN EXISTS(SELECT 1 FROM public.petwins_creation_workflow_runs w WHERE w.session_id=s.session_id) THEN 'workflow'
+ ELSE 'entry' END AS channel,
+ EXISTS(SELECT 1 FROM public.petwins_creation_workflow_runs w JOIN public.petwins_creation_workflow_checkpoints c
+ ON c.run_id=w.run_id AND c.run_revision=w.revision WHERE w.session_id=s.session_id AND c.node_id='publish' AND c.outcome='succeeded' AND c.committed_at<s.hi) AS published,
+ EXISTS(SELECT 1 FROM public.petwins_pets p WHERE p.creation_authority_key='session:'||s.session_id AND p.creator_user_id=s.user_id AND p.created_at<s.hi) AS registered,
+ (SELECT count(*) FROM public.petwins_creation_image_attempts a WHERE a.session_id=s.session_id AND a.settled_at<s.hi AND a.outcome='succeeded') AS images,
+ (SELECT count(*) FROM public.petwins_creation_image_attempts a WHERE a.session_id=s.session_id AND a.started_at<s.hi) AS attempts,
+ (SELECT count(distinct nullif(e.metadata_json#>>'{runtimePreparation,requestId}','')) FROM events e WHERE e.session_id=s.session_id AND e.error_code='runtime_prepare_failed') AS failed_requests,
+ (SELECT count(*) FROM events e WHERE e.session_id=s.session_id AND e.error_code='completion_runtime_timeout'
+ AND nullif(e.metadata_json#>>'{runtimePreparation,requestId}','') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM events p
+ WHERE p.session_id=e.session_id AND p.user_id=e.user_id AND p.device_id=e.device_id
+ AND p.event_type='creation_desktop_preparation_observed' AND p.metadata_json->>'requestId'=e.metadata_json#>>'{runtimePreparation,requestId}')) AS no_receipt,
+ last_ready IS NOT NULL AS ready,ev.other_ready,ev.devices,fail.foreign_failures=0 AND last_ready>last_failure AS after_failure,ev.native_done,ev.local_done,ev.acknowledged,
+ EXISTS(SELECT 1 FROM public.petwins_app_analytics_events a WHERE a.device_id=s.device_id AND a.user_id=s.user_id
+ AND a.event_type='desktop_pet.drag_released' AND a.received_at>coalesce(last_failure,s.created_at) AND a.received_at<s.hi
+ AND a.occurred_at_ms>extract(epoch FROM coalesce(last_failure,s.created_at))*1000 AND a.occurred_at_ms<extract(epoch FROM s.hi)*1000) AS later_drag,
+ (SELECT coalesce(json_agg(distinct e.metadata_json#>>'{clientContext,appVersion}'),'[]'::json)
+ FROM events e WHERE e.session_id=s.session_id AND e.status='failed' AND e.metadata_json#>>'{clientContext,appVersion}' SIMILAR TO '[0-9]+[.][0-9]+[.][0-9]+') versions,
+ (SELECT coalesce(json_agg(distinct e.metadata_json#>>'{clientContext,platform}'),'[]'::json)
+ FROM events e WHERE e.session_id=s.session_id AND e.status='failed' AND e.metadata_json#>>'{clientContext,platform}' IN ('windows','macos')) platforms,
+ fail.errors,fail.linked,fail.unlinked,fail.total
+ FROM sessions s
+ CROSS JOIN LATERAL (SELECT max(created_at) FILTER(WHERE metadata_json#>>'{runtimePreparation,phase}'='ready' AND event_type='creation_completion_runtime_observed' AND device_id=s.device_id AND user_id=s.user_id) last_ready,
+ count(distinct device_id) FILTER(WHERE status='failed' OR event_type='creation_completion_runtime_observed') AS devices,
+ bool_or(metadata_json#>>'{runtimePreparation,phase}'='ready' AND event_type='creation_completion_runtime_observed' AND device_id<>s.device_id AND user_id=s.user_id) AS other_ready,
+ bool_or(event_type='creation_native_job_completed') native_done,bool_or(event_type='creation_local_pet_created') local_done,
+ bool_or(metadata_json->>'stage'='ack_issued') acknowledged FROM events WHERE session_id=s.session_id) ev
+ CROSS JOIN LATERAL (SELECT max(latest) last_failure,coalesce(sum(n),0) total,coalesce(sum(foreign_errors),0) foreign_failures,coalesce(sum(matches),0) linked,coalesce(sum(missing),0) unlinked,
+ coalesce(json_agg(json_build_array(reason,n) order by n desc,reason),'[]'::json) errors
+ FROM (SELECT reason,count(*) n,max(created_at) latest,count(upstream) matches,count(*) filter(where device_id is distinct from s.device_id or user_id is distinct from s.user_id) foreign_errors,
+ count(*)filter(where error_code='runtime_prepare_failed' and upstream is null) missing
+ FROM failures WHERE session_id=s.session_id GROUP BY 1) grouped) fail
+ ORDER BY seq`;
+}
+
+export function summarizeCreation(row) {
+  const { channel, status, published, ready, after_failure, errors } = row;
+  if (channel === "sync" || channel === "entry") return { ...row, outcome: channel };
+  if (!published) return { ...row, outcome: "no-publication" };
+  if (status !== "completed") return { ...row, outcome: "status-conflict" };
+  if (channel !== "desktop") return { ...row, outcome: "published" };
+  if (!ready) return { ...row, outcome: "missing-ready" };
+  if (!errors.length) return { ...row, outcome: "ready" };
+  return { ...row, outcome: after_failure ? "ready-after-error" : "later-failure" };
+}

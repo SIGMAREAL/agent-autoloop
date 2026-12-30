@@ -1,3 +1,6 @@
+import { classifySQL, rendererSQL, reasonNames } from "./diagnostics/creation.mjs";
+import { readFileSync } from "node:fs";
+import { referenceFor } from "./diagnostics/audit.mjs";
 import { execFileSync } from "node:child_process";
 import { queryProductionData } from "./production-data.mjs";
 import { fixes } from "./bug-inbox.mjs";
@@ -12,7 +15,7 @@ const providers = new Map([
 ]);
 
 // Never query by the Feishu operator. A name is a search key, not proof of identity.
-export async function creationEvidence({ petName, at }, reader, query = queryProductionData) {
+export async function creationEvidence({ petName, at }, reader, query = queryProductionData, mechanismFile) {
   const unknown = { state: "unknown" };
   if (
     !reader ||
@@ -29,9 +32,9 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
  )
  SELECT s.user_id AS subject,s.session_id AS sid,
    to_char(f.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS at,
-   f.error_code AS failure,f.duration_ms AS duration,f.metadata_json#>>'{runtimePreparation,phase}' AS phase,
-   EXISTS(SELECT 1 FROM public.petwins_creation_events WHERE session_id=s.session_id AND event_type='creation_local_pet_created' AND created_at<=f.created_at) AS local,
-   (SELECT duration_ms FROM public.petwins_creation_events WHERE session_id=s.session_id AND created_at>f.created_at AND metadata_json#>>'{runtimePreparation,phase}'='ready' ORDER BY created_at LIMIT 1) AS recovered,
+   r.upstream,f.reason,f.error_code AS failure,f.duration_ms AS duration,f.metadata_json#>>'{runtimePreparation,phase}' AS phase,
+   EXISTS(SELECT 1 FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND event_type='creation_local_pet_created' AND created_at<=f.created_at) AS local,
+   (SELECT duration_ms FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND created_at>f.created_at AND metadata_json#>>'{runtimePreparation,phase}'='ready' ORDER BY created_at LIMIT 1) AS recovered,
    login.provider AS login,to_char(login.result_consumed_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI') AS login_at,
    (SELECT string_agg(DISTINCT provider,',' ORDER BY provider) FROM public.petwins_user_identities
        WHERE user_id=s.user_id AND created_at<=s.created_at AND (released_at IS NULL OR released_at>s.created_at)) AS bound,
@@ -43,15 +46,15 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    WHERE device_id=s.device_id AND device_id<>'' AND status='completed' AND completed_at IS NOT NULL
      AND result_consumed_at BETWEEN s.created_at-interval '45 days' AND s.created_at
    ORDER BY result_consumed_at DESC LIMIT 1) login ON true
- LEFT JOIN LATERAL (SELECT * FROM public.petwins_creation_events WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
+ LEFT JOIN LATERAL (SELECT e.*, ${classifySQL} reason FROM public.petwins_creation_events e WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
      AND created_at BETWEEN s.created_at AND least(s.created_at+interval '1 day',to_timestamp(${at}/1000.0)+interval '2 minutes') ORDER BY created_at DESC LIMIT 1) f ON true
+ LEFT JOIN LATERAL (${rendererSQL()}) r ON true
  LEFT JOIN LATERAL (
    SELECT count(*) FILTER (WHERE created_at<=f.created_at AND metadata_json->>'stage'='prepare_received')>0 AS received,
           count(*) FILTER (WHERE created_at<=f.created_at AND metadata_json->>'stage'='ack_issued')>0 AS acknowledged,
           count(*) FILTER (WHERE created_at>f.created_at AND metadata_json->>'stage'='ack_issued')>0 AS later_ack
-   FROM public.petwins_creation_events WHERE session_id=s.session_id AND event_type='creation_desktop_preparation_observed'
-     AND created_at >= (SELECT max(created_at) FROM public.petwins_creation_events WHERE session_id=s.session_id
-         AND event_type='creation_completion_runtime_started' AND created_at<=f.created_at)
+   FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND event_type='creation_desktop_preparation_observed'
+     AND nullif(metadata_json->>'requestId','')=f.metadata_json#>>'{runtimePreparation,requestId}'
  ) stages ON f.metadata_json#>>'{runtimePreparation,phase}'='await_ack'
  LEFT JOIN LATERAL (SELECT platform,app_version,properties_json FROM public.petwins_app_analytics_events WHERE user_id=s.user_id AND device_id=s.device_id
    AND received_at BETWEEN f.created_at-interval '10 minutes' AND f.created_at+interval '10 minutes' AND app_version IS NOT NULL
@@ -76,11 +79,24 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       .filter(Boolean)
       .join("、");
     const login = providers.get(r.login);
+    let replay;
+    if (mechanismFile) {
+      try {
+        const report = JSON.parse(readFileSync(mechanismFile, "utf8"));
+        replay = referenceFor(report, r.upstream, r.ver) ?? referenceFor(report, r.reason, r.ver);
+      } catch {
+        /* An unavailable experiment must not hide the primary incident. */
+      }
+    }
     const timeline = [
       r.at,
       r.local && "本地创建成功",
       r.phase && /^[\w_]{1,50}$/.test(r.phase) && r.phase,
       r.failure,
+      Object.hasOwn(reasonNames, r.upstream)
+        ? "同请求渲染器记录了" + reasonNames[r.upstream]
+        : Object.hasOwn(reasonNames, r.reason) && r.reason !== "other" && reasonNames[r.reason],
+      replay,
       r.duration > 0 && Math.round(r.duration / 1000) + " 秒",
       typeof r.received === "boolean" && (r.received ? "桌面已接收" : "未见桌面接收记录"),
       typeof r.acknowledged === "boolean" && (r.acknowledged ? "桌面已应答" : "未见桌面应答记录"),

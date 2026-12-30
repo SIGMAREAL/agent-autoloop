@@ -363,7 +363,12 @@ if (config.bugGovernance?.confirmation) {
           (env.message.text.includes(petName) ||
             env.attachments.some((a) => a.status === "available" && /^(image|video)\//.test(a.mimeType)))
         ) {
-          device = await creationEvidence({ petName, at: Number(env.source.createdAt) }, reader);
+          device = await creationEvidence(
+            { petName, at: Number(env.source.createdAt) },
+            reader,
+            queryProductionData,
+            g.confirmation.mechanismFile,
+          );
         }
         const reportedVersion =
           appVersion &&
