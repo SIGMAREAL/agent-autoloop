@@ -40,8 +40,8 @@ function decode([person, id, status, events, account, start, end, version = 1], 
   const recovered = new Map(),
     issues = [],
     steps = [];
-  // Flow v2 added nickname editing. Only v3 split the shared controller route.
-  const separateIntake = version >= 3;
+  // Flows v2 and v3 still share the upload route. Only v4 identifies the displayed page.
+  const separateIntake = version >= 4;
   function issue(label, state, time, resumed = false) {
     issues.push({ label, state, time, resumed });
   }
