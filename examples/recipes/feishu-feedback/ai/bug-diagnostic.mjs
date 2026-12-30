@@ -236,15 +236,16 @@ export async function diagnostics(input, read, actions) {
     evidence[0];
   let linked = false;
   if (actions && (input.action || ["creation", "onboarding"].includes(input.scope))) {
-    const ph = await actions(sid, +anchor).catch(() => []);
-    linked = ph.some(
-      ([id, ms, action, trail]) =>
-        id === sid &&
-        (!input.action || action === input.action) &&
-        ms <= anchor &&
-        Math.abs(ms - primary.time) <= 15000 &&
-        /^(?:\d+:[A-Za-z]+>){0,5}\d+:(?:Failed|Error)$/.test(trail),
-    );
+    const ph = await actions(sid, +anchor, owner).catch(() => []);
+    linked =
+      ph.filter(
+        ([id, ms, action, trail]) =>
+          id === sid &&
+          (!input.action || action === input.action) &&
+          ms <= anchor &&
+          Math.abs(ms - primary.time) <= 15000 &&
+          /^(?:\d+:[A-Za-z]+>){0,5}\d+:(?:Failed|Error)$/.test(trail),
+      ).length === 1;
   }
   const conflict = evidence.some(
     (e) =>
