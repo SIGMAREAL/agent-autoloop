@@ -29,6 +29,13 @@ export const draftFields = {
   ),
   severity: z.union([z.literal(1), z.literal(3), z.literal(8)]),
   emergency: z.boolean().optional(),
+  risk: z.enum(["locked_out", "value_at_risk", "recovered", "ordinary"]).optional(),
+  chain: safe.optional(),
+  historicalCause: safe.optional(),
+  historicalCommit: z
+    .string()
+    .regex(/^[a-f0-9]{8,40}$/)
+    .optional(),
   confidence: z.enum(["unknown", "hypothesis", "confirmed"]),
   environment: safe.optional(),
   cause: safe.optional(),
@@ -38,9 +45,9 @@ const schema = z.object(draftFields).strict();
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 // Only a literal identifier in the original report can trigger this bounded lookup.
 // The model has no SQL tool or access to the operator's own account.
-export async function resolveDevice(text, reader, query = queryProductionData) {
+export async function resolveDevice(text, reader, query = queryProductionData, at = Date.now()) {
   const unknown = { state: "unknown" };
-  if (!reader) return unknown;
+  if (!reader || !Number.isSafeInteger(at) || at <= 0 || at > Date.now() + 60000) return unknown;
   const codes = [...text.matchAll(/邀请码[：:\s]*([a-zA-Z0-9]{6,32})(?![a-zA-Z0-9])/g)];
   const users = [...text.matchAll(/(?:用户\s*ID|UID)[：:\s]*([a-z0-9_-]{5,64})(?![a-z0-9_-])/gi)];
   if (codes.length + users.length !== 1) return unknown;
@@ -49,14 +56,25 @@ export async function resolveDevice(text, reader, query = queryProductionData) {
       codes[0][1].toUpperCase() +
       "' LIMIT 2"
     : "SELECT id AS uid FROM public.petwins_users WHERE id::text='" + users[0][1] + "' AND deleted_at IS NULL";
-  const sql = `WITH affected AS (${target})
-  SELECT a.uid::text AS person, e.platform,e.app_version AS version,
+  const period =
+    " BETWEEN to_timestamp(" +
+    at +
+    "/1000.0)-interval '24 hours' AND to_timestamp(" +
+    at +
+    "/1000.0)+interval '2 minutes'";
+  const sql = `WITH affected AS (${target}), activity AS (
+   SELECT user_id,device_id,platform,app_version,properties_json,received_at,event_type
+   FROM public.petwins_app_analytics_events WHERE user_id IN (SELECT uid FROM affected) AND received_at ${period}
+  )
+  SELECT a.uid::text AS person,e.platform,e.app_version AS version,
     e.properties_json #>> '{session,identity,osVersion}' AS os,
-    COALESCE(e.properties_json->>'distribution',e.properties_json #>> '{session,identity,distribution}') AS channel
-  FROM affected a LEFT JOIN public.petwins_app_devices d ON d.user_id=a.uid AND d.last_seen_at>=current_timestamp - interval '14 days'
-  LEFT JOIN LATERAL (SELECT platform,app_version,properties_json FROM public.petwins_app_analytics_events
-    WHERE user_id=a.uid AND device_id=d.device_id AND received_at>=current_timestamp - interval '14 days'
-    AND NULLIF(app_version,'') IS NOT NULL ORDER BY received_at DESC LIMIT 1) e ON true`;
+    COALESCE(e.properties_json->>'distribution',e.properties_json #>> '{session,identity,distribution}') AS channel,
+    (SELECT count(*) FROM activity WHERE user_id=a.uid AND device_id=e.device_id AND event_type='app.process_started') AS starts,
+    (SELECT count(*) FROM activity WHERE user_id=a.uid AND device_id=e.device_id AND event_type='food_bowl.filled') AS feeds,
+    (SELECT count(*) FROM public.petwins_creation_events WHERE user_id=a.uid AND device_id=e.device_id AND status='failed' AND created_at ${period}) AS creations,
+    (SELECT count(*) FROM public.petwins_travel_sessions WHERE user_id=a.uid AND device_id=e.device_id AND return_at_client_ms BETWEEN ${at}-86400000 AND ${at}) AS travel
+  FROM affected a LEFT JOIN LATERAL (SELECT DISTINCT ON (device_id) * FROM activity WHERE user_id=a.uid
+   ORDER BY device_id,received_at DESC LIMIT 2) e ON true`;
   try {
     const { rows, complete } = await query(reader, { sql, limit: 2 });
     if (rows.length > 1 || complete === false) return { state: "ambiguous" };
@@ -65,7 +83,22 @@ export async function resolveDevice(text, reader, query = queryProductionData) {
     const fields = [row.platform, row.os, row.version, row.channel].filter(
       (v) => typeof v === "string" && /^[\w .()+-]{1,42}$/.test(v) && !privateData(v),
     );
-    return { state: "matched", person: digest(["affected", row.person]), environment: fields.join(" · ") };
+    const timeline = [
+      ["启动", row.starts],
+      ["创建失败", row.creations],
+      ["旅行到期", row.travel],
+      ["加粮", row.feeds],
+    ]
+      .filter(([, n]) => Number(n) > 0)
+      .map(([key, n]) => key + " " + Number(n) + " 次")
+      .join("、");
+    return {
+      state: "matched",
+      person: digest(["affected", row.person]),
+      environment: fields.join(" · "),
+      version: /^\d+\.\d+\.\d+$/.test(row.version) ? row.version : undefined,
+      timeline: timeline ? "同设备近 24 小时 · " + timeline : undefined,
+    };
   } catch {
     return { state: "unavailable" };
   }
@@ -108,11 +141,54 @@ export class BugConfirmations {
       if (found.number !== data.issue || !(archived || isBug(found.title) || /^bug（/i.test(found.title)))
         throw Error("invalid_candidate");
     }
-    data.device = evidence?.device ?? (await resolveDevice(row.envelope.message.text, g.confirmation.reader));
+    data.device =
+      evidence?.device ??
+      (await resolveDevice(
+        row.envelope.message.text,
+        g.confirmation.reader,
+        queryProductionData,
+        Number(source.createdAt),
+      ));
     if (data.impact === "待核实") delete data.impact;
     // Similarity and operator forwards do not constitute independent reports.
     const events = archived?.events ?? [];
-    data.priority = urgency({ impact: data.severity, emergency: data.emergency }, events);
+    if (evidence?.signals?.length) data.signals = evidence.signals;
+    const commits = [...(evidence?.history?.patches || []), ...(evidence?.incident?.patches || [])];
+    const patch = commits.find(
+      (p) =>
+        data.historicalCommit &&
+        (p.commit.startsWith(data.historicalCommit) || data.historicalCommit.startsWith(p.commit)),
+    );
+    if (patch && data.historicalCause) {
+      data.historicalCommit = patch.commit;
+      if (evidence.incident?.patches.includes(patch)) data.backendIssue = evidence.incident.number;
+    } else {
+      delete data.historicalCause;
+      delete data.historicalCommit;
+    }
+    if (evidence?.traces?.length)
+      data.traces = evidence.traces.slice(-6).map(({ symbol, commit, backend, calls, definitions }) => ({
+        symbol,
+        commit,
+        backend,
+        calls: calls.map(({ file, line }) => ({ file, line })),
+        definitions: definitions.map(({ file, line }) => ({ file, line })),
+      }));
+    if (
+      data.confidence === "confirmed" &&
+      (!data.chain ||
+        data.device.state !== "matched" ||
+        !evidence?.references?.some((r) => r.ref?.includes("/release/") || r.ref?.startsWith("refs/tags/")))
+    )
+      data.confidence = "hypothesis";
+    // A confirmed service backlog is actionable even if attribution to this individual is unresolved.
+    const sources = (data.signals ?? []).flatMap((s) => s.sources ?? []);
+    if (data.backendIssue && sources.some((s) => s.affected >= 2)) {
+      data.serviceIncident = true;
+      data.emergency = true;
+    }
+    if (data.device.primaryFailure && data.severity === 3) data.severity = 8;
+    data.priority = urgency({ impact: data.severity, emergency: data.emergency, risk: data.risk }, events);
     if (evidence?.references?.length) data.references = evidence.references.slice(-4);
     if (data.confidence !== "unknown" && !data.cause) throw Error("missing_cause");
     if (data.cause && !data.references) throw Error("source_evidence_required");
@@ -229,6 +305,20 @@ export function confirmationView(d, result) {
       "同一设备最近一次完成" + device.login + "登录" + (device.loginAt ? " · " + device.loginAt + "（北京时间）" : ""),
     device.bound && "当时账号绑定 · " + device.bound,
     device.timeline && "遥测 · " + device.timeline,
+    ...new Set(
+      (d.signals ?? [])
+        .flatMap((s) => s.sources ?? [])
+        .filter((s) => s.detail && ["candidate", "cohort"].includes(s.state))
+        .map((s) => (s.state === "candidate" ? "候选线索" : "同期数据，未关联本人") + " · " + s.detail),
+    ),
+    d.historicalCause &&
+      "历史记录" +
+        (d.backendIssue ? " · 后端 #" + d.backendIssue : "") +
+        " · " +
+        d.historicalCommit +
+        " · " +
+        d.historicalCause,
+    d.chain && "代码路径 · " + d.chain,
     d.cause &&
       ({ unknown: "原因待核实", hypothesis: "可能原因", confirmed: "已证实原因" }[d.confidence] || "排查") +
         " · " +
@@ -242,7 +332,17 @@ export function confirmationView(d, result) {
         (d.priority.n
           ? "，近 14 天有效反馈 " + d.priority.n + " 次，系数 ×" + d.priority.multiplier
           : "，未因重复反馈加分") +
-        (d.emergency ? "，紧急事件" : ""),
+        (d.emergency
+          ? d.serviceIncident
+            ? "，当时存在多账号积压，按服务事故提级，个人关联待核实"
+            : "，已证实紧急事件"
+          : d.risk === "locked_out" && d.severity === 8
+            ? "，反复失败且无法继续使用"
+            : d.risk === "value_at_risk"
+              ? "，需立即核对资产或关键权益"
+              : d.risk === "recovered"
+                ? "，后续有恢复线索"
+                : ""),
     d.next && "待核实 · " + d.next,
     ...new Set((d.references || []).map((r) => r.file.split("/").pop() + ":" + r.line + " @ " + r.commit)),
   ].filter(Boolean);

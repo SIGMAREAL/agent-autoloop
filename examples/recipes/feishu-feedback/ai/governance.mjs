@@ -22,15 +22,16 @@ export function rank(events, now) {
 export function urgency(analysis, events = [], now = Date.now(), regression = false) {
   const { n, multiplier } = rank(events, now);
   const score = analysis.impact * multiplier;
-  const priority = analysis.emergency
-    ? "立即止损"
-    : n >= 5 || regression
-      ? "插队评估"
-      : n >= 3 || score >= 8
-        ? "当日排查"
-        : score >= 3
-          ? "本周"
-          : "待排期";
+  const priority =
+    analysis.emergency || (analysis.impact === 8 && analysis.risk === "locked_out")
+      ? "立即止损"
+      : n >= 5 || regression || analysis.risk === "value_at_risk"
+        ? "插队评估"
+        : n >= 3 || score >= 8
+          ? "当日排查"
+          : score >= 3
+            ? "本周"
+            : "待排期";
   return { n, multiplier, score, priority };
 }
 export function priorityLabel(priority) {

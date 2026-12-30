@@ -91,6 +91,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       .join(" · ");
     return {
       state: "candidate",
+      primaryFailure: true,
       person: digest(["affected", r.subject]),
       version: r.ver,
       bound: bound || undefined,
@@ -106,38 +107,8 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
   }
 }
 
-const sourceFile = /^(?:index\.html|(?:src|src-tauri\/src)\/(?:[\w-]+\/)*[\w.-]+\.(?:tsx?|rs|css|vue|js|json))$/;
-// A matching commit is a lead, not proof that the reporter had the fix.
-export function fixEvidence({ source, base }, number) {
-  try {
-    const commit = fixes(source, base, [number]).get(number);
-    if (!commit) return;
-    const files = execFileSync(
-      "git",
-      [
-        "--no-pager",
-        "--no-lazy-fetch",
-        "-C",
-        source,
-        "show",
-        "--format=",
-        "--name-only",
-        commit,
-        "--",
-        "src",
-        "src-tauri/src",
-        "index.html",
-      ],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] },
-    )
-      .split("\n")
-      .filter((f) => sourceFile.test(f))
-      .slice(0, 8);
-    return { commit, files };
-  } catch {
-    return;
-  }
-}
+const sourceFile =
+  /^(?:services\/api\/(?:[\w-]+\/)*[\w.-]+\.go|index\.html|(?:src|src-tauri\/src)\/(?:[\w-]+\/)*[\w.-]+\.(?:tsx?|rs|css|vue|js|json))$/;
 export function inspectSource({ source, base }, { file, line, term }, version) {
   if (file && (!sourceFile.test(file) || !Number.isSafeInteger(line) || line < 1)) throw Error("invalid_source");
   if (
@@ -145,27 +116,12 @@ export function inspectSource({ source, base }, { file, line, term }, version) {
     (!term || (term.length < 3 && !/^\p{Script=Han}{2}$/u.test(term)) || term.length > 100 || /[\x00-\x1F]/.test(term))
   )
     throw Error("invalid_source");
-  if (!/^[\w.-]+$/.test(base)) throw Error("invalid_source");
-  const git = (...args) =>
-    execFileSync("git", ["--no-pager", "--no-lazy-fetch", "-C", source, ...args], {
-      encoding: "utf8",
-      timeout: 12000,
-      stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 4000000,
-    });
-  const refs = ["refs/remotes/origin/" + base];
-  if (/^\d+\.\d+\.\d+$/.test(version)) refs.unshift("refs/remotes/origin/release/" + version, "refs/tags/v" + version);
-  let ref, commit;
-  for (const candidate of refs)
-    try {
-      commit = git("rev-parse", "--verify", candidate + "^{commit}").trim();
-      ref = candidate;
-      break;
-    } catch {}
-  if (!commit) throw Error("source_unavailable");
+  const { git, commit, ref } = baseline({ source, base }, version);
   const output = { ref, commit: commit.slice(0, 12) };
   if (file) {
-    const rows = git("show", commit + ":" + file).split("\n");
+    const rows = git("show", commit + ":" + file)
+      .replace(/\n$/, "")
+      .split("\n");
     if (line > rows.length) throw Error("invalid_source_line");
     output.file = file;
     output.lines = rows
@@ -186,6 +142,7 @@ export function inspectSource({ source, base }, { file, line, term }, version) {
         "--",
         "src",
         "src-tauri/src",
+        "services/api",
         "index.html",
       )
         .split("\n")
@@ -199,4 +156,171 @@ export function inspectSource({ source, base }, { file, line, term }, version) {
     }
   }
   return output;
+}
+
+function baseline({ source, base }, version) {
+  if (!/^[\w.-]+$/.test(base)) throw Error("invalid_source");
+  const git = (...args) =>
+    execFileSync("git", ["--no-pager", "--no-lazy-fetch", "-C", source, ...args], {
+      encoding: "utf8",
+      timeout: 12000,
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 4000000,
+    });
+  const refs = ["refs/remotes/origin/" + base];
+  if (/^\d+\.\d+\.\d+$/.test(version)) refs.unshift("refs/remotes/origin/release/" + version, "refs/tags/v" + version);
+  let ref, commit;
+  for (const candidate of refs)
+    try {
+      commit = git("rev-parse", "--verify", candidate + "^{commit}").trim();
+      ref = candidate;
+      break;
+    } catch {}
+  if (!commit) throw Error("source_unavailable");
+  return { git, commit, ref };
+}
+// After a rebase the tracker may still reference the earlier object. A matching subject alone is not proof.
+function landedCommit(git, sha, head) {
+  const id = git("rev-parse", "--verify", sha + "^{commit}").trim();
+  try {
+    git("merge-base", "--is-ancestor", id, head);
+    return id;
+  } catch (e) {
+    if (e.status !== 1) throw e;
+  }
+  const subject = git("show", "-s", "--format=%s", id).trim();
+  if (subject.length < 5 || subject.length > 250) return;
+  const candidates = git("log", head, "--format=%H", "-F", "--grep=" + subject, "--max-count=4")
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  if (!candidates.length) return;
+  function patch(commit) {
+    const input = git(
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      commit + "^",
+      commit,
+      "--",
+      "src",
+      "src-tauri/src",
+      "services/api",
+      "index.html",
+    );
+    if (!input) return;
+    return execFileSync("git", ["patch-id", "--stable"], { input, encoding: "utf8", timeout: 5000 }).split(" ")[0];
+  }
+  const signature = patch(id);
+  if (signature) return candidates.find((c) => patch(c) === signature);
+}
+// Issue closures often link a commit without an issue trailer. Only show diffs on the trusted branch.
+export function historyEvidence(cfg, issue, comments = []) {
+  const { git, commit } = baseline(cfg);
+  const named = fixes(cfg.source, cfg.base, [issue.number]).get(issue.number);
+  const mentions = [issue.body, ...comments].join("\n").match(/\b[a-f0-9]{8,40}\b/gi) ?? [];
+  const records = new Map();
+  try {
+    const paths = git(
+      "grep",
+      "-ilE",
+      "(issues/|issue[[:space:]]*#?)" + issue.number + "([^0-9]|$)",
+      commit,
+      "--",
+      ":(glob)openspec/**/verification.md",
+    )
+      .split("\n")
+      .filter(Boolean)
+      .slice(0, 4);
+    for (const path of paths) {
+      const doc = path.slice(commit.length + 1);
+      if (!/^openspec\/(?:[\w.-]+\/)+verification\.md$/.test(doc)) continue;
+      const original = git("log", "-1", "--diff-filter=A", "--format=%H", commit, "--", doc).trim();
+      if (original) records.set(original, git("show", path).slice(0, 2100));
+    }
+  } catch {}
+  const patches = new Map();
+  for (const sha of [...new Set([named, ...records.keys(), ...mentions])].filter(Boolean).slice(0, 12)) {
+    try {
+      const id = landedCommit(git, sha, commit);
+      if (!id || patches.has(id)) continue;
+      const files = git("diff", id + "^", id, "--name-only", "--", "src", "src-tauri/src", "services/api", "index.html")
+        .split("\n")
+        .filter((f) => sourceFile.test(f))
+        .slice(0, 8);
+      if (!files.length) continue;
+      const patch = git("diff", "--no-ext-diff", "--no-textconv", "-U1", id + "^", id, "--", ...files).slice(0, 3600);
+      patches.set(id, {
+        commit: id.slice(0, 12),
+        verification: records.get(id),
+        title: git("show", "-s", "--format=%as %s", id).trim().slice(0, 180),
+        files,
+        patch,
+      });
+      if (patches.size === 3) break;
+    } catch {}
+  }
+  return [...patches.values()];
+}
+
+// Return verifiable static call sites. Symbol collisions and dynamic dispatch still require inspection.
+export function traceSymbol(cfg, symbol, version) {
+  if (!/^[A-Za-z_][A-Za-z_0-9]{2,79}$/.test(symbol)) throw Error("invalid_symbol");
+  const { git, commit, ref } = baseline(cfg, version);
+  const out = { symbol, commit: commit.slice(0, 12), ref, definitions: [], calls: [] };
+  const declaration = new RegExp("\\b(?:fn|function|const|let|var|func(?:\\s*\\([^)]*\\))?)\\s+" + symbol + "\\b");
+  const invokes = new RegExp("\\b" + symbol + "\\s*(?:\\?\\.)?(?:<[^;()]*>)?\\s*\\(");
+  let lines;
+  try {
+    lines = git("grep", "-n", "-I", "-w", "-F", "-e", symbol, commit, "--", "src", "src-tauri/src", "services/api");
+  } catch (e) {
+    if (e.status === 1) return out;
+    throw e;
+  }
+  for (const row of lines.split("\n")) {
+    const m = row.slice(commit.length + 1).match(/^([^:]+):(\d+):(.*)$/);
+    if (!m || !sourceFile.test(m[1]) || /(?:\.test\.|\.spec\.|\/__tests__\/)/.test(m[1])) continue;
+    const code = m[3].trim();
+    if (/^(?:\/\/|\*|\/\*)/.test(code)) continue;
+    const bucket = declaration.test(code) ? out.definitions : invokes.test(code) ? out.calls : null;
+    if (bucket && bucket.length < 6) bucket.push({ file: m[1], line: Number(m[2]), code: code.slice(0, 230) });
+  }
+  return out;
+}
+
+export function relatedChanges(cfg, term) {
+  if (!/^[\p{L}\p{N}_. -]{3,65}$/u.test(term) || !term.trim()) throw Error("invalid_history_term");
+  const { git, commit } = baseline(cfg);
+  return git(
+    "log",
+    commit,
+    "-i",
+    "-F",
+    "--grep=" + term,
+    "--max-count=10",
+    "--format=%h %as %s",
+    "--",
+    "src",
+    "src-tauri/src",
+    "services/api",
+  )
+    .split("\n")
+    .filter(Boolean)
+    .map((s) => s.slice(0, 180));
+}
+
+// Use only trusted repository configuration and a time range. No forwarded text goes into this query.
+export async function nearbyIncidents(backend, at, github) {
+  if (!backend || !Number.isSafeInteger(at) || !/^[-\w.]+\/[-\w.]+$/.test(backend.repo)) return [];
+  const day = (d) => new Date(at + d * 86400000).toISOString().slice(0, 10);
+  const { items } = await github("GET", "search/issues", {
+    q: "repo:" + backend.repo + " is:issue created:" + day(-3) + ".." + day(3),
+    per_page: "15",
+  });
+  return items.map(({ number, title, body, state }) => ({
+    number,
+    title,
+    state,
+    body: String(body || "").slice(0, 750),
+  }));
 }

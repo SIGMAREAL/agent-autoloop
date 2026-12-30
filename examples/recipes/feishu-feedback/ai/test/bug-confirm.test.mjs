@@ -259,3 +259,60 @@ test("only verified historical entries can match renamed issues, with unique rep
   assert.equal(d.priority.multiplier, 4);
   assert.equal(inbox.get(id).issueNumber, null);
 });
+test("a verified correlated outage can raise service urgency without assigning the individual or claiming a cause", async (t) => {
+  const { records, tools } = fixture(t);
+  const data = {
+    ...input,
+    severity: 3,
+    historicalCommit: "abcdef123456",
+    historicalCause: "交付任务未启动。",
+    chain: "任务提交后等待交付",
+    confidence: "confirmed",
+    cause: "后台任务未运行可能导致未交付。",
+  };
+  await records.prepare(data, tools, {
+    device: { state: "unknown" },
+    incident: { number: 6, patches: [{ commit: data.historicalCommit }] },
+    references: [{ file: "src/a.ts", line: 3, commit: "123abc" }],
+    signals: [{ scope: "travel", sources: [{ affected: 5, state: "cohort", detail: "多笔逾期" }] }],
+  });
+  const draft = JSON.parse(records.next().draft);
+  assert.equal(draft.priority.priority, "立即止损");
+  assert.equal(draft.confidence, "hypothesis");
+  assert.equal(draft.backendIssue, 6);
+});
+test("a blocked primary flow cannot fall to weekly priority when a later retry works", async (t) => {
+  const { records, tools } = fixture(t);
+  await records.prepare({ ...input, severity: 3, risk: "recovered" }, tools, {
+    device: { state: "candidate", primaryFailure: true },
+  });
+  assert.equal(JSON.parse(records.next().draft).priority.priority, "当日排查");
+});
+test("a historical account report uses the original event window across modules, never today's device", async () => {
+  const at = 1731234567890;
+  const d = await resolveDevice(
+    "UID: old_123456",
+    {},
+    async (_, request) => {
+      if (!request.sql.includes(String(at)) || request.sql.includes("current_timestamp")) throw Error("wrong clock");
+      return {
+        complete: true,
+        rows: [
+          {
+            person: "private-person",
+            platform: "macos",
+            version: "1.2.3",
+            starts: 4,
+            creations: 2,
+            travel: 1,
+            feeds: 1,
+          },
+        ],
+      };
+    },
+    at,
+  );
+  assert.equal(d.version, "1.2.3");
+  assert.match(d.timeline, /启动 4.*创建失败 2.*旅行到期 1.*加粮 1/);
+  assert.doesNotMatch(JSON.stringify(d), /private-person/);
+});
