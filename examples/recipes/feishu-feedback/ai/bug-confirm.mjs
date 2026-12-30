@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { BASIC_CATALOG } from "../../../../plugins/feishu-replies/github-view.mjs";
 import { saveView } from "../../../../plugins/feishu-replies/ui.mjs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { binding, renderReply } from "../../../../plugins/feishu-replies/channel.ts";
 import { privateData } from "./tools.mjs";
-import { digest } from "./governance.mjs";
+import { digest, isBug, priorityLabel, urgency } from "./governance.mjs";
 import { checkTarget } from "./bug-service.mjs";
 import { queryProductionData } from "./production-data.mjs";
 
@@ -26,6 +27,9 @@ export const draftFields = {
     (s) => !/^(?:用户没说|用户未说|用户未说明|未知|不清楚|可继续使用|无法继续使用)[。！]?$/.test(s),
     "请说明具体影响，证据不足时填待核实",
   ),
+  severity: z.union([z.literal(1), z.literal(3), z.literal(8)]),
+  emergency: z.boolean().optional(),
+  confidence: z.enum(["unknown", "hypothesis", "confirmed"]),
   environment: safe.optional(),
   cause: safe.optional(),
   next: safe.optional(),
@@ -92,14 +96,25 @@ export class BugConfirmations {
       throw Error("invalid_confirmation_source");
     if (row.decision === "draft") return row;
     if (row.decision || row.creationState || row.actionPlan.length) throw Error("feedback_already_decided");
-    if (data.issue) {
-      const found = await tools.readIssue({ issueNumber: data.issue });
-      if (found.number !== data.issue || !/^bug[(（:：]/i.test(found.title)) throw Error("invalid_candidate");
-    }
     const g = this.cfg.bugGovernance;
+    let archived;
+    if (data.issue) {
+      if (g.historyFile) {
+        const history = JSON.parse(readFileSync(g.historyFile, "utf8"));
+        if (history.repo !== this.cfg.repo) throw Error("wrong_repository");
+        archived = history.cases.find((c) => c.number === data.issue);
+      }
+      const found = await tools.readIssue({ issueNumber: data.issue });
+      if (found.number !== data.issue || !(archived || isBug(found.title) || /^bug（/i.test(found.title)))
+        throw Error("invalid_candidate");
+    }
     data.device = evidence?.device ?? (await resolveDevice(row.envelope.message.text, g.confirmation.reader));
-    data.impact = inferredImpact(data);
+    if (data.impact === "待核实") delete data.impact;
+    // Similarity and operator forwards do not constitute independent reports.
+    const events = archived?.events ?? [];
+    data.priority = urgency({ impact: data.severity, emergency: data.emergency }, events);
     if (evidence?.references?.length) data.references = evidence.references.slice(-4);
+    if (data.confidence !== "unknown" && !data.cause) throw Error("missing_cause");
     if (data.cause && !data.references) throw Error("source_evidence_required");
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -155,10 +170,6 @@ const form = {
   actions: ["ops_bug_confirm", "ops_bug_cancel"],
 };
 
-function inferredImpact(d) {
-  return d.device.impact || (d.impact === "待核实" ? undefined : d.impact);
-}
-
 export function confirmationView(d, result) {
   const device = d.device;
   const canceled = result?.choice === "cancel" || result?.choice === "expired";
@@ -184,8 +195,9 @@ export function confirmationView(d, result) {
     unavailable: "暂时无法查询",
   }[device.state];
   // Older receipts stored the absence of a statement as an answer.
-  const impact = (result?.impact === "用户没说" ? undefined : result?.impact) || inferredImpact(d);
+  const impact = (result?.impact === "用户没说" ? undefined : result?.impact) || d.impact;
   const layout = [
+    ...(d.priority ? [text("priority", "建议优先级 · " + priorityLabel(d.priority.priority))] : []),
     text("summary", d.summary),
     ...(impact ? [text("effect", "影响 · " + impact)] : []),
     node("line", "Divider"),
@@ -217,7 +229,20 @@ export function confirmationView(d, result) {
       "同一设备最近一次完成" + device.login + "登录" + (device.loginAt ? " · " + device.loginAt + "（北京时间）" : ""),
     device.bound && "当时账号绑定 · " + device.bound,
     device.timeline && "遥测 · " + device.timeline,
-    d.cause && "排查 · " + d.cause,
+    d.cause &&
+      ({ unknown: "原因待核实", hypothesis: "可能原因", confirmed: "已证实原因" }[d.confidence] || "排查") +
+        " · " +
+        d.cause,
+    d.priority &&
+      "优先级依据 · " +
+        { 1: "外观问题", 3: "功能受损", 8: "操作受阻" }[d.severity] +
+        "（" +
+        d.severity +
+        " 分）" +
+        (d.priority.n
+          ? "，近 14 天有效反馈 " + d.priority.n + " 次，系数 ×" + d.priority.multiplier
+          : "，未因重复反馈加分") +
+        (d.emergency ? "，紧急事件" : ""),
     d.next && "待核实 · " + d.next,
     ...new Set((d.references || []).map((r) => r.file.split("/").pop() + ":" + r.line + " @ " + r.commit)),
   ].filter(Boolean);

@@ -9,7 +9,7 @@ import { Inbox } from "../intake.mjs";
 import { FeedbackTools } from "../tools.mjs";
 import { digest } from "../governance.mjs";
 import { loadView, renderA2ui } from "../../../../../plugins/feishu-replies/ui.mjs";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { BugConfirmations, confirmationCard, resolveDevice } from "../bug-confirm.mjs";
 const chat = "oc_example",
   cid = createHash("sha256").update(chat).digest("hex"),
@@ -25,6 +25,8 @@ const input = {
   summary: "打开礼物后屏幕提示未知错误",
   module: "背包",
   impact: "无法打开礼物领取奖励。",
+  severity: 8,
+  confidence: "unknown",
   issue: 41,
 };
 function fixture(t) {
@@ -223,17 +225,37 @@ test("observable consequences appear before confirmation and survive an old unkn
     assert.doesNotMatch(text, /用户没说|还能继续|这一步能完成|"name":"impact"/);
   }
 });
-test("a missing operator answer cannot erase evidence of a blocked step", async (t) => {
+test("new feedback and receipts use the same computed priority and distinguish hypotheses", async (t) => {
   const { inbox, records, tools } = fixture(t);
-  const device = { state: "candidate", impact: "接回中断，用户当时无法在桌面使用新宠物。" };
-  await records.prepare({ ...input, impact: "待核实" }, tools, { device });
-  const draft = JSON.parse(records.next().draft);
-  assert.equal(draft.impact, device.impact);
-  const card = await confirmationCard(
-    { ...draft, impact: undefined },
-    { choice: "confirm", impact: "用户没说" },
-    inbox.dir,
+  const device = { state: "candidate", timeline: "准备超时", impact: "旧版写死的影响" };
+  await records.prepare(
+    { ...input, impact: "无法完成付款", cause: "支付回执可能未送达", confidence: "hypothesis" },
+    tools,
+    { device, references: [{ file: "src/ui.ts", line: 3, commit: "abcd" }] },
   );
-  assert.match(JSON.stringify(card), /影响 · 接回中断/);
-  assert.doesNotMatch(JSON.stringify(card), /用户没说/);
+  const draft = JSON.parse(records.next().draft);
+  assert.equal(draft.impact, "无法完成付款");
+  for (const answer of [undefined, { choice: "confirm", impact: "用户没说" }]) {
+    const c = JSON.stringify(await confirmationCard(draft, answer, inbox.dir));
+    assert.match(c, /🟡 当日排查/);
+    assert.match(c, /可能原因/);
+    assert.match(c, /无法完成付款/);
+    assert.doesNotMatch(c, /用户没说|旧版写死/);
+  }
+});
+
+test("only verified historical entries can match renamed issues, with unique repeat counts and no new vote", async (t) => {
+  const { inbox } = fixture(t);
+  const historyFile = join(inbox.dir, "archive.json");
+  const events = ["a", "a", "b", "c"].map((person) => ({ person, at: Date.now(), kind: "report" }));
+  writeFileSync(historyFile, JSON.stringify({ repo: cfg.repo, cases: [{ number: 41, events }] }));
+  const records = new BugConfirmations(inbox, { ...cfg, bugGovernance: { ...cfg.bugGovernance, historyFile } });
+  const tools = { readIssue: async ({ issueNumber }) => ({ number: issueNumber, title: "启动时退出" }) };
+  await assert.rejects(records.prepare({ ...input, issue: 42 }, tools), /invalid_candidate/);
+  await records.prepare({ ...input, severity: 1 }, tools);
+  const d = JSON.parse(records.next().draft);
+  assert.equal(d.priority.n, 3);
+  assert.equal(d.priority.priority, "当日排查");
+  assert.equal(d.priority.multiplier, 4);
+  assert.equal(inbox.get(id).issueNumber, null);
 });

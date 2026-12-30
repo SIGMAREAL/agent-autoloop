@@ -27,6 +27,7 @@ test("only unique corroborated creation history is a candidate and identities ne
   assert.ok(!JSON.stringify(r).includes("account-123") && !JSON.stringify(r).includes("session-123"));
   assert.match(r.environment, /0\.1\.123/);
   assert.match(r.timeline, /await_ack/);
+  assert.equal(r.impact, undefined);
   assert.match(r.timeline, /未见桌面接收记录.*未见桌面应答记录.*后续已应答/);
   const partial = await creationEvidence(input, {}, async () => ({
     rows: [{ ...record, received: true, acknowledged: null, later_ack: null }],
@@ -57,15 +58,8 @@ test("a consumed sign-in and an account binding are separate facts", async () =>
   assert.equal(only.bound, "微信、手机号");
 });
 
-test("a failed desktop handoff blocks the new pet even if the desktop later recovers", async () => {
-  const read = async (fields) =>
-    (
-      await creationEvidence({ petName: "团子", at: Date.now() }, {}, async () => ({
-        rows: [{ ...record, ...fields }],
-      }))
-    ).impact;
-  assert.match(await read({}), /接回.*当时无法.*新宠物.*后续.*就绪/);
-  assert.doesNotMatch(await read({ recovered: null }), /就绪|整个应用/);
-  assert.equal(await read({ phase: "capture" }), undefined);
-  assert.equal(await read({ failure: "other_failure" }), undefined);
+test("two-character Chinese controls can be looked up without broad one-character searches", () => {
+  assert.throws(() => inspectSource({ source: "/missing", base: "master" }, { term: "生日" }), /source_unavailable/);
+  assert.throws(() => inspectSource({ source: "/missing", base: "master" }, { term: "图" }), /invalid_source/);
+  assert.throws(() => inspectSource({ source: "/missing", base: "master" }, { term: "id" }), /invalid_source/);
 });

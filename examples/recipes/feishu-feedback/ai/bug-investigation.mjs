@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { queryProductionData } from "./production-data.mjs";
+import { fixes } from "./bug-inbox.mjs";
 import { digest } from "./governance.mjs";
 
 const providers = new Map([
@@ -92,10 +93,6 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       state: "candidate",
       person: digest(["affected", r.subject]),
       version: r.ver,
-      impact:
-        r.local && r.failure === "completion_runtime_timeout" && r.phase === "await_ack"
-          ? "接回中断，用户当时无法在桌面上与新宠物互动。" + (r.recovered > 0 ? "后续记录显示桌宠已就绪。" : "")
-          : undefined,
       bound: bound || undefined,
       login,
       loginAt: login ? r.login_at : undefined,
@@ -110,9 +107,43 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
 }
 
 const sourceFile = /^(?:index\.html|(?:src|src-tauri\/src)\/(?:[\w-]+\/)*[\w.-]+\.(?:tsx?|rs|css|vue|js|json))$/;
+// A matching commit is a lead, not proof that the reporter had the fix.
+export function fixEvidence({ source, base }, number) {
+  try {
+    const commit = fixes(source, base, [number]).get(number);
+    if (!commit) return;
+    const files = execFileSync(
+      "git",
+      [
+        "--no-pager",
+        "--no-lazy-fetch",
+        "-C",
+        source,
+        "show",
+        "--format=",
+        "--name-only",
+        commit,
+        "--",
+        "src",
+        "src-tauri/src",
+        "index.html",
+      ],
+      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] },
+    )
+      .split("\n")
+      .filter((f) => sourceFile.test(f))
+      .slice(0, 8);
+    return { commit, files };
+  } catch {
+    return;
+  }
+}
 export function inspectSource({ source, base }, { file, line, term }, version) {
   if (file && (!sourceFile.test(file) || !Number.isSafeInteger(line) || line < 1)) throw Error("invalid_source");
-  if (!file && (!term || term.length < 3 || term.length > 100 || /[\x00-\x1F]/.test(term)))
+  if (
+    !file &&
+    (!term || (term.length < 3 && !/^\p{Script=Han}{2}$/u.test(term)) || term.length > 100 || /[\x00-\x1F]/.test(term))
+  )
     throw Error("invalid_source");
   if (!/^[\w.-]+$/.test(base)) throw Error("invalid_source");
   const git = (...args) =>
