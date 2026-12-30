@@ -128,7 +128,7 @@ test("signup order and cross-code distinct counts are shared by the agent and vi
   const rendered = JSON.stringify(card);
   assert.match(rendered, /跨邀请码.*去重/);
   assert.match(rendered, /本群保存 3 组/);
-  assert.match(rendered, /去重注册.*2 人/);
+  assert.match(rendered, /2 人在注册时填码/);
   assert.ok(rendered.indexOf("甲校猫协") < rendered.indexOf("乙校"));
 });
 
@@ -145,7 +145,24 @@ test("verified signups and missing audit evidence stay distinct in the group car
   const payload = await renderReply({ ...report.uiCards[0], kind: "notice", state: "closed", rule: "ops" }, "ops", dir);
   const content = JSON.stringify(payload);
   assert.doesNotMatch(content, /1 秒|估计|估算|注册约/);
-  assert.match(content, /去重注册 1 人/);
+  assert.match(content, /1 人在注册时填码/);
   assert.match(content, /待核验/);
   assert.match(content, /待核验[^0-9]*1 人/);
+});
+
+test("the Feishu card explains who entered the code when, without treating a guest use as a person", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "invite-plain-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const totals = { uses: 8, accounts: 7, signups: 6, guest_uses: 1, at_creation: 1, creation_only: 1 };
+  const report = invitationReport(dir, labels, {
+    at,
+    totals,
+    invitations: [{ ...totals, code: "ABCD1234", found: true }],
+    details: [],
+  });
+  const card = await renderReply({ ...report.uiCards[0], kind: "notice", state: "closed", rule: "ops" }, "ops", dir);
+  const rendered = JSON.stringify(card);
+  assert.match(rendered, /7 个已注册账号.*6 人在注册时填码.*另 1 人只在创建宠物时填码/);
+  assert.match(rendered, /1 次是访客用码/);
+  assert.doesNotMatch(rendered, /去重注册|授权回调|合并后的账号/);
 });
