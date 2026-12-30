@@ -26,14 +26,22 @@ const result = await audit({
   driver,
   scratch,
 });
-writeFileSync(join(evidence, "creation.json"), JSON.stringify({ revision, versions, ...result }, null, 2), {
-  flag: "wx",
-  mode: 0o600,
-});
-writeFileSync(join(evidence, "mechanisms.json"), JSON.stringify({ revision, versions, trials: result.trials }), {
-  flag: "wx",
-  mode: 0o600,
-});
+writeFileSync(
+  join(evidence, "creation.json"),
+  JSON.stringify({ revision, source: driver.source, versions, ...result }, null, 2),
+  {
+    flag: "wx",
+    mode: 0o600,
+  },
+);
+writeFileSync(
+  join(evidence, "mechanisms.json"),
+  JSON.stringify({ revision, source: driver.source, versions, trials: result.trials }),
+  {
+    flag: "wx",
+    mode: 0o600,
+  },
+);
 console.log(
   result.cutoff,
   result.sessions.length,

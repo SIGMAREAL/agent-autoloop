@@ -43,7 +43,13 @@ function clock() {
 export async function desktopDriver(root, version) {
   if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw Error("invalid desktop version");
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 5000 });
-  const revision = git("rev-parse", version ? "refs/tags/v" + version + "^{commit}" : "HEAD").trim();
+  const tag = "refs/tags/v" + version;
+  const source = !version
+    ? "HEAD"
+    : git("for-each-ref", "--format=%(refname)", tag).trim() === tag
+      ? tag
+      : "refs/remotes/origin/release/" + version;
+  const revision = git("rev-parse", "--verify", source + "^{commit}").trim();
   if (!/^[0-9a-f]{40}$/.test(revision)) throw Error("missing revision");
   const require = createRequire(join(root, "package.json"));
   const { outputFiles } = await require("esbuild").build({
@@ -152,7 +158,7 @@ export async function desktopDriver(root, version) {
     await timer.drain(() => result !== undefined);
     return has("renderer") && !evidence ? null : result;
   };
-  return Object.assign(execute, { revision, version });
+  return Object.assign(execute, { revision, version, source });
 }
 
 // Match the observed phase as well as the outcome. An equivalent failure need not have the same origin.

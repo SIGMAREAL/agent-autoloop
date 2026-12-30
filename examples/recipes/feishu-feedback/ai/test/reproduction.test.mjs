@@ -197,3 +197,19 @@ test("historical playback checks the same visible failure and the same geometry 
   );
   assert.equal(missing.state, "unavailable");
 });
+
+// A published pet can still carry stale progress. Retries must not inflate the completed view count.
+test("reports a stale projection only against a complete set of successful distinct views", () => {
+  const row = {
+    channel: "web",
+    published: true,
+    status: "completed",
+    errors: [],
+    expected_views: 11,
+    reported_views: 8,
+    successful_views: 11,
+  };
+  assert.equal(summarizeCreation(row).outcome, "status-conflict");
+  assert.equal(summarizeCreation({ ...row, successful_views: 10 }).outcome, "published");
+  assert.equal(summarizeCreation({ ...row, reported_views: 11 }).outcome, "published");
+});

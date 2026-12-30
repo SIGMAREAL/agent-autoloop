@@ -76,6 +76,9 @@ export function creationQuery(start, end) {
  to_char(s.hi AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS cutoff,
  to_char(s.created_at AT TIME ZONE 'Asia/Shanghai','MM-DD HH24:MI') AS started,
  s.status,s.phase,s.created_at<s.lo AS prior,
+ s.image_total AS expected_views,s.image_completed AS reported_views,s.image_running AS running_views,
+ (SELECT count(distinct t.view_key) FROM public.petwins_creation_image_tasks t
+ WHERE t.session_id=s.session_id AND t.status IN ('succeeded','completed') AND t.completed_at<s.hi) AS successful_views,
  CASE WHEN EXISTS(SELECT 1 FROM events x WHERE x.session_id=s.session_id AND x.metadata_json->>'skippedForAccountSync'='true')
  AND NOT EXISTS(SELECT 1 FROM public.petwins_creation_workflow_runs w WHERE w.session_id=s.session_id) THEN 'sync'
  WHEN EXISTS(SELECT 1 FROM public.petwins_web_creation_origins o WHERE o.session_id=s.session_id) THEN 'web'
@@ -119,7 +122,11 @@ export function summarizeCreation(row) {
   const { channel, status, published, ready, after_failure, errors } = row;
   if (channel === "sync" || channel === "entry") return { ...row, outcome: channel };
   if (!published) return { ...row, outcome: "no-publication" };
-  if (status !== "completed") return { ...row, outcome: "status-conflict" };
+  const stale =
+    row.expected_views > 0 &&
+    row.successful_views === row.expected_views &&
+    (row.reported_views < row.expected_views || row.running_views > 0);
+  if (status !== "completed" || stale) return { ...row, outcome: "status-conflict" };
   if (channel !== "desktop") return { ...row, outcome: "published" };
   if (!ready) return { ...row, outcome: "missing-ready" };
   if (!errors.length) return { ...row, outcome: "ready" };
