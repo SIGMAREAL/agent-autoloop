@@ -92,6 +92,10 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       state: "candidate",
       person: digest(["affected", r.subject]),
       version: r.ver,
+      impact:
+        r.local && r.failure === "completion_runtime_timeout" && r.phase === "await_ack"
+          ? "接回中断，用户当时无法在桌面上与新宠物互动。" + (r.recovered > 0 ? "后续记录显示桌宠已就绪。" : "")
+          : undefined,
       bound: bound || undefined,
       login,
       loginAt: login ? r.login_at : undefined,

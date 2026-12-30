@@ -339,7 +339,7 @@ if (config.bugGovernance?.confirmation) {
   );
   register(
     "prepare_bug",
-    "Prepare a redacted confirmation. Include a short title, summary of observable facts, module, a cause distinguishing evidence from inference and the next missing check (next). Supply a verified similar bug number as issue. Only include explicit impact and user-provided environment. Never include names, codes or identifiers.",
+    "Prepare a redacted confirmation. Include a short title, summary of observable facts, module, a cause distinguishing evidence from inference and the next missing check (next). Supply a verified similar bug number as issue. Infer impact from the task, screenshot, telemetry and code. State the specific consequence at the time even if the user did not spell it out. Use 待核实 only if no consequence can be determined. Only include user-provided environment. Never include names, codes or identifiers.",
     draftFields,
     async (args) => {
       currentBug(args.deliveryId);

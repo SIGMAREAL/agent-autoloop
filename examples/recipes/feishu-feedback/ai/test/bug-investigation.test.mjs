@@ -56,3 +56,16 @@ test("a consumed sign-in and an account binding are separate facts", async () =>
   assert.equal(only.login, undefined);
   assert.equal(only.bound, "微信、手机号");
 });
+
+test("a failed desktop handoff blocks the new pet even if the desktop later recovers", async () => {
+  const read = async (fields) =>
+    (
+      await creationEvidence({ petName: "团子", at: Date.now() }, {}, async () => ({
+        rows: [{ ...record, ...fields }],
+      }))
+    ).impact;
+  assert.match(await read({}), /接回.*当时无法.*新宠物.*后续.*就绪/);
+  assert.doesNotMatch(await read({ recovered: null }), /就绪|整个应用/);
+  assert.equal(await read({ phase: "capture" }), undefined);
+  assert.equal(await read({ failure: "other_failure" }), undefined);
+});

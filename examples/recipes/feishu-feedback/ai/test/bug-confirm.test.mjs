@@ -24,6 +24,7 @@ const input = {
   title: "背包打开礼物失败",
   summary: "打开礼物后屏幕提示未知错误",
   module: "背包",
+  impact: "无法打开礼物领取奖励。",
   issue: 41,
 };
 function fixture(t) {
@@ -107,7 +108,7 @@ test("the native form binds the current app, actor and message and stores one op
   const config = { appId: "cli_app", dedicatedGroups: [{ chatId: chat }] };
   const c = { ...cfg, bugGovernance: { ...cfg.bugGovernance, confirmation: { transport: "form", preview: true } } };
   const flow = new BugConfirmations(inbox, c);
-  await flow.prepare(input, tools);
+  await flow.prepare({ ...input, impact: "待核实" }, tools);
   const card = await confirmationCard(JSON.parse(flow.next().draft), undefined, inbox.dir);
   assert.equal(card.body.elements.at(-1).tag, "form");
   records.sent(id, "om_live");
@@ -131,7 +132,7 @@ test("the native form binds the current app, actor and message and stores one op
   const result = JSON.parse(records.next().outcome);
   assert.equal(result.note, "另一个入口");
   assert.equal(result.relation, "不同问题");
-  assert.equal(result.impact, "无法继续使用");
+  assert.equal(result.impact, "当时无法完成这一步");
 });
 test("operators see only native form controls, never a reaction fallback", async (t) => {
   const { inbox } = fixture(t);
@@ -208,4 +209,31 @@ test("an operator receives a bound A2UI form with verified sign-in evidence, no 
   };
   components.find((x) => x.action?.event).action.event.name = "other_action";
   await assert.rejects(renderA2ui(view, { form }), /unsupported_a2ui_action/);
+});
+
+test("observable consequences appear before confirmation and survive an old unknown answer", async (t) => {
+  const { inbox, records, tools } = fixture(t);
+  await assert.rejects(records.prepare({ ...input, impact: "用户没说" }, tools));
+  await records.prepare(input, tools);
+  const draft = JSON.parse(records.next().draft);
+  for (const answer of [null, { choice: "confirm", impact: "用户没说" }]) {
+    const card = await confirmationCard(draft, answer, inbox.dir);
+    const text = JSON.stringify(card);
+    assert.match(text, /影响 · 无法打开礼物领取奖励/);
+    assert.doesNotMatch(text, /用户没说|还能继续|这一步能完成|"name":"impact"/);
+  }
+});
+test("a missing operator answer cannot erase evidence of a blocked step", async (t) => {
+  const { inbox, records, tools } = fixture(t);
+  const device = { state: "candidate", impact: "接回中断，用户当时无法在桌面使用新宠物。" };
+  await records.prepare({ ...input, impact: "待核实" }, tools, { device });
+  const draft = JSON.parse(records.next().draft);
+  assert.equal(draft.impact, device.impact);
+  const card = await confirmationCard(
+    { ...draft, impact: undefined },
+    { choice: "confirm", impact: "用户没说" },
+    inbox.dir,
+  );
+  assert.match(JSON.stringify(card), /影响 · 接回中断/);
+  assert.doesNotMatch(JSON.stringify(card), /用户没说/);
 });

@@ -22,7 +22,10 @@ export const draftFields = {
   summary: safe,
   module: safe,
   issue: z.number().int().positive().optional(),
-  impact: z.enum(["可继续使用", "无法继续使用"]).optional(),
+  impact: safe.refine(
+    (s) => !/^(?:用户没说|用户未说|用户未说明|未知|不清楚|可继续使用|无法继续使用)[。！]?$/.test(s),
+    "请说明具体影响，证据不足时填待核实",
+  ),
   environment: safe.optional(),
   cause: safe.optional(),
   next: safe.optional(),
@@ -95,6 +98,7 @@ export class BugConfirmations {
     }
     const g = this.cfg.bugGovernance;
     data.device = evidence?.device ?? (await resolveDevice(row.envelope.message.text, g.confirmation.reader));
+    data.impact = inferredImpact(data);
     if (evidence?.references?.length) data.references = evidence.references.slice(-4);
     if (data.cause && !data.references) throw Error("source_evidence_required");
     this.db.exec("BEGIN IMMEDIATE");
@@ -137,7 +141,7 @@ export class BugConfirmations {
       choice,
       note,
       relation: { same: "同一次反馈", new: "另一位用户也遇到", different: "不同问题" }[info.relation],
-      impact: { yes: "可继续使用", no: "无法继续使用", unknown: "用户没说" }[info.impact],
+      impact: { yes: "当时仍能完成这一步", no: "当时无法完成这一步" }[info.impact],
     });
     return Boolean(
       this.db.prepare("UPDATE bug_drafts SET outcome=?,poll=0 WHERE id=? AND outcome IS NULL").run(outcome, r.id)
@@ -150,6 +154,10 @@ const form = {
   fields: ["impact", "relation", "note"],
   actions: ["ops_bug_confirm", "ops_bug_cancel"],
 };
+
+function inferredImpact(d) {
+  return d.device.impact || (d.impact === "待核实" ? undefined : d.impact);
+}
 
 export function confirmationView(d, result) {
   const device = d.device;
@@ -175,8 +183,11 @@ export function confirmationView(d, result) {
     matched: "已关联账号",
     unavailable: "暂时无法查询",
   }[device.state];
+  // Older receipts stored the absence of a statement as an answer.
+  const impact = (result?.impact === "用户没说" ? undefined : result?.impact) || inferredImpact(d);
   const layout = [
     text("summary", d.summary),
+    ...(impact ? [text("effect", "影响 · " + impact)] : []),
     node("line", "Divider"),
     node("overview", "Row", {
       children: [
@@ -199,8 +210,6 @@ export function confirmationView(d, result) {
     }),
   );
   if (d.environment && env) layout.push(text("reported", "用户提供 · " + d.environment));
-  const impact = result?.impact || d.impact;
-  if (impact) layout.push(text("effect", "影响 · " + impact));
   if (result?.note) layout.push(text("correction", "补充 · " + result.note));
   const details = [
     device.state === "candidate" && source + "，根据宠物名、时间和失败阶段关联。截图本身未标明账号。",
@@ -235,8 +244,7 @@ export function confirmationView(d, result) {
         }),
       );
     };
-    if (!impact)
-      field("impact", "ChoicePicker", "还能继续操作吗？（选填）", { yes: "可以", no: "不行", unknown: "用户没说" });
+    if (!impact) field("impact", "ChoicePicker", "当时这一步能完成吗？（选填）", { yes: "能完成", no: "无法完成" });
     if (d.issue)
       field("relation", "ChoicePicker", "与已有工单的关系（选填）", {
         same: "同一次反馈",
