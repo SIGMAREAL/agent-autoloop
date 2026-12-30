@@ -71,6 +71,16 @@ export async function desktopDriver(root, version) {
             if (!file.startsWith("src/")) throw Error("unexpected replay dependency");
             return { contents: git("show", revision + ":" + file), loader: "ts" };
           });
+          build.onResolve({ filter: /product-analytics\/index\.js$/ }, () => ({
+            path: join(root, "src/app-modules/product-analytics/diagnosticOperations.ts"),
+          }));
+          build.onResolve({ filter: /^\.\/(client|events)\.js$/ }, (args) =>
+            args.importer.endsWith("diagnosticOperations.ts") ? { path: "analytics", namespace: "sink" } : null,
+          );
+          build.onLoad({ filter: /.*/, namespace: "sink" }, () => ({
+            contents:
+              "export function recordProductAnalyticsEvent(){};export function createProductAnalyticsEvent(event){return event}",
+          }));
           build.onResolve({ filter: /product-analytics\/onboarding\/journey\.js$/ }, () => ({
             path: "journey",
             namespace: "offline",
@@ -82,7 +92,7 @@ export async function desktopDriver(root, version) {
       },
     ],
   });
-  const execute = async (active) => {
+  const execute = async (active, capture) => {
     const timer = clock(),
       module = { exports: {} };
     runInNewContext(outputFiles[0].text, { module, ...timer.ports });
@@ -108,12 +118,14 @@ export async function desktopDriver(root, version) {
         if (has("window")) throw Error("stage");
       },
       invoke: async (command, { action, failureContext, event }) => {
+        if (action === "begin" && has("begin")) throw Error("begin");
         if (action === "fail") {
           failed = failureContext.requestId === requestId;
           return { ...failureContext, handled: failed };
         }
         if (command === "app_creation_report_event")
           evidence = event.metadata.requestId === requestId && event.errorCode === "renderer_startup_failed";
+        if (command === "onboarding_prepare_desktop_for_adoption" && has("prepare_desktop")) throw Error("prepare");
         if (command === "onboarding_prepare_desktop_for_adoption") return { success: true, position: { x: 0, y: 0 } };
         return { requestId, progressReady: true, failed, ready: action === "capture" || action === "validate" };
       },
@@ -122,6 +134,7 @@ export async function desktopDriver(root, version) {
           sent = true;
           return;
         }
+        if (has("failed-status")) failed = true;
         if (has("renderer")) {
           void module.exports.reportPreparedRuntimeStartupFailure(ports.invoke, "HTTP response ended early", {
             requestId,
@@ -143,6 +156,7 @@ export async function desktopDriver(root, version) {
           signal: new AbortController().signal,
           onDiagnostic: (d) => {
             phase = d.phase;
+            capture?.(d);
           },
         },
         ports,
@@ -158,7 +172,12 @@ export async function desktopDriver(root, version) {
     await timer.drain(() => result !== undefined);
     return has("renderer") && !evidence ? null : result;
   };
-  return Object.assign(execute, { revision, version, source });
+  return Object.assign(execute, {
+    revision,
+    version,
+    source,
+    readRelease: (file) => git("show", revision + ":" + file),
+  });
 }
 
 // Match the observed phase as well as the outcome. An equivalent failure need not have the same origin.

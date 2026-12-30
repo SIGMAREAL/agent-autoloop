@@ -1,4 +1,5 @@
 // Join only bounded, structured signals. No raw diagnostic identifiers leave this reader.
+import { replayDesktop } from "./diagnostics/desktop.mjs";
 import { observation, playback, taskEvidence } from "./bug-chain.mjs";
 import { createHash } from "node:crypto";
 
@@ -148,7 +149,7 @@ function queryPlan({ text = "", platform, appVersion, at, scope }) {
 ${target})`
  }
  SELECT s.sid, s.emitter, s.version, s.platform,s.user_id::text AS owner,s.device_id AS device,
- ${anonymous ? at : "t.anchor"} AS anchor,s.snapshot->'recentFaults' AS faults,
+ ${anonymous ? at : "t.anchor"} AS anchor,s.snapshot->'recentFaults' AS faults,s.snapshot->'telemetryIntegrity' AS integrity,
  s.snapshot->>'lastWebContentTerminationAtMs' AS terminated,
  s.snapshot->>'lastSeenAtMs' AS seen, s.panic, s.reported, ${late} AS late
  FROM stream s ${anonymous ? "" : "JOIN target t ON t.user_id=s.user_id AND t.device=s.device_id AND (t.sid=s.sid OR t.sid=s.emitter)"}
@@ -205,11 +206,16 @@ export async function diagnostics(input, read, actions) {
     )
   )
     return;
+  const diagnosis =
+    plan.exact &&
+    rows.every((r) => r.emitter === sid && r.version === rows[0].version && r.platform === rows[0].platform)
+      ? await replayDesktop(rows, +anchor)
+      : undefined;
   const faults = new Map();
   let recoveredFrame = 0;
   if (task) faults.set("task", { ...task, time: +anchor, job: true });
   for (const r of rows) {
-    const items = Array.isArray(r.faults) ? r.faults.slice(-6) : [];
+    const items = Array.isArray(r.faults) ? r.faults.slice(-10) : [];
     if (input.scope === "travel" && Number(r.late) === 1)
       faults.set("late", {
         level: "boundary",
@@ -228,7 +234,16 @@ export async function diagnostics(input, read, actions) {
   }
   for (const [key, value] of faults)
     if (value.render && key.includes("render:incompleteFrame") && value.time <= recoveredFrame) faults.delete(key);
-  if (!faults.size) return;
+  if (!faults.size)
+    return diagnosis
+      ? {
+          state: "linked",
+          count: 1,
+          level: "boundary",
+          diagnosis,
+          detail: diagnosis.detail + "，仅限该操作，未证明反馈根因",
+        }
+      : undefined;
   const evidence = [...faults.values()].sort((a, b) => b.time - a.time);
   const primary =
     evidence.find((e) => e.postCommit && e.level === "direct") ??
@@ -262,6 +277,7 @@ export async function diagnostics(input, read, actions) {
     !conflict;
   return {
     state: plan.exact && !recovered ? "linked" : "candidate",
+    ...(diagnosis ? { diagnosis } : {}),
     count: faults.size,
     level: direct ? "direct" : "boundary",
     detail:

@@ -1,3 +1,6 @@
+import { projectAttempt } from "./desktop.mjs";
+import { replayCheckpoints } from "./checkpoints.mjs";
+import { attribute, verifiedRules } from "./incident.mjs";
 import { creationQuery, summarizeCreation, reasonNames } from "./creation.mjs";
 import { verifyMechanisms } from "./probes.mjs";
 
@@ -6,14 +9,19 @@ export async function audit({ start, end, query, driver, scratch }) {
   if (complete !== true || !Array.isArray(rows)) throw Error("incomplete scan, narrow the time window");
   const covered = (row) => !driver?.version || (row.versions?.length === 1 && row.versions[0] === driver.version);
   const trials = await verifyMechanisms(rows.filter(covered), driver, scratch);
-  const sessions = rows.map((raw) => {
-    const row = summarizeCreation(raw);
+  const release = verifiedRules(driver);
+  const cache = new Map();
+  const sessions = [];
+  for (const raw of rows) {
+    const row = summarizeCreation({ ...raw, facts: (raw.facts ?? []).map(projectAttempt) });
     const mechanisms = covered(row)
       ? row.errors.map(([key]) => key).filter((key) => trials[key]?.state === "isolated")
       : [];
-    const verification = mechanisms.length ? "mechanism-only" : "insufficient";
-    return { ...row, mechanisms, verification };
-  });
+    const diagnosis = attribute(row, release);
+    const verification = diagnosis.level === "L4" ? "confirmed" : mechanisms.length ? "mechanism-only" : "insufficient";
+    const checkpoints = await replayCheckpoints(row.facts, driver, cache);
+    sessions.push({ ...row, mechanisms, verification, checkpoints, diagnosis });
+  }
   return { start, end, cutoff: rows[0]?.cutoff, sessions, trials };
 }
 
