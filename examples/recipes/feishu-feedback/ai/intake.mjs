@@ -224,6 +224,9 @@ export class Inbox {
       source: {
         messageId: String(e.source.messageId || "").slice(0, 500),
         conversationId: e.source.conversationId,
+        ...(isId(e.source.reporterKey)
+          ? { reporterKey: e.source.reporterKey, parentId: String(e.source.parentId || "").slice(0, 500) }
+          : {}),
         rootId: String(e.source.rootId || "").slice(0, 500),
         threadId: String(e.source.threadId || "").slice(0, 500),
         createdAt: String(e.source.createdAt || "").slice(0, 100),
@@ -249,6 +252,34 @@ export class Inbox {
       throw error;
     }
     return { accepted: true, deliveryId: e.deliveryId };
+  }
+  relatedReports({ source, deliveryId }) {
+    const at = Number(source.createdAt);
+    if (!isId(source.reporterKey) || !Number.isSafeInteger(at) || at <= 0) return [];
+    // A nearby message is only a lead. Only a direct reply can reference an older report.
+    const rows = this.db.prepare(`WITH items AS (
+      SELECT id, issue, envelope, json_extract(envelope,'$.source.messageId') AS mid,
+      CAST(json_extract(envelope,'$.source.createdAt') AS INTEGER) AS ts
+      FROM feedback WHERE id<>? AND json_extract(envelope,'$.source.conversationId')=?
+        AND json_extract(envelope,'$.source.reporterKey')=?
+    ) SELECT id,issue,envelope,mid=? AS direct FROM items
+      WHERE ts>0 AND ts<=? AND (mid=? OR ts>=?) ORDER BY direct DESC,ts DESC LIMIT 4`);
+    const parent = source.parentId || source.rootId || null;
+    return rows
+      .all(deliveryId, source.conversationId, source.reporterKey, parent, at, parent, at - 600000)
+      .flatMap(({ id, issue, envelope, direct }) => {
+        const e = JSON.parse(envelope);
+        if (statusRequest(e)) return [];
+        return [
+          {
+            deliveryId: id,
+            relation: direct ? "reply" : "recent",
+            createdAt: e.source.createdAt,
+            issue,
+            media: e.attachments.map((a) => a.mimeType || a.status),
+          },
+        ];
+      });
   }
   readAttachment(id, index) {
     const a = this.get(id).envelope.attachments[index];
@@ -619,7 +650,7 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
   return { resumed, held: inbox.heldRouting().length };
 }
 
-export function createIngress({ inbox, token, maxBody = MAX_BODY }) {
+export function createIngress({ inbox, token, respond, maxBody = MAX_BODY }) {
   if (!token) throw new Error("ingress_token_required");
   const expected = Buffer.from(`Bearer ${token}`);
   return createServer(async (req, res) => {
@@ -651,7 +682,7 @@ export function createIngress({ inbox, token, maxBody = MAX_BODY }) {
       }
       const e = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (req.headers["idempotency-key"] !== e.deliveryId) throw new Error("idempotency_key_mismatch");
-      reply(200, inbox.accept(e));
+      reply(200, respond && e.schema === "ops.confirm.v1" ? respond(e) : inbox.accept(e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {

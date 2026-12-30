@@ -111,3 +111,23 @@ test("a dedicated bug group accepts ordinary human messages, never bot echoes or
     assert.throws(() => messageRoutes({ ...config, dedicatedGroups: [conflict] }, dm, () => () => {}));
   }
 });
+test("only the dedicated group carries a pseudonymous reporter from the authenticated event", async (t) => {
+  const { relay, send } = fixture(t, { ...config, dedicatedGroups: [group("oc_bugs", 4005)] });
+  const envelopes = [];
+  relay.io.forward = async (e) => {
+    envelopes.push(e);
+    return { accepted: true, deliveryId: e.deliveryId };
+  };
+  for (const [chat, id] of [
+    ["oc_bugs", "om_one"],
+    ["oc_bugs", "om_two"],
+    ["oc_main", "om_three"],
+  ]) {
+    send(id, chat);
+    await relay.tick();
+  }
+  assert.match(envelopes[0].source.reporterKey, /^[a-f0-9]{64}$/);
+  assert.equal(envelopes[0].source.reporterKey, envelopes[1].source.reporterKey);
+  assert.ok(!JSON.stringify(envelopes).includes("ou_me"));
+  assert.equal(envelopes[2].source.reporterKey, undefined);
+});

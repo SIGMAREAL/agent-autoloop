@@ -224,7 +224,7 @@ test("nineteen historical issues fit one native paginated report and a single qu
   assert.equal(table.page_size, 10);
   assert.equal(table.columns.length, 3);
   assert.equal(table.rows[18].col_0, "#19 渲染 | 缺陷 18");
-  assert.equal(table.rows[0].col_1, "1 次/3 条 · 本周");
+  assert.equal(table.rows[0].col_1, "1 次/3 条 · 🔵 本周");
   assert.match(table.rows[0].col_2, /未指派 · 待排查/);
   const detail = JSON.stringify(await rendered(queryCards(dir, c.repo, rows, { number: 7 })[0]));
   assert.match(detail, /issues\/7/);

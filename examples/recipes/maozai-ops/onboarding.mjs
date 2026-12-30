@@ -235,23 +235,7 @@ async function claimsFor(config, rows, from, to, signal) {
 }
 export async function queryJourney(key, period, signal, send = fetch, database) {
   const { from, to } = statsWindow(period);
-  const response = await send("https://us.posthog.com/api/projects/783473/query/", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-    redirect: "error",
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
-    body: JSON.stringify({ query: { kind: "HogQLQuery", query: journeySql(from, to) }, refresh: "blocking" }),
-  });
-  if (!response.ok) throw Error("onboarding_source_" + response.status);
-  const result = await response.json();
-  if (
-    !Array.isArray(result.results) ||
-    result.hasMore ||
-    result.has_more ||
-    result.results.length >= 5001 ||
-    result.error
-  )
-    throw Error("onboarding_query_incomplete");
+  const result = await queryEvents(key, journeySql(from, to), signal, send);
   const claims = database ? await claimsFor(database, result.results, from, to, signal) : [];
   return {
     ...analyze(result.results, claims),
@@ -376,4 +360,25 @@ export function journeyReply({ asOf, range, surface, layout }) {
     method:
       "全体按 PostHog 身份去重，分流使用最后完成、否则最近活动的一次。新用户指自带照片创建路径，包含未注册访客，不等同于新增账号。公共宠物单独统计，已领养按当次服务端记录核实。异常跨尝试且可与前三类重叠，单纯超时不算异常。页面停留无法证明失败原因。",
   };
+}
+
+export async function queryEvents(key, query, signal, send = fetch) {
+  const response = await send("https://us.posthog.com/api/projects/783473/query/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+    redirect: "error",
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
+    body: JSON.stringify({ query: { kind: "HogQLQuery", query }, refresh: "blocking" }),
+  });
+  if (!response.ok) throw Error("onboarding_source_" + response.status);
+  const result = await response.json();
+  if (
+    !Array.isArray(result.results) ||
+    result.hasMore ||
+    result.has_more ||
+    result.results.length >= 5001 ||
+    result.error
+  )
+    throw Error("onboarding_query_incomplete");
+  return result;
 }

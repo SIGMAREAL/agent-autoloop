@@ -6,7 +6,7 @@ export { pullRequestViews } from "./pr-view.mjs";
 export { pullRequestNotice, issueCreatedView, issueResultView } from "./github-view.mjs";
 export { saveView, loadView } from "./artifacts.mjs";
 
-const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image"]);
+const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image", "Modal"]);
 function navigation(url) {
   if (typeof url === "string" && /^https:\/\/maozai-ops\.zhuyuxiang2xpi\.workers\.dev\/v\/[a-f0-9]{64}$/.test(url))
     return url;
@@ -37,7 +37,7 @@ function literalOrPath(value) {
 }
 
 // This is a snapshot adapter, not a second A2UI interpreter. Official Core owns protocol validation and binding scopes.
-export async function renderA2ui(view, { image } = {}) {
+export async function renderA2ui(view, { image, form } = {}) {
   const message = view?.messages?.[0],
     surface = message?.createSurface;
   if (
@@ -52,11 +52,26 @@ export async function renderA2ui(view, { image } = {}) {
   )
     throw new Error("unsupported_a2ui_surface");
   for (const c of surface.components) {
+    if (form && c.component === "Card" && c.id === form.name) continue;
+    if (
+      form &&
+      ["TextField", "ChoicePicker"].includes(c.component) &&
+      form.fields.includes(c.id) &&
+      c.value?.["@path"] === "/" + form.name + "/" + c.id
+    )
+      continue;
     if (!supported.has(c.component)) throw new Error("unsupported_a2ui_component");
     if (c.component === "Text" && !literalOrPath(c.text)) throw new Error("unsupported_a2ui_binding");
     if (c.component === "Image" && (c.variant !== "avatar" || !literalOrPath(c.url)))
       throw new Error("unsupported_a2ui_image");
     if (c.component === "Button") {
+      if (
+        form &&
+        c.action?.event &&
+        form.actions.includes(c.action.event.name) &&
+        Object.keys(c.action.event).length === 1
+      )
+        continue;
       const call = c.action?.functionCall;
       if (
         Object.keys(c.action).length !== 1 ||
@@ -75,12 +90,14 @@ export async function renderA2ui(view, { image } = {}) {
     resolver = new NodeResolver(processor.model.getSurface(surface.surfaceId));
     const definitions = new Map(surface.components.map((c) => [c.id, c]));
     let tables = 0;
-    const render = async (node, allowTables = true) => {
+    const plain = (content) => ({ tag: "plain_text", content });
+    const value = (v) => (v instanceof ResolvedBinding ? v.value : v);
+    const render = async (node, allowTables = true, inForm = false) => {
       if (!node || node.state !== "resolved") throw new Error("unresolved_a2ui_component");
       const p = getValue(node.props);
       switch (node.type) {
         case "Column":
-          return (await Promise.all(p.children.map((child) => render(child, allowTables)))).flat();
+          return (await Promise.all(p.children.map((child) => render(child, allowTables, inForm)))).flat();
         case "Row":
           return [
             {
@@ -100,6 +117,41 @@ export async function renderA2ui(view, { image } = {}) {
               ).filter((c) => c.elements.length),
             },
           ];
+        case "Modal": {
+          const [trigger] = await render(p.trigger, false);
+          if (trigger?.tag !== "div") throw Error("unsupported_a2ui_trigger");
+          return [
+            {
+              tag: "collapsible_panel",
+              expanded: false,
+              header: {
+                title: plain(trigger.text.content),
+                icon: { tag: "standard_icon", token: "down-small-ccm_outlined" },
+                icon_position: "right",
+                icon_expanded_angle: 180,
+              },
+              elements: await render(p.content, false),
+            },
+          ];
+        }
+        case "Card": {
+          if (inForm || !form) throw Error("unsupported_a2ui_form");
+          return [{ tag: "form", name: form.name, elements: await render(p.child, false, true) }];
+        }
+        case "TextField":
+        case "ChoicePicker": {
+          if (!inForm) throw Error("unsupported_a2ui_form");
+          const field = { name: node.componentId, placeholder: plain(value(p.label)) };
+          if (node.type === "TextField") return [{ tag: "input", ...field, max_length: 200 }];
+          if (p.variant === "multipleSelection") throw Error("unsupported_a2ui_choice");
+          return [
+            {
+              tag: "select_static",
+              ...field,
+              options: p.options.map((o) => ({ value: o.value, text: plain(value(o.label)) })),
+            },
+          ];
+        }
         case "Divider":
           return [{ tag: "hr" }];
         case "Text": {
@@ -121,6 +173,19 @@ export async function renderA2ui(view, { image } = {}) {
         case "Button": {
           const label = await render(p.child, false);
           if (label.length !== 1 || label[0].tag !== "div") throw new Error("unsupported_button_child");
+          const event = definitions.get(node.componentId)?.action?.event;
+          if (event) {
+            if (!inForm) throw Error("unsupported_a2ui_form");
+            return [
+              {
+                tag: "button",
+                form_action_type: "submit",
+                name: event.name,
+                type: p.variant === "primary" ? "primary" : "default",
+                text: plain(label[0].text.content),
+              },
+            ];
+          }
           const raw = definitions.get(node.componentId).action.functionCall.args.url;
           const url = navigation(node.context.dataContext.resolveDynamicValue(raw));
           return [

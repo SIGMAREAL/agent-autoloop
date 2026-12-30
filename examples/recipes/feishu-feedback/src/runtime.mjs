@@ -62,6 +62,7 @@ export function messageRoutes(config, direct, createForwarder) {
   return {
     allowedChats: [...config.chatIds, ...mentionOnly.keys(), ...dedicated],
     mentionOnly,
+    dedicated,
     directUser: direct?.directUser,
     memberTenant: member && { key: member.tenantKey, appId: config.appId },
     forward: standard
