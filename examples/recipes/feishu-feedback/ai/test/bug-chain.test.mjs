@@ -56,3 +56,26 @@ test("generation retries narrow the stage only when the recorded attempt budget 
   assert(!(await evidence({ ...sample, result: "succeeded" })));
   assert(!(await evidence({ ...sample, attempts: "2" })));
 });
+test("explanations follow the actual selection pool and transition rule without leaking keys", () => {
+  const facts = {
+    traceId: "aa".repeat(16),
+    operation: "clip:repeat",
+    playback: {
+      spanId: "aa".repeat(8),
+      frames: 3,
+      repeat: 4,
+      sameDecision: true,
+      choice: { offered: 5, matched: 3, pool: 1, rule: "only" },
+    },
+  };
+  assert.match(playback(facts, "interaction").detail, /5.*3.*1/);
+  facts.playback.choice.pool = 7;
+  assert.doesNotMatch(playback(facts, "interaction").detail, /候选/);
+  const cut = {
+    ...facts,
+    operation: "clip:cut",
+    playback: { ...facts.playback, transition: "ground", blendMs: 0, firstWeight: 100, previousWeight: 0 },
+  };
+  assert.match(playback(cut, "interaction").detail, /地面/);
+  assert.equal(playback(cut, "interaction").level, "boundary");
+});

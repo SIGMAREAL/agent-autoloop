@@ -1,5 +1,5 @@
 // Join only bounded, structured signals. No raw diagnostic identifiers leave this reader.
-import { playback, taskEvidence } from "./bug-chain.mjs";
+import { observation, playback, taskEvidence } from "./bug-chain.mjs";
 import { createHash } from "node:crypto";
 
 const reasons = {
@@ -222,7 +222,7 @@ export async function diagnostics(input, read, actions) {
     for (const f of items) {
       if (!Number.isSafeInteger(+f?.atMs) || anchor - f.atMs < 0 || anchor - f.atMs > 300000) continue;
       if (f.operation === "render:presented") recoveredFrame = Math.max(recoveredFrame, +f.atMs);
-      const info = playback(f, input.scope) ?? describe(f, input);
+      const info = observation(f, input, anchor - f.atMs) ?? playback(f, input.scope) ?? describe(f, input);
       if (info) faults.set([f.atMs, f.operation, f.kind].join("/"), { ...info, time: +f.atMs });
     }
   }
@@ -254,7 +254,11 @@ export async function diagnostics(input, read, actions) {
   );
   const recovered = rows.some((r) => r.emitter && r.emitter !== sid);
   const direct =
-    plan.exact && !recovered && (linked || primary.job === true) && primary.level === "direct" && !conflict;
+    plan.exact &&
+    !recovered &&
+    (linked || primary.job === true || primary.measured === true) &&
+    primary.level === "direct" &&
+    !conflict;
   return {
     state: plan.exact && !recovered ? "linked" : "candidate",
     count: faults.size,

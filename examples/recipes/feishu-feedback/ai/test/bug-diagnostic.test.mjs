@@ -83,3 +83,24 @@ test("the existing signal reader accepts structured evidence and withholds raw d
   assert.equal(result.sources[0].level, "boundary");
   assert.doesNotMatch(JSON.stringify(result), /session-|secret|raw|12345678/);
 });
+test("stable hidden overflow requires matching complaint, exact feedback, recent and unrecovered evidence", async () => {
+  const options = { scope: "onboarding", action: null, text: input.text + " 下拉菜单被裁切" };
+  const clip = { operation: "visual:menuAncestor", atMs: at - 5000 };
+  const sample = { ...row, faults: [clip] };
+  assert.equal((await read([sample], options)).level, "direct");
+  for (const extra of [{ text: "下拉菜单被裁切" }, { text: input.text + " 下拉菜单没有被裁切" }, { text: input.text }])
+    assert.notEqual((await read([sample], { ...options, ...extra }))?.level, "direct");
+  for (const extra of [{ emitter: sid + "new" }, { faults: [{ ...clip, atMs: at - 61000 }] }])
+    assert.notEqual((await read([{ ...sample, ...extra }], options))?.level, "direct");
+});
+test("a slow system call can return, it never proves a blocked permission or approval", async () => {
+  const slow = { operation: "system:inputAccess", elapsedMs: 2020, atMs: at - 5000, returned: false };
+  const options = { scope: "startup" };
+  const result = await read(
+    [{ ...row, faults: [slow, { ...slow, atMs: at - 3000, elapsedMs: 4050, returned: true }] }],
+    options,
+  );
+  assert.equal(result.level, "boundary");
+  assert.match(result.detail, /4050.*已返回/);
+  assert.equal(await read([{ ...row, faults: [{ ...slow, elapsedMs: 1 }] }], options), undefined);
+});

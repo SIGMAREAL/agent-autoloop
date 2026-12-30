@@ -28,7 +28,7 @@ export function playback(f, scope) {
   if (f.operation === "clip:shortInterruption")
     detail = "主动画被打断，观察到 " + p.frames + " 帧" + (p.restarted === true ? "，本次为同一动作重启" : "");
   if (f.operation === "clip:error") detail = "动画进入播放后出错，已观察到 " + p.frames + " 帧";
-  if (detail) return { detail, level: "boundary" };
+  if (detail) return { detail: detail + explain(p, f.operation), level: "boundary" };
 }
 
 // One app feedback record is the anchor. Never join a travel task by pet name, or a creation by time alone.
@@ -79,4 +79,91 @@ export async function taskEvidence(scope, target, read) {
     +r.attempts === +r.budget
   )
     return { level: "boundary", detail: "贴图任务已用完 " + Number(r.attempts) + " 次尝试，仍需核对每次失败原因" };
+}
+
+const rules = { only: "仅剩一个候选", weighted: "按权重抽取", first: "按顺序取首项", forced: "指定选择" };
+const transitions = {
+  request: "请求指定时长",
+  ground: "承接地面动作时禁用混合",
+  sequence: "采用序列步骤时长",
+  resume: "恢复播放时禁用混合",
+  clipPolicy: "片段策略指定",
+  default: "播放器默认",
+};
+const interruptions = { replacement: "后续请求替换", generation: "模型代次变更", stopped: "动作停止或失去权重" };
+function explain(p, operation) {
+  const c = p.choice;
+  const parts = [];
+  if (
+    operation === "clip:repeat" &&
+    c &&
+    [c.offered, c.matched, c.pool].every((n) => Number.isInteger(n) && n > 0 && n <= 65535) &&
+    c.pool <= c.matched &&
+    c.matched <= c.offered &&
+    typeof c.rule === "string" &&
+    Object.hasOwn(rules, c.rule)
+  )
+    parts.push(
+      "本次候选 " + c.offered + " 项，条件匹配 " + c.matched + " 项，最终选择池 " + c.pool + " 项，" + rules[c.rule],
+    );
+  if (operation === "clip:cut" && typeof p.transition === "string" && Object.hasOwn(transitions, p.transition))
+    parts.push(transitions[p.transition]);
+  if (
+    operation === "clip:shortInterruption" &&
+    typeof p.interruption === "string" &&
+    Object.hasOwn(interruptions, p.interruption)
+  )
+    parts.push(interruptions[p.interruption]);
+  return parts.length ? "，" + parts.join("，") : "";
+}
+
+const calls = {
+  "system:screenAccess": "屏幕录制权限预检",
+  "system:inputAccess": "输入监控权限预检",
+  "system:autostartStatus": "查询自启动状态",
+  "system:accessibilityPrompt": "辅助功能授权流程",
+  "system:sharePicker": "系统分享面板调用",
+};
+export function observation(f, { scope, text = "", action = "" }, age) {
+  if (Object.hasOwn(calls, f.operation)) {
+    if (
+      f.operation === "system:sharePicker"
+        ? !action?.endsWith(".share")
+        : !["startup", "onboarding", "performance"].includes(scope)
+    )
+      return;
+    if (
+      typeof f.returned !== "boolean" ||
+      !Number.isSafeInteger(f.elapsedMs) ||
+      f.elapsedMs < 2000 ||
+      f.elapsedMs > 4294967295
+    )
+      return;
+    return {
+      level: "boundary",
+      detail: calls[f.operation] + "耗时 " + f.elapsedMs + " 毫秒，" + (f.returned ? "已返回" : "采样时仍在等待"),
+    };
+  }
+  if (
+    ["onboarding", "operation", "interaction"].includes(scope) &&
+    ["visual:menuAncestor", "visual:menuViewport"].includes(f.operation)
+  ) {
+    const matches =
+      /(下拉菜单|下拉框|弹出菜单|选项列表|菜单)(?:被|显示时被|出现)?(?:裁切|截断|裁剪|截掉|切掉|显示不全)/.test(text) &&
+      !/(没有|不是|并未|未被|不再|正常|已恢复)/.test(text);
+    const measured = age <= 15000 && matches;
+    return {
+      level: measured ? "direct" : "boundary",
+      measured,
+      detail:
+        f.operation === "visual:menuAncestor"
+          ? "连续两次测到菜单超出禁止溢出显示的父容器，超出部分被裁切"
+          : "连续两次测到菜单超出窗口可见区域",
+    };
+  }
+  if (!["creation", "onboarding", "interaction", "performance"].includes(scope)) return;
+  if (f.operation === "visual:opaqueCanvas")
+    return { level: "boundary", detail: "透明画布的 WebGL 上下文未提供透明通道" };
+  if (f.operation === "visual:materialDrift")
+    return { level: "boundary", detail: "可见网格绘制时的材质颜色与绑定时不同，需排除预期的动态效果" };
 }
