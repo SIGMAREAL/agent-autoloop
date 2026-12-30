@@ -1,4 +1,5 @@
 // Join only bounded, structured signals. No raw diagnostic identifiers leave this reader.
+import { playback, taskEvidence } from "./bug-chain.mjs";
 import { createHash } from "node:crypto";
 
 const reasons = {
@@ -117,8 +118,17 @@ function queryPlan({ text = "", platform, appVersion, at, scope }) {
     AND job.created_at<=to_timestamp(t.anchor/1000.0)
     AND (job.completed_at IS NULL OR job.completed_at>to_timestamp(t.anchor/1000.0)))`
     : "0";
-  const prior = "properties_json#>'{processIncident,previousProcess}'";
   const clock = "to_timestamp(" + at + "/1000.0)";
+  const target = anonymous
+    ? null
+    : ` SELECT user_id,created_at,diagnostics->>'deviceId' AS device,diagnostics->>'sessionId' AS sid,
+ floor(extract(epoch FROM created_at)*1000) AS anchor
+ FROM public.petwins_feedback WHERE ${filter} AND diagnostics IS NOT NULL
+ AND diagnostics->>'sessionId'<>'' AND diagnostics->>'deviceId'<>''
+ ${appVersion ? "AND diagnostics->>'appVersion'='" + appVersion + "'" : ""}
+ ${platform ? "AND diagnostics->>'platform'='" + platform + "'" : ""}
+ AND created_at BETWEEN ${clock}-interval '24 hours' AND ${clock}+interval '2 minutes' LIMIT 2`;
+  const prior = "properties_json#>'{processIncident,previousProcess}'";
   // A recovery is emitted by the successor process. Its envelope does not own the fault.
   const sql = `WITH stream AS (
  SELECT user_id,device_id,app_session_id AS emitter,coalesce(${prior}#>>'{identity,sessionId}',app_session_id) AS sid,
@@ -135,10 +145,7 @@ function queryPlan({ text = "", platform, appVersion, at, scope }) {
    anonymous
      ? ""
      : `, target AS (
- SELECT user_id,diagnostics->>'deviceId' AS device,diagnostics->>'sessionId' AS sid,
- floor(extract(epoch FROM created_at)*1000) AS anchor
- FROM public.petwins_feedback WHERE ${filter} AND diagnostics IS NOT NULL
- AND created_at BETWEEN ${clock}-interval '24 hours' AND ${clock}+interval '2 minutes' LIMIT 2)`
+${target})`
  }
  SELECT s.sid, s.emitter, s.version, s.platform,s.user_id::text AS owner,s.device_id AS device,
  ${anonymous ? at : "t.anchor"} AS anchor,s.snapshot->'recentFaults' AS faults,
@@ -150,7 +157,7 @@ function queryPlan({ text = "", platform, appVersion, at, scope }) {
  ${anonymous ? "AND s.version='" + appVersion + "' AND s.platform='" + platform + "'" : "AND (SELECT count(*) FROM target)=1"}
  AND (${travel ? "abs((s.snapshot->>'lastSeenAtMs')::numeric-t.anchor)<300000 OR " : ""}s.snapshot->'recentFaults' IS NOT NULL OR s.snapshot->>'lastWebContentTerminationAtMs' IS NOT NULL OR s.panic='true' OR s.reported IS NOT NULL)
  LIMIT 101`;
-  return { sql, exact };
+  return { sql, exact, target };
 }
 export async function diagnostics(input, read, actions) {
   const { appVersion, platform, at } = input;
@@ -165,7 +172,15 @@ export async function diagnostics(input, read, actions) {
   if (!plan) return;
   const { rows, complete } = await read(plan.sql);
   if (complete === false || !rows || rows.length >= 101) return { state: "unavailable" };
+  const task = await taskEvidence(input.scope, plan.target, read).catch(() => undefined);
   if (!rows.length) {
+    if (task)
+      return {
+        state: plan.exact ? "linked" : "candidate",
+        count: 1,
+        level: plan.exact ? task.level : "boundary",
+        detail: task.detail,
+      };
     if (!plan.exact && input.text && platform && appVersion) return diagnostics({ ...input, text: "" }, read, actions);
     return;
   }
@@ -191,6 +206,8 @@ export async function diagnostics(input, read, actions) {
   )
     return;
   const faults = new Map();
+  let recoveredFrame = 0;
+  if (task) faults.set("task", { ...task, time: +anchor, job: true });
   for (const r of rows) {
     const items = Array.isArray(r.faults) ? r.faults.slice(-6) : [];
     if (input.scope === "travel" && Number(r.late) === 1)
@@ -204,10 +221,13 @@ export async function diagnostics(input, read, actions) {
     if (r.panic === "true") items.push({ atMs: r.seen, operation: "process:panic" });
     for (const f of items) {
       if (!Number.isSafeInteger(+f?.atMs) || anchor - f.atMs < 0 || anchor - f.atMs > 300000) continue;
-      const info = describe(f, input);
+      if (f.operation === "render:presented") recoveredFrame = Math.max(recoveredFrame, +f.atMs);
+      const info = playback(f, input.scope) ?? describe(f, input);
       if (info) faults.set([f.atMs, f.operation, f.kind].join("/"), { ...info, time: +f.atMs });
     }
   }
+  for (const [key, value] of faults)
+    if (value.render && key.includes("render:incompleteFrame") && value.time <= recoveredFrame) faults.delete(key);
   if (!faults.size) return;
   const evidence = [...faults.values()].sort((a, b) => b.time - a.time);
   const primary =
@@ -233,7 +253,8 @@ export async function diagnostics(input, read, actions) {
       !(primary.postCommit && primary.kind === e.kind && Math.abs(primary.time - e.time) <= 1000),
   );
   const recovered = rows.some((r) => r.emitter && r.emitter !== sid);
-  const direct = plan.exact && !recovered && linked && primary.level === "direct" && !conflict;
+  const direct =
+    plan.exact && !recovered && (linked || primary.job === true) && primary.level === "direct" && !conflict;
   return {
     state: plan.exact && !recovered ? "linked" : "candidate",
     count: faults.size,
