@@ -2,7 +2,7 @@ import { issueResultView, saveView } from "@agent-autoloop/feishu-a2ui";
 import { reportTable, reportCards } from "./operations-view.mjs";
 import { ghRequest } from "./github.mjs";
 import { privateData } from "./tools.mjs";
-import { digest, plan } from "./governance.mjs";
+import { digest, plan, priorityLabel } from "./governance.mjs";
 import { statusRequest } from "./bug-question.mjs";
 
 export async function loadIssues(repo, numbers, request = ghRequest) {
@@ -156,7 +156,7 @@ function issueCard(dir, repo, p, action) {
   const summary = [
     action ? (p.release ? "验收版本与渠道 · " + p.release : "修复检查已通过，请审核 PR #" + p.pr.number) : null,
     "反馈 " + p.count + " 次 · 关联 " + p.records + " 条" + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
-    (p.suggested ? "建议优先级" : "优先级") + " · " + p.priority + "　负责人 · " + p.owner,
+    (p.suggested ? "建议优先级" : "优先级") + " · " + priorityLabel(p.priority) + "　负责人 · " + p.owner,
   ]
     .filter(Boolean)
     .join("\n");
@@ -214,7 +214,7 @@ export function queryCards(dir, repo, rows, q) {
     ["工单与现象", suggested ? "反馈/记录 · 建议优先级" : "反馈/记录 · 优先级", "负责人 · 进度"],
     visible.map((p) => [
       "#" + p.number + " " + p.title,
-      `${p.count} 次/${p.records} 条 · ${!suggested && p.suggested ? "建议 " : ""}${p.priority}`,
+      `${p.count} 次/${p.records} 条 · ${!suggested && p.suggested ? "建议 " : ""}${priorityLabel(p.priority)}`,
       `${p.owner} · ${p.stage}` + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
     ]),
   );

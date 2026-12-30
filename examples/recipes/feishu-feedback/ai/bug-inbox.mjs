@@ -38,6 +38,7 @@ export function readInbox(c, after = 0) {
 export function personFor(c, row) {
   const { messageId, conversationId } = row.source;
   if (!/^om_[\w-]+$/.test(messageId) || !["report", "repeat"].includes(row.kind)) return null;
+  if (/^[a-f0-9]{64}$/.test(row.source.reporterKey)) return row.source.reporterKey;
   const app = c.cardNotifications;
   try {
     const j = JSON.parse(

@@ -12,6 +12,7 @@ if (args[0] === "exec") {
   if (config.members)
     config = (await import("./members.mjs")).memberContext(config, process.env.AGENT_AUTOLOOP_CONTEXT);
   // Auth remains in the user's own Codex home; unrelated configuration/tools are not loaded.
+  const drafting = Boolean(config.bugGovernance?.confirmation);
   const canLabel = config.operationsDetailChatId && config.operationsStats?.localSchoolLabels;
   const options = {
     model: config.model,
@@ -41,7 +42,7 @@ if (args[0] === "exec") {
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
       ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
-      "create_issue",
+      ...(drafting ? ["inspect_bug", "prepare_bug"] : ["create_issue"]),
       "record_decision",
     ],
     // Issue writes and optional local task planning have explicit operator authorization.
@@ -52,7 +53,9 @@ if (args[0] === "exec") {
       : {}),
     ...(config.assets?.history ? { "mcp_servers.feedback.tools.save_history_assets.approval_mode": "approve" } : {}),
     ...(canLabel ? { "mcp_servers.feedback.tools.bind_invitation_labels.approval_mode": "approve" } : {}),
-    "mcp_servers.feedback.tools.create_issue.approval_mode": "approve",
+    [drafting
+      ? "mcp_servers.feedback.tools.prepare_bug.approval_mode"
+      : "mcp_servers.feedback.tools.create_issue.approval_mode"]: "approve",
     "mcp_servers.feedback.tools.record_decision.approval_mode": "approve",
     ...(config.multiIssue ? { "mcp_servers.feedback.tools.plan_actions.approval_mode": "approve" } : {}),
     ...(process.env.AGENT_AUTOLOOP_CONTEXT

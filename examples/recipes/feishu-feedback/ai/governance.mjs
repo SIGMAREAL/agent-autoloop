@@ -19,6 +19,43 @@ export function rank(events, now) {
   }
   return { n, multiplier: 2 ** Math.min(4, Math.max(0, n - 1)) };
 }
+export function urgency(analysis, events = [], now = Date.now(), regression = false) {
+  const { n, multiplier } = rank(events, now);
+  const score = analysis.impact * multiplier;
+  const priority =
+    analysis.emergency || (analysis.impact === 8 && analysis.risk === "locked_out")
+      ? "立即止损"
+      : n >= 5 || regression || analysis.risk === "value_at_risk"
+        ? "插队评估"
+        : n >= 3 || score >= 8
+          ? "当日排查"
+          : score >= 3
+            ? "本周"
+            : "待排期";
+  return { n, multiplier, score, priority };
+}
+export function priorityLabel(priority) {
+  const color = {
+    立即止损: "🔴",
+    插队评估: "🟠",
+    当日排查: "🟡",
+    本周: "🔵",
+    待排期: "🟢",
+    P0: "🔴",
+    P1: "🟠",
+    P2: "🟡",
+    P3: "🔵",
+    P4: "🟢",
+    高: "🟠",
+    中: "🟡",
+    低: "🟢",
+    CRITICAL: "🔴",
+    HIGH: "🟠",
+    MEDIUM: "🟡",
+    LOW: "🟢",
+  }[priority.toUpperCase()];
+  return color ? color + " " + priority : priority;
+}
 export function plan({
   issue,
   events,
@@ -32,17 +69,7 @@ export function plan({
   commit,
   regression = false,
 }) {
-  const { n, multiplier } = rank(events, now);
-  const score = analysis.impact * multiplier;
-  const priority = analysis.emergency
-    ? "立即止损"
-    : n >= 5 || regression
-      ? "插队评估"
-      : n >= 3 || score >= 8
-        ? "当日排查"
-        : score >= 3
-          ? "本周"
-          : "待排期";
+  const { n, multiplier, score, priority } = urgency(analysis, events, now, regression);
   const stage = regression
     ? "回归复查"
     : release

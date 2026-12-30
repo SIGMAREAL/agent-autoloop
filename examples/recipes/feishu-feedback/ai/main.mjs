@@ -89,7 +89,26 @@ function consumer({ inbox, config }) {
   };
 }
 const single = members ? null : consumer({ inbox, config });
-const server = createIngress({ inbox, token: config.token });
+const confirmations = config.bugGovernance?.confirmation
+  ? (await import("./bug-confirm.mjs")).confirmationConsumer(inbox, config, path)
+  : null;
+const server = createIngress({ inbox, token: config.token, respond: confirmations?.respond });
+let confirmBusy = false,
+  nextConfirmation = 0;
+const confirmTimer =
+  confirmations &&
+  setInterval(async () => {
+    if (confirmBusy || Date.now() < nextConfirmation) return;
+    confirmBusy = true;
+    try {
+      await confirmations.tick();
+    } catch {
+      console.log(JSON.stringify({ status: "confirmation_retry" }));
+      nextConfirmation = Date.now() + 15000;
+    } finally {
+      confirmBusy = false;
+    }
+  }, 750);
 server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 server.listen(config.port, "127.0.0.1", () => console.log(JSON.stringify({ status: "ai_ingress_started" })));
@@ -114,9 +133,10 @@ const timer = setInterval(async () => {
 }, 220);
 async function stop() {
   clearInterval(timer);
+  clearInterval(confirmTimer);
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  while (busy) await new Promise((resolve) => setTimeout(resolve, 50));
+  while (busy || confirmBusy) await new Promise((resolve) => setTimeout(resolve, 50));
   inbox.close();
   release();
   process.exit(0);

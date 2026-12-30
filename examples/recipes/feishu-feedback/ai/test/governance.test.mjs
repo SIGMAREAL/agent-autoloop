@@ -1,7 +1,7 @@
 // Prevent duplicate escalation, cross-chat notifications, unsafe repair dispatch and false closure.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rank, plan, systemic, processBatch, allowedPatch } from "../governance.mjs";
+import { urgency, priorityLabel, rank, plan, systemic, processBatch, allowedPatch } from "../governance.mjs";
 const now = Date.UTC(2026, 11, 29);
 const report = (person, at = now, kind = "report") => ({ person, at, kind });
 const issue = { number: 4, state: "open", title: "bug(app): crash", assignees: [], labels: [] };
@@ -255,5 +255,23 @@ test("Codex receives closed output schemas for investigation and repair", () => 
     assert.equal(s.additionalProperties, false);
     assert.deepEqual(s.required, Object.keys(s.properties));
     assert.equal(s.required.includes(repair ? "verified" : "root"), true);
+  }
+});
+
+test("card colors track planning, not IDs or repeated screenshots", () => {
+  const reports = Array.from({ length: 5 }, (_, i) => report(String(i)));
+  for (const [impact, n, emergency, label] of [
+    [1, 1, false, "🟢 待排期"],
+    [3, 1, false, "🔵 本周"],
+    [8, 1, false, "🟡 当日排查"],
+    [1, 3, false, "🟡 当日排查"],
+    [1, 5, false, "🟠 插队评估"],
+    [8, 1, true, "🔴 立即止损"],
+  ]) {
+    const events = reports.slice(0, n),
+      analysis = { impact, emergency };
+    const p = urgency(analysis, events, now);
+    assert.equal(p.priority, plan({ ...item, analysis, events }).priority);
+    assert.equal(priorityLabel(p.priority), label);
   }
 });
