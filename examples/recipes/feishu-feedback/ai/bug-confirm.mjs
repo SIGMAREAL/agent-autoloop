@@ -308,8 +308,19 @@ export function confirmationView(d, result) {
     ...new Set(
       (d.signals ?? [])
         .flatMap((s) => s.sources ?? [])
-        .filter((s) => s.detail && ["candidate", "cohort"].includes(s.state))
-        .map((s) => (s.state === "candidate" ? "候选线索" : "同期数据，未关联本人") + " · " + s.detail),
+        .filter((s) => s.detail && ["linked", "candidate", "cohort"].includes(s.state))
+        .map(
+          (s) =>
+            (s.state === "linked"
+              ? s.level === "direct"
+                ? "现场直接原因"
+                : "同会话现场"
+              : s.state === "candidate"
+                ? "候选线索"
+                : "同期数据，未关联本人") +
+            " · " +
+            s.detail,
+        ),
     ),
     d.historicalCause &&
       "历史记录" +

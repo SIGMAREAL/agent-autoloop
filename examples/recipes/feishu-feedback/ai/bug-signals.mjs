@@ -1,4 +1,5 @@
 // Never return raw identities or arbitrary event properties to the model.
+import { diagnostics } from "./bug-diagnostic.mjs";
 import { readFileSync } from "node:fs";
 import { queryProductionData } from "./production-data.mjs";
 import { queryEvents } from "../../maozai-ops/onboarding.mjs";
@@ -174,7 +175,21 @@ export async function signals(input, { reader, onboardingKeyFile }, query = quer
   )
     return empty;
   const sql = databaseProbe(input);
-  const [db, ph] = await Promise.all([
+  const trail = onboardingKeyFile
+    ? async (sid, anchor) => {
+        const { results } = await queryEvents(
+          readFileSync(onboardingKeyFile, "utf8").trim(),
+          `SELECT properties.diagnostic_id,toUnixTimestamp64Milli(timestamp),properties.action_name,properties.diagnostic_trail
+        FROM events WHERE properties.diagnostic_id='${sid}' AND properties.session_id='${sid}'
+        AND event IN ('ordinary.action_failed','onboarding_error') AND properties.environment='prod'
+        AND coalesce(toString(properties.is_test_user),'false')!='true'
+        AND timestamp BETWEEN fromUnixTimestamp64Milli(${anchor - 315000}) AND fromUnixTimestamp64Milli(${anchor})
+        ORDER BY timestamp DESC LIMIT 51`,
+        );
+        return results.length >= 51 ? [] : results;
+      }
+    : undefined;
+  const [db, ph, diagnostic] = await Promise.all([
     sql && reader
       ? query(reader, { sql, limit: 101 })
           .then(({ rows, complete }) =>
@@ -185,9 +200,17 @@ export async function signals(input, { reader, onboardingKeyFile }, query = quer
           .catch(() => ({ state: "unavailable" }))
       : null,
     actions(input, onboardingKeyFile).catch(() => ({ state: "unavailable" })),
+    reader
+      ? diagnostics(input, (sql) => query(reader, { sql, limit: 101 }), trail).catch(() => ({ state: "unavailable" }))
+      : null,
   ]);
-  const sources = [db && { source: "业务库", ...db }, ph && { source: "PostHog", ...ph }].filter(Boolean);
+  const sources = [
+    diagnostic && { source: "诊断现场", ...diagnostic },
+    db && { source: "业务库", ...db },
+    ph && { source: "PostHog", ...ph },
+  ].filter(Boolean);
   const state =
-    ["candidate", "cohort", "context", "unavailable"].find((s) => sources.some((x) => x.state === s)) || "unknown";
+    ["linked", "candidate", "cohort", "context", "unavailable"].find((s) => sources.some((x) => x.state === s)) ||
+    "unknown";
   return { state, sources };
 }

@@ -316,3 +316,28 @@ test("a historical account report uses the original event window across modules,
   assert.match(d.timeline, /启动 4.*创建失败 2.*旅行到期 1.*加粮 1/);
   assert.doesNotMatch(JSON.stringify(d), /private-person/);
 });
+
+test("A2UI separates observed causes from a candidate or unresolved boundary", async (t) => {
+  const { inbox } = fixture(t);
+  const card = await confirmationCard(
+    {
+      ...input,
+      device: { state: "unknown" },
+      signals: [
+        {
+          sources: [
+            { source: "诊断现场", state: "linked", level: "direct", detail: "系统分享服务不可用" },
+            { source: "诊断现场", state: "linked", level: "boundary", detail: "主线程长任务" },
+            { source: "诊断现场", state: "candidate", level: "boundary", detail: "上一进程补传" },
+          ],
+        },
+      ],
+    },
+    undefined,
+    inbox.dir,
+  );
+  const text = JSON.stringify(card);
+  assert.match(text, /现场直接原因 · 系统分享服务不可用/);
+  assert.match(text, /同会话现场 · 主线程长任务/);
+  assert.match(text, /候选线索 · 上一进程补传/);
+});
