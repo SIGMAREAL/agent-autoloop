@@ -2,6 +2,14 @@ import { execFileSync } from "node:child_process";
 import { queryProductionData } from "./production-data.mjs";
 import { digest } from "./governance.mjs";
 
+const providers = new Map([
+  ["wechat", "微信"],
+  ["apple", "Apple"],
+  ["phone", "手机号"],
+  ["email", "邮箱"],
+  ["google", "Google"],
+]);
+
 // Never query by the Feishu operator. A name is a search key, not proof of identity.
 export async function creationEvidence({ petName, at }, reader, query = queryProductionData) {
   const unknown = { state: "unknown" };
@@ -23,10 +31,17 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    f.error_code AS failure,f.duration_ms AS duration,f.metadata_json#>>'{runtimePreparation,phase}' AS phase,
    EXISTS(SELECT 1 FROM public.petwins_creation_events WHERE session_id=s.session_id AND event_type='creation_local_pet_created' AND created_at<=f.created_at) AS local,
    (SELECT duration_ms FROM public.petwins_creation_events WHERE session_id=s.session_id AND created_at>f.created_at AND metadata_json#>>'{runtimePreparation,phase}'='ready' ORDER BY created_at LIMIT 1) AS recovered,
+   login.provider AS login,to_char(login.result_consumed_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI') AS login_at,
+   (SELECT string_agg(DISTINCT provider,',' ORDER BY provider) FROM public.petwins_user_identities
+       WHERE user_id=s.user_id AND created_at<=s.created_at AND (released_at IS NULL OR released_at>s.created_at)) AS bound,
    stages.received,stages.acknowledged,stages.later_ack,
    a.platform,a.app_version AS ver,a.properties_json#>>'{session,identity,osVersion}' AS os,
    coalesce(a.properties_json->>'distribution',a.properties_json#>>'{session,identity,distribution}') AS channel
  FROM candidates s
+ LEFT JOIN LATERAL (SELECT provider,result_consumed_at FROM public.petwins_oauth_login_states
+   WHERE device_id=s.device_id AND device_id<>'' AND status='completed' AND completed_at IS NOT NULL
+     AND result_consumed_at BETWEEN s.created_at-interval '45 days' AND s.created_at
+   ORDER BY result_consumed_at DESC LIMIT 1) login ON true
  LEFT JOIN LATERAL (SELECT * FROM public.petwins_creation_events WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
      AND created_at BETWEEN s.created_at AND least(s.created_at+interval '1 day',to_timestamp(${at}/1000.0)+interval '2 minutes') ORDER BY created_at DESC LIMIT 1) f ON true
  LEFT JOIN LATERAL (
@@ -54,6 +69,12 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       !/^[\w.-]{1,96}$/.test(r.failure)
     )
       return unknown;
+    const bound = r.bound
+      ?.split(",")
+      .map((key) => providers.get(key))
+      .filter(Boolean)
+      .join("、");
+    const login = providers.get(r.login);
     const timeline = [
       r.at,
       r.local && "本地创建成功",
@@ -71,6 +92,9 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       state: "candidate",
       person: digest(["affected", r.subject]),
       version: r.ver,
+      bound: bound || undefined,
+      login,
+      loginAt: login ? r.login_at : undefined,
       environment: [r.platform, r.os, r.ver, r.channel]
         .filter((v) => typeof v === "string" && /^[\w .()+-]{1,35}$/.test(v))
         .join(" · "),

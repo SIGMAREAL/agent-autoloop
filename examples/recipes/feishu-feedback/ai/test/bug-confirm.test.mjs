@@ -8,6 +8,8 @@ import { createHash } from "node:crypto";
 import { Inbox } from "../intake.mjs";
 import { FeedbackTools } from "../tools.mjs";
 import { digest } from "../governance.mjs";
+import { loadView, renderA2ui } from "../../../../../plugins/feishu-replies/ui.mjs";
+import { readdirSync } from "node:fs";
 import { BugConfirmations, confirmationCard, resolveDevice } from "../bug-confirm.mjs";
 const chat = "oc_example",
   cid = createHash("sha256").update(chat).digest("hex"),
@@ -75,7 +77,7 @@ test("a draft has an immutable sender, one decision, an in-place update and no g
   const row = records.next();
   assert.equal(row.id, id);
   const draft = JSON.parse(row.draft);
-  const payload = await confirmationCard(draft);
+  const payload = await confirmationCard(draft, undefined, inbox.dir);
   assert.match(JSON.stringify(payload), /未匹配/);
   assert.doesNotMatch(JSON.stringify(payload), /ou_sender/);
   records.sent(id, "om_card");
@@ -106,7 +108,7 @@ test("the native form binds the current app, actor and message and stores one op
   const c = { ...cfg, bugGovernance: { ...cfg.bugGovernance, confirmation: { transport: "form", preview: true } } };
   const flow = new BugConfirmations(inbox, c);
   await flow.prepare(input, tools);
-  const card = await confirmationCard(JSON.parse(flow.next().draft));
+  const card = await confirmationCard(JSON.parse(flow.next().draft), undefined, inbox.dir);
   assert.equal(card.body.elements.at(-1).tag, "form");
   records.sent(id, "om_live");
   const event = {
@@ -131,20 +133,26 @@ test("the native form binds the current app, actor and message and stores one op
   assert.equal(result.relation, "不同问题");
   assert.equal(result.impact, "无法继续使用");
 });
-test("operators see only native form controls, never a reaction fallback", async () => {
-  const payload = await confirmationCard({
-    ...input,
-    device: { state: "candidate", environment: "macOS", timeline: "等待超时" },
-    cause: "进度层未退出",
-    next: "查首帧",
-    transport: "reactions",
-  });
+test("operators see only native form controls, never a reaction fallback", async (t) => {
+  const { inbox } = fixture(t);
+  const payload = await confirmationCard(
+    {
+      ...input,
+      device: { state: "candidate", environment: "macOS", timeline: "等待超时" },
+      cause: "进度层未退出",
+      next: "查首帧",
+      transport: "reactions",
+    },
+    undefined,
+    inbox.dir,
+  );
   assert.equal(payload.body.elements.at(-1).tag, "form");
   assert.match(JSON.stringify(payload), /进度层未退出/);
   assert.doesNotMatch(JSON.stringify(payload), /表情/);
 });
 
-test("long technical findings stay behind one disclosure and never truncate the similar issue", async () => {
+test("long technical findings stay behind one disclosure and never truncate the similar issue", async (t) => {
+  const { inbox } = fixture(t);
   const cause = "桌面确认超时。".repeat(30),
     next = "排查监听。".repeat(40);
   const d = {
@@ -154,14 +162,50 @@ test("long technical findings stay behind one disclosure and never truncate the 
     device: { state: "candidate", environment: "macos · 0.1.116", timeline: "本地创建成功 · 180 秒" },
   };
   for (const answer of [undefined, { choice: "confirm", relation: "同一次反馈", note: "补充".repeat(99) }]) {
-    const { body } = await confirmationCard(d, answer);
+    const { body } = await confirmationCard(d, answer, inbox.dir);
     const details = body.elements.find((x) => x.tag === "collapsible_panel");
     assert.ok(details && !details.expanded);
     assert.ok(JSON.stringify(details).includes(cause) && JSON.stringify(details).includes(next));
     const visible = JSON.stringify(body.elements.filter((x) => x !== details));
     assert.match(visible, /#41/);
-    assert.match(visible, /唯一候选/);
+    assert.match(visible, /匹配到 1 次接回记录/);
     assert.equal(visible.includes("确认提交"), !answer);
     if (answer) assert.ok(visible.includes(answer.note));
   }
+});
+
+test("an operator receives a bound A2UI form with verified sign-in evidence, no raw identifiers or arbitrary actions", async (t) => {
+  const { inbox } = fixture(t);
+  const card = await confirmationCard(
+    {
+      ...input,
+      device: {
+        state: "candidate",
+        person: "private-id",
+        login: "微信",
+        loginAt: "2026-12-16 00:22",
+        bound: "微信",
+        environment: "macos · 27.0.1 · 0.1.116 · website",
+        timeline: "超时",
+      },
+    },
+    undefined,
+    inbox.dir,
+  );
+  const ref = "a2ui:" + readdirSync(join(inbox.dir, "a2ui"))[0].split(".")[0];
+  const view = loadView(inbox.dir, ref);
+  const { components } = view.messages[0].createSurface;
+  for (const kind of ["ChoicePicker", "TextField", "Modal", "Button", "Row"])
+    assert.ok(components.some((x) => x.component === kind));
+  assert.doesNotMatch(JSON.stringify(view), /private-id|plain_text|select_static/);
+  assert.ok(card.body.elements.some((e) => e.tag === "column_set"));
+  assert.match(JSON.stringify(card), /微信/);
+  await assert.rejects(renderA2ui(view));
+  const form = {
+    name: "ops_bug",
+    fields: ["note", "impact", "relation"],
+    actions: ["ops_bug_confirm", "ops_bug_cancel"],
+  };
+  components.find((x) => x.action?.event).action.event.name = "other_action";
+  await assert.rejects(renderA2ui(view, { form }), /unsupported_a2ui_action/);
 });

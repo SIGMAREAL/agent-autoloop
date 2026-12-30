@@ -44,3 +44,15 @@ test("code lookup cannot access unrelated files, arbitrary refs or shell argumen
   for (const file of ["../.git/config", "src/../../secret.ts", "src/app.env", "/etc/passwd", "src/foo:bar.ts"])
     assert.throws(() => inspectSource({ source: "/missing", base: "master" }, { file, line: 1 }), /invalid_source/);
 });
+
+test("a consumed sign-in and an account binding are separate facts", async () => {
+  const lookup = (fields) =>
+    creationEvidence({ petName: "团子", at: Date.now() }, {}, async () => ({ rows: [{ ...record, ...fields }] }));
+  const d = await lookup({ login: "wechat", login_at: "2026-12-16 00:22", bound: "wechat" });
+  assert.equal(d.login, "微信");
+  assert.equal(d.loginAt, "2026-12-16 00:22");
+  assert.equal(d.bound, "微信");
+  const only = await lookup({ bound: "wechat,phone", login: "unknown_private_value" });
+  assert.equal(only.login, undefined);
+  assert.equal(only.bound, "微信、手机号");
+});

@@ -33,6 +33,7 @@ export async function renderReply(
   rule: string,
   stateDir?: string,
   image?: (url: string) => Promise<string | null>,
+  form?: import("./ui.mjs").FormOptions,
 ) {
   if (card.rule !== rule || card.kind !== "notice" || !["open", "closed"].includes(card.state))
     throw new Error("reply_fyi_required");
@@ -61,7 +62,7 @@ export async function renderReply(
           },
         ],
       };
-  const payload = await renderA2ui(view, { image });
+  const payload = await renderA2ui(view, { image, form });
   return {
     ...payload,
     config: { ...payload.config, update_multi: true },
