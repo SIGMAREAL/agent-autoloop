@@ -1,4 +1,5 @@
 // Never return raw identities or arbitrary event properties to the model.
+import { readFailureTrail } from "./bug-failure-trail.mjs";
 import { diagnostics } from "./bug-diagnostic.mjs";
 import { readFileSync } from "node:fs";
 import { queryProductionData } from "./production-data.mjs";
@@ -176,18 +177,8 @@ export async function signals(input, { reader, onboardingKeyFile }, query = quer
     return empty;
   const sql = databaseProbe(input);
   const trail = onboardingKeyFile
-    ? async (sid, anchor) => {
-        const { results } = await queryEvents(
-          readFileSync(onboardingKeyFile, "utf8").trim(),
-          `SELECT properties.diagnostic_id,toUnixTimestamp64Milli(timestamp),properties.action_name,properties.diagnostic_trail
-        FROM events WHERE properties.diagnostic_id='${sid}' AND properties.session_id='${sid}'
-        AND event IN ('ordinary.action_failed','onboarding_error') AND properties.environment='prod'
-        AND coalesce(toString(properties.is_test_user),'false')!='true'
-        AND timestamp BETWEEN fromUnixTimestamp64Milli(${anchor - 315000}) AND fromUnixTimestamp64Milli(${anchor})
-        ORDER BY timestamp DESC LIMIT 51`,
-        );
-        return results.length >= 51 ? [] : results;
-      }
+    ? (sid, anchor, owner) =>
+        readFailureTrail(sid, anchor, owner, (sql) => queryEvents(readFileSync(onboardingKeyFile, "utf8").trim(), sql))
     : undefined;
   const [db, ph, diagnostic] = await Promise.all([
     sql && reader
