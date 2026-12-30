@@ -24,6 +24,8 @@ export function invitationQuery(args, labels, web = false) {
   // Only canonical ASCII codes and ISO timestamps generated above enter this fixed read.
   // A multi-use code stays active after redemption. Its last-user field loses earlier accounts.
   const metrics = `count(redemption) AS uses, count(DISTINCT id) AS accounts,
+    count(redemption) FILTER (WHERE guest) AS guest_uses,
+    count(DISTINCT id) - count(DISTINCT id) FILTER (WHERE context IS DISTINCT FROM 'first_pet_bootstrap') AS creation_only,
     count(DISTINCT id) FILTER (WHERE signup) AS signups,
     count(DISTINCT id) FILTER (WHERE signup IS NOT FALSE) - count(DISTINCT id) FILTER (WHERE signup) AS unverified,
     count(DISTINCT id) FILTER (WHERE context = 'first_pet_bootstrap') AS at_creation`;
@@ -32,6 +34,10 @@ export function invitationQuery(args, labels, web = false) {
   ), hits AS (
     SELECT w.code, w.ord, c.id IS NOT NULL AS found, r.id AS redemption, r.redeemed_at AS redeemed, r.context,
       u.id, u.created_at AS registered, u.display_name AS name, u.phone, u.email,
+      CASE WHEN u.id IS NULL AND r.id IS NOT NULL THEN EXISTS (
+        SELECT 1 FROM public.petwins_users g WHERE g.id=public.petwins_invitation_canonical_user(r.user_id)
+          AND g.primary_provider='cat-fixture'
+      ) ELSE false END AS guest,
       CASE WHEN r.context = 'auth' THEN v.signup ELSE false END AS signup
     FROM wanted w LEFT JOIN public.petwins_invitation_codes c ON c.code=w.code
     LEFT JOIN public.petwins_invitation_redemptions r ON r.invitation_code_id=c.id
@@ -90,7 +96,7 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
   const sections = [
     reportTable(
       "各渠道用码情况",
-      ["渠道", "邀请码", "用码次数", "有效账号", "去重注册", ...(hasPending ? ["待核验"] : [])],
+      ["渠道", "邀请码", "用码次数", "用过码的注册账号", "注册时填码人数", ...(hasPending ? ["待核验"] : [])],
       channels.map((i) => [
         i.label || "未标注",
         i.code,
@@ -99,11 +105,17 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
       ]),
     ),
   ];
+  const single = channels.length === 1;
+  const subject = single && channels[0].label ? channels[0].label + " · " : "";
+  const code = single ? "这个码" : "这些码";
   const summary = [
-    `${channels.length === 1 && channels[0].label ? channels[0].label + " · " : ""}已核实去重注册 ${totals.signups} 人，关联 ${totals.accounts} 个有效账号，共用码 ${totals.uses} 次。`,
-    ...(totals.at_creation ? [`有 ${totals.at_creation} 个有效账号在创建宠物时补填了邀请码。`] : []),
-    ...(totals.unverified ? [`另有待核验 ${totals.unverified} 人，未计入注册人数。`] : []),
-    countingMethod,
+    `${subject}${totals.accounts} 个已注册账号用过${code}，其中 ${totals.signups} 人在注册时填码` +
+      (totals.creation_only ? `，另 ${totals.creation_only} 人只在创建宠物时填码。` : "。"),
+    ...(totals.guest_uses
+      ? [`共用码 ${totals.uses} 次，其中 ${totals.guest_uses} 次是访客用码，不计入注册人数。`]
+      : []),
+    ...(totals.unverified ? [`待核验 ${totals.unverified} 人，暂未计入注册人数。`] : []),
+    ...(!single ? ["跨邀请码去重，同一账号在合计中只算一次。"] : []),
   ];
   if (bound) summary.unshift(`已在本群保存 ${bound} 组学校与邀请码的对应关系。`);
   if (channels.every((i) => !i.found)) summary.splice(0, summary.length, "未找到对应的邀请码，无法统计注册人数。");
@@ -118,13 +130,13 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
           labels[d.code] || "未标注",
           d.code,
           d.signup
-            ? "注册时认证"
+            ? "注册时填码"
             : d.context === "auth"
               ? d.signup === false
                 ? "登录时用码"
                 : "待核验"
               : d.context === "first_pet_bootstrap"
-                ? "创建宠物"
+                ? "创建宠物时填码"
                 : d.context || "其他",
           d.name,
           local(d.registered),

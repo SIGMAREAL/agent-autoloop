@@ -38,7 +38,8 @@ test(
     SELECT i,c,u,'d','2026-01-01 00:00Z'::timestamptz + delay * interval '1 millisecond',ctx FROM (VALUES
       (1,1,'slow',6500,'auth'),(2,2,'alias',5000,'auth'),(3,2,'quick',500,'auth'),
       (4,1,'guest',200,'first_pet_bootstrap'),(5,1,'test',300,'auth'),(6,2,'missing',450,'auth'),
-      (7,1,'later',400,'first_pet_bootstrap'),(8,1,'oauth',2900,'auth')) t(i,c,u,delay,ctx);
+      (7,1,'later',400,'first_pet_bootstrap'),(8,1,'oauth',2900,'auth'),
+      (9,2,'oauth',8500,'first_pet_bootstrap')) t(i,c,u,delay,ctx);
     INSERT INTO auth.audit_log_entries SELECT '2026-01-01 00:00Z',
       jsonb_build_object('action','user_signedup','actor_id','admin','traits',jsonb_build_object('user_id',id,'provider','phone'))
       FROM public.petwins_users WHERE primary_provider='phone' AND id!='missing';
@@ -70,11 +71,15 @@ test(
     assert.equal(data.totals.accounts, 5);
     assert.equal(data.totals.signups, 2);
     assert.equal(data.totals.unverified, 1);
-    assert.equal(data.totals.at_creation, 1);
+    assert.equal(data.totals.at_creation, 2);
+    assert.equal(data.totals.guest_uses, 1);
+    assert.equal(data.totals.creation_only, 1);
     assert.deepEqual(
       data.invitations.map((r) => r.signups),
       [2, 1, 0],
     );
+    assert.equal(data.invitations[1].creation_only, 1);
+    assert.equal(data.details.filter((d) => d.id === "oauth").length, 2);
     assert.deepEqual(Object.fromEntries(data.details.map((d) => [d.id, d.signup])), {
       slow: true,
       quick: false,

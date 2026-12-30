@@ -121,7 +121,7 @@ export function attachView(config, args, stats, detailDir) {
     plan.source === "onboarding"
       ? stats.summary
       : plan.source === "invitations"
-        ? "已核实去重注册 " + t.signups + " 人。"
+        ? t.signups + " 人在注册时填码。"
         : "有效新注册 " +
           t.registrations +
           " 人，创建宠物 " +
