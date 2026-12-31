@@ -150,3 +150,21 @@ test("show the effective prefix, keep untrusted notes literal, and show recent p
   const list = await renderA2ui(controlCard(await open("invite", {})));
   assert.equal(list.body.elements.find((v) => v.tag === "table").rows.length, 1);
 });
+
+test("shutdown drains accepted actions without delaying the platform acknowledgement", async () => {
+  const { trackActions } = await import("../../feedback/ai/controls.mjs");
+  const pending = Promise.withResolvers();
+  const handle = trackActions(() => {
+    return { response: { accepted: true }, work: pending.promise };
+  });
+  assert.deepEqual(handle({}), { accepted: true });
+  let closed = false;
+  const draining = handle.drain().then(() => {
+    closed = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, false);
+  pending.resolve();
+  await draining;
+  assert.equal(closed, true);
+});

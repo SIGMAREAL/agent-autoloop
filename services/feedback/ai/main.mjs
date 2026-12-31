@@ -97,6 +97,7 @@ async function stop() {
   clearInterval(confirmTimer);
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
+  await control?.drain();
   while (busy || confirmBusy) await new Promise((resolve) => setTimeout(resolve, 50));
   inbox.close();
   release();
