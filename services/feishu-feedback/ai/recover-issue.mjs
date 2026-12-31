@@ -15,7 +15,7 @@ for (let i = 0; i < args.length; i++) {
 }
 if (!options.config || statSync(options.config).mode & 0o077) throw new Error("private_ai_config_required");
 const config = JSON.parse(readFileSync(options.config, "utf8"));
-const inbox = new Inbox(config.stateDir, config.allowedConversations);
+const inbox = new Inbox(config.stateDir, config.allowedConversations, config.eventType);
 try {
   const deliveryId = options["delivery-id"],
     actionKey = options["action-key"] ?? null;

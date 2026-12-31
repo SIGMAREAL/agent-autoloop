@@ -1,4 +1,5 @@
 // Prevent channel escapes, duplicate messages, and bot reply loops at the Slack boundary.
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeMessage, conversationId, downloadAttachments } from "../relay.mjs";
@@ -103,6 +104,29 @@ test("a reused database cannot reroute messages or receipts, and Slack pings alw
   const old = new Inbox(dir, allowed, "slack.feedback");
   old.accept(msg);
   old.close();
+  const cfg = join(dir, "config.json");
+  writeFileSync(
+    cfg,
+    JSON.stringify({ repo: "example/app", stateDir: dir, allowedConversations: allowed, eventType: "slack.feedback" }),
+    {
+      mode: 0o600,
+    },
+  );
+  const recovery = spawnSync(
+    process.execPath,
+    [
+      "--no-warnings",
+      join(import.meta.dirname, "../../feishu-feedback/ai/recover-issue.mjs"),
+      "--config",
+      cfg,
+      "--delivery-id",
+      "f".repeat(64),
+    ],
+    { encoding: "utf8", env: { PATH: "" } },
+  );
+  assert.equal(recovery.status, 1);
+  assert.equal(JSON.parse(recovery.stderr).error, "unknown_feedback");
+
   assert.throws(() => new Inbox(dir, allowed), /feedback_state_route_mismatch/);
   assert.throws(() => new Inbox(dir, ["b".repeat(64)], "slack.feedback"), /unauthorized_conversation/);
   const inbox = new Inbox(dir, allowed, "slack.feedback");
