@@ -385,8 +385,19 @@ export async function patcher(c, file, r) {
     await target.publish(card, ref, "control-" + hash(ref));
   };
 }
+export function trackActions(start) {
+  const pending = new Set();
+  const handle = (event) => {
+    const { response, work } = start(event);
+    const task = work.catch(() => console.error("control_action_failed")).finally(() => pending.delete(task));
+    pending.add(task);
+    return response;
+  };
+  handle.drain = () => Promise.all(pending);
+  return handle;
+}
 export function callbackHandler(c, path) {
-  return (e) => {
+  return trackActions((e) => {
     const r = controlActor(c, e.source.conversationId);
     const plan = loadPlan(c.viewStore, e.control);
     if (!e.ref || plan.scope !== "dm:" + r.actor || plan.realm !== r.realm || plan.source !== "control")
@@ -400,11 +411,11 @@ export function callbackHandler(c, path) {
     } finally {
       db.close();
     }
-    void patcher(c, path, r)
-      .then((patch) => controlRequest(c, r, e.control, { op: e.choice, rev: e.rev }, { patch, ref: e.ref }))
-      .catch(() => console.error("control_action_failed"));
-    return { accepted: true, deliveryId: e.deliveryId };
-  };
+    const work = patcher(c, path, r).then((patch) =>
+      controlRequest(c, r, e.control, { op: e.choice, rev: e.rev }, { patch, ref: e.ref }),
+    );
+    return { work, response: { accepted: true, deliveryId: e.deliveryId } };
+  });
 }
 
 // Only verified, same-sender receipts are imported. No write is ever sent to the invitation API here.
