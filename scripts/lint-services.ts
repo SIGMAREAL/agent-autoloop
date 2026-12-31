@@ -9,21 +9,22 @@ const deployment =
   /(?:^|\/)(?:package(?:-lock)?\.json|wrangler\.(?:toml|jsonc?)|Dockerfile(?:\..*)?|\.slack\/hooks\.json|(?:docker-)?compose\.ya?ml|Procfile|[^/]+\.(?:service|plist))$/;
 const production =
   /^(?:package\.json$|\.github\/workflows\/|(?:web|services|plugins|kernel|host|protocol|worker|bin|cli|scripts)\/)/;
-function files(dir = "", found = new Map<string, string>()) {
-  for (const item of readdirSync(join(root, dir), { withFileTypes: true })) {
+export function files(base: string, dir = "", found = new Map<string, string>()) {
+  for (const item of readdirSync(join(base, dir), { withFileTypes: true })) {
     if (ignore.has(item.name)) continue;
     const path = posix.join(dir, item.name);
-    if (item.isDirectory()) files(path, found);
+    if (item.isDirectory()) files(base, path, found);
     else if (item.isFile() && (production.test(path) || deployment.test(path))) {
       const source =
-        /\.(?:[cm]?[jt]sx?|py|sh|ps1|ya?ml|toml|jsonc?)$/.test(path) && !path.endsWith("package-lock.json");
-      found.set(path, source ? readFileSync(join(root, path), "utf8") : "");
+        (deployment.test(path) || /\.(?:[cm]?[jt]sx?|py|sh|ps1|ya?ml|toml|jsonc?)$/.test(path)) &&
+        !path.endsWith("package-lock.json");
+      found.set(path, source ? readFileSync(join(base, path), "utf8") : "");
     }
   }
   return found;
 }
 
-export function lint(input: ReadonlyMap<string, string> = files()) {
+export function lint(input: ReadonlyMap<string, string> = files(root)) {
   const errors: string[] = [];
   const services = new Set<string>();
   for (const [path, source] of input) {

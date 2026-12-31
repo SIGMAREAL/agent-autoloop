@@ -94,3 +94,29 @@ test("original file bytes are bounded and never send the bot token to arbitrary 
   assert.equal(calls, 0);
   assert.equal(denied[0].status, "unavailable");
 });
+
+test("a reused database cannot reroute messages or receipts, and Slack pings always reach the agent", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "slack-route-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const msg = normalizeMessage(config, body, { ...event, text: "ping" });
+  const allowed = [msg.source.conversationId];
+  const old = new Inbox(dir, allowed, "slack.feedback");
+  old.accept(msg);
+  old.close();
+  assert.throws(() => new Inbox(dir, allowed), /feedback_state_route_mismatch/);
+  assert.throws(() => new Inbox(dir, ["b".repeat(64)], "slack.feedback"), /unauthorized_conversation/);
+  const inbox = new Inbox(dir, allowed, "slack.feedback");
+  t.after(() => inbox.close());
+  let type;
+  await dispatchOne(
+    inbox,
+    { eventType: "slack.feedback", progress: { localPing: true }, rule: "slack", hubUrl: "http://localhost" },
+    async (_, opts) => {
+      type = JSON.parse(opts.body).type;
+      return Response.json({ event: 1, routed: ["slack"] });
+    },
+  );
+  assert.equal(type, "slack.feedback");
+  inbox.db.prepare("UPDATE feedback SET envelope=json_set(envelope,'$.schema','petwins.feishu.message.v1')").run();
+  assert.throws(() => inbox.get(msg.deliveryId), /feedback_state_route_mismatch/);
+});

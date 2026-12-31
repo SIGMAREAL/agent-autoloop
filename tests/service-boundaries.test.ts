@@ -1,7 +1,10 @@
 // Production entry points must not quietly move back into recipes or depend on a demo.
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { lint } from "../scripts/lint-services.ts";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { files, lint } from "../scripts/lint-services.ts";
 
 test("repository services are separate from runnable examples", () => {
   assert.deepEqual(lint(), []);
@@ -36,6 +39,17 @@ test("an example may be used by another example or by tests", () => {
     ),
     [],
   );
+});
+
+test("scan real deployment files even without a code extension", (t) => {
+  const base = mkdtempSync(join(tmpdir(), "service-lint-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const dir = join(base, "services", "other");
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["Dockerfile", "Procfile", "app.service", "app.plist"]) {
+    writeFileSync(join(dir, name), "node examples/recipes/old/main.mjs");
+    assert.ok(lint(files(base)).some((e) => e.includes(name)));
+  }
 });
 
 test("release wiring and runtime imports cannot depend on examples", () => {

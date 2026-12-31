@@ -51,6 +51,20 @@ export class Inbox {
       CREATE INDEX IF NOT EXISTS issue_write_attempt_scope ON issue_write_attempts(feedback_id,action_key,id);
       CREATE TABLE IF NOT EXISTS issue_write_recoveries(
         feedback_id TEXT NOT NULL,action_key TEXT NOT NULL,at TEXT NOT NULL,reason TEXT NOT NULL,checked INTEGER NOT NULL);`);
+    // Validate existing state before any recovery, including databases created before this check.
+    try {
+      const routes = this.db.prepare(
+        "SELECT DISTINCT json_extract(envelope,'$.schema') AS schema, json_extract(envelope,'$.source.conversationId') AS conversation FROM feedback",
+      );
+      for (const route of routes.iterate()) this.assertRoute(route.schema, route.conversation);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+  assertRoute(schema, conversation) {
+    if (schema !== this.schema) throw Error("feedback_state_route_mismatch");
+    if (!this.allowed.has(conversation)) throw Error("unauthorized_conversation");
   }
   get(id) {
     if (!isId(id)) throw new Error("invalid_feedback_id");
@@ -70,6 +84,7 @@ export class Inbox {
         ...(a.decision ? {} : { writeFailure: this.writeFailure(id, a.action_key) }),
       }));
     const envelope = JSON.parse(r.envelope);
+    this.assertRoute(envelope.schema, envelope.source?.conversationId);
     for (const recovery of this.db
       .prepare("SELECT position,metadata FROM recovered_resources WHERE feedback_id=?")
       .all(id))
@@ -603,6 +618,7 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
   // Only a standalone liveness check can bypass dispatch. Preserve requests with other content.
   const { message, attachments } = row.envelope;
   if (
+    inbox.eventType === "feishu.feedback" &&
     config.progress?.localPing &&
     message.type === "text" &&
     !attachments.length &&
