@@ -109,3 +109,31 @@ test("device keys cannot manage the library or create shares", async () => {
   assert.ok(!assetPermission("PUT", "/v1/devices", "bot"));
   assert.ok(!assetPermission("DELETE", "/v1/assets", "bot"));
 });
+
+test("managed platform or job without policy is denied and a running job notices revocation", async (t) => {
+  const { jobFile } = await import("../../../../platforms/core/rbac.mjs");
+  const { check, requestScope } = await import("../authorization.mjs");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(tmpdir() + "/job-");
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const config = dir + "/config",
+    file = dir + "/policy";
+  const save = (path, obj) => writeFileSync(path, JSON.stringify(obj), { mode: 0o600 });
+  const p = policy();
+  p.routes.private.allow.push("jobs", "notify");
+  p.jobs = { creation: { enabled: true, creator: request("private", owner), actions: ["notify"] } };
+  save(file, p);
+  save(config, {});
+  assert.throws(() => jobFile(config, "creation", "notify"));
+  save(config, { authority: { file, job: "creation" } });
+  jobFile(config, "creation", "notify");
+  assert.throws(() => jobFile(config, "pr", "notify"));
+  p.jobs.creation.enabled = false;
+  save(file, p);
+  assert.throws(() => jobFile(config, "creation", "notify"));
+  for (const platform of ["slack", "feishu"]) {
+    assert.throws(() => check({ platform }, {}, "chat"));
+    assert.throws(() => requestScope({ platform }, {}, {}, "read_context", {}));
+  }
+});

@@ -8,6 +8,7 @@ export async function authorize(user, plan, c, member) {
   if ((plan.detail || plan.source === "invitations") && plan.scope !== c.detail) deny();
   const direct = plan.scope === "dm:" + hash(actor);
   if (!direct && (!c.chats.includes(plan.scope) || !(await member(plan.scope, actor)))) deny();
+  if (c.ai?.platform && !c.ai.access) deny();
   if (c.ai?.access) {
     const { file } = c.ai.access;
     const id = hash(actor),

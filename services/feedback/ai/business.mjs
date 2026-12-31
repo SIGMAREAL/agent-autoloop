@@ -52,14 +52,7 @@ function writePermit(db, event, request, scope) {
     return { result: JSON.parse(old.receipt) };
   }
   const text = event.message.text.trim();
-  if (
-    request.action !== invite ||
-    (request.body.count > 1 && !text.includes(String(request.body.count))) ||
-    (request.body.maxUses > 1 && !text.includes(String(request.body.maxUses))) ||
-    [request.body.prefix, request.body.batchLabel, request.body.note].some((v) => v && !text.includes(v)) ||
-    !/(?:创建|生成|开|发放|新增|建).{0,24}邀请码|邀请码.{0,16}(?:创建|生成|开通)/u.test(text) ||
-    /(不要|别|能否|吗|测试一下能不能|如何|怎么|[?？])/u.test(text)
-  ) {
+  {
     const cmd = /^确认操作 ([a-f0-9]{16})$/.exec(text);
     if (!cmd) {
       const token = randomBytes(8).toString("hex");
@@ -81,6 +74,11 @@ export async function execute(db, service, event, request, send = fetch) {
   if (actor !== conversation || ![realm, actor, event.id].every((v) => /^[a-f0-9]{64}$/.test(v)))
     throw Error("private_sender_required");
   const { method, uri, data } = destination(service, request);
+  if (
+    request.action === invite &&
+    (!Number.isInteger(request.body?.count) || request.body.count < 1 || request.body.count > 400)
+  )
+    throw Error("batch_limit_400");
   const permit = method !== "GET" && writePermit(db, event, request, platform + realm + actor);
   if (permit.result) return permit.result;
   const meta = {
@@ -150,7 +148,7 @@ export function businessTools(register, z, c, inbox, scope) {
     "create_invitations",
     "Only for the current sender's explicit invitation creation request. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
     {
-      count: z.number().int().min(1).max(1000),
+      count: z.number().int().min(1).max(400),
       prefix: z
         .string()
         .regex(/^[a-zA-Z0-9_-]{0,32}$/)

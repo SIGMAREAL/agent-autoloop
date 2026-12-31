@@ -1,11 +1,13 @@
 import { principal, requireRight, tools, assign, roles, decide, policy } from "../../../platforms/core/rbac.mjs";
 export function check(c, source, operation) {
-  if (!c.access) return;
+  if (!c.access && !c.platform) return;
+  if (!c.access) throw Error("access_denied");
   return requireRight(c.access.file, principal(c, source), operation);
 }
 export function requestScope(c, inbox, context, name, args) {
   if (!Object.hasOwn(tools, name)) throw Error("unregistered_tool");
   if (!c.access) {
+    if (c.platform) throw Error("access_denied");
     if (
       ["business_operation", "business_catalog", "create_invitations", "my_permissions", "assign_role"].includes(name)
     )
@@ -37,7 +39,8 @@ export function requestScope(c, inbox, context, name, args) {
   });
 }
 export function accountTools(register, z, c, scope) {
-  if (!c.access) return;
+  if (!c.access && !c.platform) return;
+  if (!c.access) throw Error("access_denied");
   const response = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
   register(
     "my_permissions",

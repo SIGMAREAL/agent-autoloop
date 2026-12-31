@@ -202,5 +202,5 @@ export function jobRight(binding, job, operation) {
 }
 export function jobFile(path, name, action) {
   const config = JSON.parse(readFileSync(path, "utf8"));
-  if (config.authority) jobRight(config.authority, name, action);
+  jobRight(config.authority, name, action);
 }

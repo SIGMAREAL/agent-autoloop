@@ -69,7 +69,7 @@ export function records(config, date) {
   return items;
 }
 async function main() {
-  const [path, cmd, kind, ref] = process.argv.slice(2);
+  const [path, cmd, kind, ref, scenario] = process.argv.slice(2);
   const cfg = read(path),
     { file } = cfg,
     p = policy(file);
@@ -82,8 +82,8 @@ async function main() {
       requireRight(file, p.operator, "audit");
       if (cmd === "evidence")
         console.log(JSON.stringify(db.prepare("select * from evidence order by day desc limit 100").all()));
-      else if (cmd === "changed") db.prepare("UPDATE cases SET changed=? WHERE kind=?").run(day(Date.now()), kind);
-      else confirm(db, kind, ref, cmd);
+      else if (cmd === "changed") db.prepare("UPDATE cases SET changed=? WHERE id=?").run(day(Date.now()), kind);
+      else console.log(confirm(db, kind, ref, cmd, scenario));
       return;
     }
     if (!["review", "report", "preview"].includes(cmd)) throw Error("unknown_task");

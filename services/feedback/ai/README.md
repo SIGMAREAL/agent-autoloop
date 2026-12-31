@@ -404,8 +404,8 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 
 部署人员用 `migrate-access.mjs <home> <private-stage>` 预演首次迁移，逐份复核 plan.json，保留既有角色和任务开关。用 `provision-business.mjs <access.json> <backend-catalog.json> <private-client.json> <public-policy.json>` 对照获批后端目录生成独立签名身份。只有最后一个文件可交给 API。撤回公钥策略会停止服务请求，不影响人工管理后台。不得将私钥、配置和真实聊天放入仓库。
 
-私聊可要求“生成 3 个邀请码，前缀 CAMP，每个最多用 2 次”。需要核对的其他修改会先显示预览，10 分钟内由同一发起人回复确认。归档当前素材版本可能会移除当前发布版本。回执不明时核对审计，禁止重复提交。
+私聊可要求“生成 3 个邀请码，前缀 CAMP，每个最多用 2 次”。每次最多 400 个，所有写入都先显示预览，10 分钟内由同一发起人回复确认。归档当前素材版本可能会移除当前发布版本。回执不明时核对审计，禁止重复提交。
 
 `schedule-review.mjs <home> <stage> <release> <owner-chat>` 生成待审核的两条规则。按北京时间每天 03 点复盘前一日、09 点向绑定的负责人私聊发报告。仅分析获批的企业群和本人私聊。原文仅在本地计算时读取，不另存原文、参数、工具返回或联系方式。复盘数据库保留 30 天的哈希引用、计数和耗时。只有明确确认的分类和脱敏跟踪结果长期保存。工具表为每次调用追加一行。
 
-`node review-cli.mjs <review.json> preview` 只渲染。用 `evidence` 查看私有引用，`preference <类别> <引用>` 或 `problem <类别> <引用>` 人工确认后，只有问题会在复盘时查重和建单。用 `changed <类别>` 标记改进生效日，对照前后发生率。趋势本身不能证明因果。停用对应任务可立即阻止下次执行。复盘不会修改提示词、权限或代码。
+`node review-cli.mjs <review.json> preview` 只渲染。用 `evidence` 查看私有引用，`preference <类别> <引用>` 或 `problem <类别> <引用> <场景>` 人工确认后，只有问题会在复盘时查重和建单。场景可选 reply、statistics、assets、invitations、issues、documents、access，对应不同的脱敏回归问题。用 `changed <返回编号>` 标记改进生效日，对照前后发生率。趋势本身不能证明因果。停用对应任务可立即阻止下次执行。复盘不会修改提示词、权限或代码。

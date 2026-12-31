@@ -35,8 +35,8 @@ for (const [file, guard] of Object.entries({
   "plugins/github-pr-notify/main.ts": "jobFile(",
   "plugins/ithaca-results/main.ts": "jobFile(",
   "services/feedback/ai/bug-worker.mjs": "jobFile(",
-  "services/notifications/relay.mjs": "await output(",
-  "services/notifications/creation/main.mjs": "await output(",
+  "services/notifications/relay.mjs": "jobRight(",
+  "services/notifications/creation/main.mjs": "jobFile(",
   "services/maozai-assets/worker.mjs": "assetPermission(",
 })) {
   const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");

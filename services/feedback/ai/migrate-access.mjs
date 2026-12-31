@@ -127,6 +127,8 @@ for (const [job, path, action] of [
   ["bugs", join(base, "enterprise-bugs/ai.json"), "bugs"],
   ["review", null, "review"],
   ["report", null, "notify"],
+  ["creation", null, "notify"],
+  ["wecom", null, "notify"],
 ]) {
   policy.jobs[job] = { creator: privateActor, actions: [action], enabled: true };
   if (path) changes.set(path, { ...(changes.get(path) ?? read(path)), authority: { file, job } });

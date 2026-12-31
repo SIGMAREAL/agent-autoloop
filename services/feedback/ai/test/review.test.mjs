@@ -49,3 +49,24 @@ test("Shanghai observation days and tentative signals do not expose evidence or 
   await follow(db, api);
   assert.equal(writes, 1);
 });
+test("distinct scenarios in one category track independently and a rejected issue can retry", async () => {
+  const db = store(":memory:");
+  db.prepare("insert into evidence values(?,?,?,?)").run("today", "slow", "ref", 1);
+  for (const scenario of ["statistics", "assets", "statistics"]) confirm(db, "slow", "ref", "problem", scenario);
+  assert.throws(() => confirm(db, "slow", "ref", "problem", "test@example.com"));
+  let n = 0;
+  const api = async (method, path, data) => {
+    if (method === "GET")
+      return path === "search/issues"
+        ? { items: [], total_count: 0 }
+        : { number: Number(path.split("/").pop()), state: "closed" };
+    if (n++ === 0) throw Object.assign(Error("rejected"), { outcome: "rejected" });
+    assert.match(data.body, /预期/);
+    return { number: n, state: "open" };
+  };
+  await assert.rejects(follow(db, api));
+  await follow(db, api);
+  await follow(db, api);
+  assert.equal(n, 3);
+  assert.equal(db.prepare("select count(distinct issue) as n from cases where state='closed'").get().n, 2);
+});

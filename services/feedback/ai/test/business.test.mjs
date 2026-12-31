@@ -54,8 +54,10 @@ test("signed invitation creation and duplicate delivery return the same receipt"
       { status: 201 },
     );
   };
-  const r = await execute(db, service, event, payload, mock);
-  assert.deepEqual(await execute(db, service, event, payload, mock), r);
+  const { confirm } = await execute(db, service, { ...event, id: hash("first") }, payload, mock);
+  const approved = { ...event, message: { text: confirm } };
+  const r = await execute(db, service, approved, payload, mock);
+  assert.deepEqual(await execute(db, service, approved, payload, mock), r);
   const cards = JSON.stringify(invitationViews(r.codes));
   assert.match(cards, /FOO/);
   assert.match(cards, /3 次/);
@@ -70,8 +72,10 @@ test("ambiguous writes are held and unrelated actions and paths are rejected", a
     calls++;
     throw Error("connection lost");
   };
+  const { confirm } = await execute(db, service, { ...event, id: hash("first") }, payload, send);
+  const approved = { ...event, message: { text: confirm } };
   for (const args of [payload, payload, { action: "admin.create" }, { action: "products.delete", id: "../users" }])
-    await assert.rejects(execute(db, service, event, args, send));
+    await assert.rejects(execute(db, service, approved, args, send));
   assert.equal(calls, 1);
 });
 test("deletion requires matching private confirmation, is single-use and cannot change targets", async () => {
@@ -91,4 +95,19 @@ test("deletion requires matching private confirmation, is single-use and cannot 
   await execute(db, service, approved, args, send);
   await assert.rejects(execute(db, service, { ...approved, id: hash("other") }, args, send));
   assert.equal(calls, 1);
+});
+
+test("invitation counts and limits must be confirmed and fit the notice budget", async () => {
+  const db = new DatabaseSync(":memory:");
+  const send = () => assert.fail("unconfirmed write");
+  const request = { ...event, message: { text: "创建1个邀请码，每个最多使用20次" } };
+  const wrong = { ...payload, body: { count: 20, maxUses: 1 } };
+  const r = await execute(db, service, request, wrong, send);
+  assert.deepEqual(r.preview, wrong);
+  await assert.rejects(
+    execute(db, service, { ...event, message: { text: r.confirm } }, payload, send),
+    /invalid_confirmation/,
+  );
+  await assert.rejects(execute(db, service, request, { ...payload, body: { count: 401 } }, send), /batch_limit/);
+  assert.equal(invitationViews(Array.from({ length: 400 }, (_, i) => ({ code: String(i), maxUses: 1 }))).length, 10);
 });
