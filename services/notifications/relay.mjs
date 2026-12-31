@@ -75,7 +75,7 @@ function destination(config, event) {
 
 function respond(res, status, data) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
-  res.end(JSON.stringify(data ?? { status: "not_delivered" }));
+  res.end(JSON.stringify(data ?? { status: status === 409 ? "unconfirmed" : "not_delivered" }));
 }
 
 export async function listen(config, socket, filename, send = fetch) {

@@ -120,8 +120,8 @@ test("explicit rejection can retry, ambiguous outcome remains held without leaki
   assert.equal((await post())[0], 502);
   assert.equal((await post())[0], 200);
   const next = { ...event, id: "other" };
-  assert.equal((await post(next))[0], 409);
-  assert.equal((await post(next))[0], 409);
+  assert.deepEqual(await post(next), [409, { status: "unconfirmed" }]);
+  assert.deepEqual(await post(next), [409, { status: "unconfirmed" }]);
   assert.equal(n, 3);
 });
 
