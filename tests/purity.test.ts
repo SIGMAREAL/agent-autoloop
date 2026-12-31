@@ -3,7 +3,8 @@
 // runs the plugins comes to know one of them by name, or to import it.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { isBuiltin } from "node:module";
 import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
@@ -56,8 +57,34 @@ test("nothing is installed to run it", () => {
   assert.deepEqual(manifest.dependencies ?? {}, {});
 });
 
-test("there's no interface in it", () => {
-  assert.ok(!existsSync(join(root, "web")));
+test("the web workspace installs independently of the hub", () => {
+  const read = (name: string) => JSON.parse(readFileSync(join(root, name, "package.json"), "utf8"));
+  assert.equal(read(".").workspaces, undefined);
+  const web = read("web");
+  assert.equal(web.private, true);
+  assert.deepEqual(web.workspaces, ["apps/*", "packages/*"]);
+  assert.ok(existsSync(join(root, "web", "package-lock.json")));
+  assert.ok(!existsSync(join(root, "examples", "recipes", "web", "package.json")));
+});
+
+test("the hub runs without the web workspace or its dependencies", () => {
+  const runtime = ["bin", "cli", "host", "kernel", "protocol", "worker"];
+  for (const folder of runtime) {
+    for (const file of readdirSync(join(root, folder), { recursive: true }).map(String)) {
+      if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+      const source = join(root, folder, file);
+      const text = readFileSync(source, "utf8");
+      const imports = /(?<!["'])\b(?:(?:from|import)\s*["']|(?:import|require)\s*\(\s*["'`])([^"'`]+)["'`]/g;
+      for (const [, specifier] of text.matchAll(imports)) {
+        if (isBuiltin(specifier)) continue;
+        const target = relative(root, resolve(dirname(source), specifier)).split(sep)[0];
+        assert.ok(specifier.startsWith(".") && runtime.includes(target), folder + "/" + file + " imports " + specifier);
+      }
+    }
+  }
+});
+
+test("the kernel stays free of interface code", () => {
   for (const [file, text] of kernel) assert.ok(!/<script|cookie/i.test(text), file);
 });
 

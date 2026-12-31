@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm --prefix ../web run build",
+    "build": "npm --prefix ../../../web run build",
     "test": "node --test test/*.test.mjs",
     "deploy": "npm run build && wrangler deploy --keep-vars"
   }

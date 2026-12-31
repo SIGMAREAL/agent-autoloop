@@ -5,17 +5,18 @@
 ## 原则
 
 - **内核只收、只分、只派、只记。** `kernel/` 不主动连接任何东西，不知道任何产品的名字。`tests/purity.test.ts` 守着这几条，也守着 host、protocol、worker 不认识具体产品。新的产品、新的连接方式都是外面的插件。
-- **没有界面。** 中台只有口子：事件插件、接单程序、通道、本人。总览页、大屏都是别人用这些口子做的客户端，不进这个仓库。唯一的页面是卡片链接：一个不跑脚本的表单，给只会发文字的通道用。
+- **前端独立。** 网页应用放在根目录 [web/apps/](web/README.md)，复用模块放在 `web/packages/`。前端使用独立的 npm 工作区和锁文件。`bin/`、`cli/`、`host/`、`kernel/`、`protocol/`、`worker/` 只能直接导入 Node 内置模块和这六个目录内的代码。插件仍由加载器按配置加载。中台自带的无脚本卡片表单保持独立。
 - **协议是产品。** 改协议就是改所有插件的约定：先核对 `docs/protocol.md` 与现有行为测试，改了要写清兼容。
 - **文字是资料，规则才是指令。** 事件里的字不进提示词，也影响不了交给谁、在哪、用什么权限。
 - **一轮不等人。** 要问人就结束这一轮。不加任何让 Agent 阻塞等待的东西。
-- **没有运行时依赖。** Node 24 自带的够用。`package.json` 不写 `dependencies`。
+- **中台没有运行时依赖。** 根目录 `package.json` 不声明 `dependencies` 或 `workspaces`。安装、启动和更新中台都不需要构建网页。
 - 代码只写现在需要的。加锁、重试、兜底，要有真实事故或接口文档作依据。
 
 ## 怎么改
 
 - 测试写在实现之前，每个测试文件开头先写它防的失败方式；修 bug 先写复现它的失败测试。一个行为一条测试，边角情况不单写，不补复述实现的测试。
 - `npm test`、`npm run typecheck` 和 `npm run format:check` 都要过。没动 `kernel/`、`protocol/`、`sim/` 时，`npm run test:quick` 跳过模拟和穷举，其余测试照跑。
+- 改动前端时从仓库根目录执行 `npm run web:install && npm run web:build && npm run web:test`，并验证相关 Worker 的旧链接和原有授权边界。
 - `main` 合并前必须通过 Ubuntu、macOS 和 Windows 的 `check`，三项都核对 PR 的最终提交。
 - CI 由 `scripts/ci-scope.sh` 按改动范围分流：纯文档全部跳过；其他代码的 PR 跳过模拟和穷举；`kernel/`、`protocol/` 和模拟本身的 PR 另跑 2 万步模拟（`npm run test:sim`）；只有改 `tests/simulation.test.ts`、`sim/enumerate.ts` 的 PR 跑完整检查，别处跑不到它们。合进 main 后都再跑一遍快速测试和安装冒烟。`nightly` 工作流每天跑一次 20 万步模拟、穷举、强杀和变异，并用最新的 Node 跑快速测试和安装冒烟；改 `sim/` 或它自己的 PR 只跑强杀和变异。让测试读取某份文档时，同步改这个脚本。
 - `npm test` 跑固定种子的 20 万步模拟与有界穷举；涉及日志、到期表或并发时还跑 `npm run test:nightly`。变异必须先证明原版测试实际执行且通过，不拿语法错误当检出；漏过任何一处都算失败。

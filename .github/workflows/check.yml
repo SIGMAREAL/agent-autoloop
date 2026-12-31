@@ -35,6 +35,11 @@ jobs:
           package-manager-cache: false
       - if: steps.scope.outputs.scope != 'docs'
         run: npm ci
+      - if: runner.os == 'Linux' && steps.scope.outputs.scope != 'docs'
+        run: |
+          npm run web:install
+          npm run web:build
+          npm run web:test
       - if: runner.os == 'Windows' && steps.scope.outputs.scope != 'docs'
         run: npm run ui:install
       - if: runner.os != 'Windows' && steps.scope.outputs.scope != 'docs'
@@ -47,9 +52,6 @@ jobs:
         run: npm run test:feedback
       - if: runner.os == 'Linux' && steps.scope.outputs.scope != 'docs'
         run: |
-          npm run web:install
-          npm run web:build
-          npm run web:test
           npm --prefix examples/recipes/maozai-ops ci
           npm --prefix examples/recipes/maozai-ops test
           npm --prefix examples/recipes/maozai-assets test

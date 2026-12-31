@@ -1,21 +1,9 @@
-export { mediaType, durationLabel } from "../../../../../plugins/feishu-replies/media-types.mjs";
+export { mediaType, durationLabel } from "../../../plugins/feishu-replies/media-types.mjs";
 import * as core from "@a2ui/web_core/v1_0";
 import { z } from "zod";
-export {
-  templateFor,
-  metrics,
-  unit,
-  reportSections,
-  pageSurface,
-} from "../../../../../plugins/feishu-replies/design.mjs";
-export { splitText } from "../../../../../plugins/feishu-replies/tables.mjs";
-import {
-  gap,
-  moduleDefinitions,
-  templateFor,
-  tones,
-  catalogId,
-} from "../../../../../plugins/feishu-replies/design.mjs";
+export { templateFor, metrics, unit, reportSections, pageSurface } from "../../../plugins/feishu-replies/design.mjs";
+export { splitText } from "../../../plugins/feishu-replies/tables.mjs";
+import { gap, moduleDefinitions, templateFor, tones, catalogId } from "../../../plugins/feishu-replies/design.mjs";
 
 export function pageResolver(origin, id) {
   const { Catalog, MessageProcessor, NodeResolver, getValue, ResolvedBinding, basicCatalog, DynamicValueSchema } = core;

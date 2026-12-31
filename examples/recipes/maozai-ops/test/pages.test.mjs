@@ -17,7 +17,7 @@ import {
   reportView,
 } from "../../../../plugins/feishu-replies/ui.mjs";
 import { templateFor } from "../../../../plugins/feishu-replies/design.mjs";
-import { resolveDocument } from "../../web/packages/a2ui/document.mjs";
+import { resolveDocument } from "../../../../web/packages/a2ui/document.mjs";
 const idOf = (card) =>
   card.body.elements
     .flatMap((e) => e.behaviors || [])
