@@ -195,6 +195,15 @@ export function createWorker({
     // Ignore the exit code only when we stopped a finished turn. It can still fail on its own during the grace period.
     const exit = entry.why === "finished" ? 0 : code;
     const seen = read(entry, adapter, exit);
+    if (seen.uncertain && entry.why !== "cancel") {
+      const summary = seen.error || "操作结果待核实，已停止自动重试";
+      return endWith(entry, {
+        outcome: "cancelled",
+        summary,
+        error: summary,
+        ...(entry.resume && { session: entry.resume }),
+      });
+    }
     if (adapter.strictResume && entry.resume !== null && entry.why === "cancel")
       return endWith(entry, { outcome: "cancelled", summary: "已停止", session: entry.resume });
     if (adapter.strictResume && entry.resume !== null) {

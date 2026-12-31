@@ -1,3 +1,4 @@
+import { launch } from "./bridge.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { readFileSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -10,6 +11,10 @@ if (!configPath) throw new Error("feedback_config_required");
 let config = bindConfig(JSON.parse(readFileSync(configPath, "utf8")));
 const adapter = permissions(config);
 let args = process.argv.slice(2);
+const remote =
+  args[0] === "exec" && process.env.AGENT_FEEDBACK_PEER
+    ? JSON.parse(readFileSync(process.env.AGENT_FEEDBACK_PEER, "utf8"))
+    : null;
 if (args[0] === "exec") {
   if (config.members)
     config = (await import("./members.mjs")).memberContext(config, process.env.AGENT_AUTOLOOP_CONTEXT);
@@ -32,6 +37,7 @@ if (args[0] === "exec") {
       ...(config.businessFile && config.access?.direct
         ? ["business_catalog", "business_operation", "create_invitations"]
         : []),
+      ...(config.access?.direct && config.development ? ["develop_assistant"] : []),
       ...(config.access?.direct && config.access.directory ? ["manage_access"] : []),
       ...(config.access ? ["my_permissions", ...(config.access.direct ? ["assign_role"] : [])] : []),
       ...(config.assets?.history && config.sheetImport ? ["import_chat_sheet"] : []),
@@ -57,6 +63,9 @@ if (args[0] === "exec") {
           "mcp_servers.feedback.tools.business_operation.approval_mode": "approve",
           "mcp_servers.feedback.tools.create_invitations.approval_mode": "approve",
         }
+      : {}),
+    ...(config.access?.direct && config.development
+      ? { "mcp_servers.feedback.tools.develop_assistant.approval_mode": "approve" }
       : {}),
     ...(config.access?.direct && config.access.directory
       ? { "mcp_servers.feedback.tools.manage_access.approval_mode": "approve" }
@@ -105,9 +114,10 @@ if (args[0] === "exec") {
     "exec",
     "--ignore-user-config",
     "--ignore-rules",
-    ...args.slice(1),
+    ...(remote ? args.slice(1, -1) : args.slice(1)),
     ...overrides,
     ...disabled.flatMap((feature) => ["--disable", feature]),
+    ...(remote ? [args.at(-1)] : []),
   ];
 } else if (
   !(args.length === 2 && args[0] === "login" && args[1] === "status") &&
@@ -115,7 +125,8 @@ if (args[0] === "exec") {
 ) {
   throw new Error("feedback_codex_command_not_allowed");
 }
-const child = spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
+const bridge = remote ? launch(remote, args, configPath) : null;
+const child = bridge?.child ?? spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
 const transfers = new Map(),
   recalled = new Set();
 let operations;
@@ -124,8 +135,9 @@ let cleanup,
 let pendingLine = "",
   lastMessage = "",
   dropping = false;
-child.stdout.setEncoding("utf8");
-child.stdout.on("data", (part) => {
+const stream = bridge?.stdout ?? child.stdout;
+stream.setEncoding("utf8");
+stream.on("data", (part) => {
   writeSync(1, part);
   for (const [index, fragment] of part.split("\n").entries()) {
     if (index) {
@@ -201,8 +213,9 @@ child.stdout.on("data", (part) => {
   }
 });
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
-child.once("error", () => process.exit(1));
+if (!bridge) child.once("error", () => process.exit(1));
 child.once("close", async (code, signal) => {
+  if (bridge) code = await bridge.closed;
   clearTimeout(cleanup);
   if (ending && (signal === "SIGTERM" || code === 143)) code = 0;
   if (code === 0 && args[0] === "exec") {

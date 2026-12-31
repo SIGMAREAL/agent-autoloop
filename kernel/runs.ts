@@ -323,6 +323,15 @@ function limit(draft: Draft, run: Row, until: number, error: string) {
     minute: "2-digit",
     hourCycle: "h23",
   }).format(until);
+  if (error === "endpoint_unavailable") {
+    notify(
+      draft,
+      `limit:${iso(until)}`,
+      "Agent 连接中断",
+      `${time} 后重试连接。期间按规则交给可用替补，没有可用替补时保留排队任务。`,
+    );
+    return;
+  }
   const words = draft.rules.agents[run.agent]?.fallback
     ? `有 Agent 用量到上限了，${time} 前不再派活给仍受限的 Agent，它的活先交给替补（rules.json 里它的 fallback），` +
       `替补也受限时排着等，到时自动换回。运行 agent-autoloop status 可以查看当前受限项。`
@@ -450,6 +459,9 @@ function finish(draft: Draft, id: number, token: string, given: unknown) {
     // A refused resume never authorizes a fresh start, even on the next event. Old hubs still stop on cancelled.
     put(draft, "runs", id, { session: session ?? run.busy_session, error: result.error, resume_blocked: 1 });
     stopRun(draft, run, "blocked", result.summary || "续接已停下", result.error);
+  } else if (result.outcome === "cancelled" && !run.cancel_at && result.error?.trim()) {
+    put(draft, "runs", id, { error: result.error });
+    stopRun(draft, run, "uncertain", result.summary || "执行结果待核实", result.error);
   } else if (result.outcome === "cancelled" || (result.outcome === "failed" && run.cancel_at)) {
     // A failure here is the worker saying it couldn't see the stop finish: that, not "stopped", is what happened.
     const error = result.outcome === "failed" ? result.error?.trim().replace(/[。.]+$/, "") : undefined;

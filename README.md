@@ -1,6 +1,6 @@
 # Agent Autoloop
 
-飞书和 Slack 的业务回执入口见 [Feishu](plugins/feishu-replies/) · [Slack](plugins/slack-replies/).
+飞书和 Slack 的业务回执入口见 [Feishu](plugins/feishu-replies/) · [Slack](plugins/slack-replies/) · [Codex SSH](plugins/codex-bridge/).
 
 > [正式业务服务](services/README.md)包括飞书、Slack、素材库和运营服务。
 

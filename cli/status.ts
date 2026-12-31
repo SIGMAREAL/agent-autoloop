@@ -232,7 +232,9 @@ export function render(state: any, { color, columns }: { color: boolean; columns
     const head = `  ${one.online ? green("●") : red("○")} ${pad(one.name, nameRoom)}  `;
     const fallback = one.fallback && state.agents.find((agent: any) => agent.id === one.fallback)?.name;
     const handed = fallback ? `，活先交给 ${fallback}` : "";
-    const limited = one.limited ? `  ${yellow(`用量到上限，${when(one.limited.until)} 自动恢复${handed}`)}` : "";
+    const limited = one.limited
+      ? `  ${yellow(`${one.limited.reason === "endpoint_unavailable" ? "连接中断" : "用量到上限"}，${when(one.limited.until)} 自动恢复${handed}`)}`
+      : "";
     if (one.online) say(head + dim(one.where) + limited);
     else
       say(

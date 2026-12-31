@@ -1433,3 +1433,19 @@ exit 1
     assert.equal(readFileSync(program + ".calls", "utf8"), strict ? "exec resume\n" : "exec resume\nexec --json\n");
   }
 });
+
+test(
+  "a bridge interrupted during a write does not restart even when resuming",
+  { skip: process.platform === "win32" },
+  async () => {
+    const hub = fakeHub();
+    const program = join(folder, "bridge-write");
+    writeFileSync(program, "#!/bin/sh\necho attempt >> bridge-count\nexit 76\n", { mode: 0o700 });
+    const given = job({ use: "codex-bridge", session: "existing" });
+    Object.assign(given.agent, { program });
+    hub.jobs.push(given);
+    await until(worker(hub), () => hub.results.length === 1);
+    assert.equal(hub.results[0].outcome, "cancelled");
+    assert.equal(readFileSync(join(folder, "bridge-count"), "utf8"), "attempt\n");
+  },
+);

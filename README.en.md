@@ -1,6 +1,6 @@
 # Agent Autoloop
 
-For Feishu and Slack business replies, see [Feishu](plugins/feishu-replies/) · [Slack](plugins/slack-replies/).
+For Feishu and Slack business replies, see [Feishu](plugins/feishu-replies/) · [Slack](plugins/slack-replies/) · [Codex SSH](plugins/codex-bridge/).
 
 > [Production services](services/README.md) include Feishu, Slack, the asset library and operations.
 

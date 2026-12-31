@@ -17,6 +17,7 @@ export function requestScope(c, inbox, context, name, args) {
         "my_permissions",
         "assign_role",
         "manage_access",
+        "develop_assistant",
       ].includes(name)
     )
       throw Error("access_denied");

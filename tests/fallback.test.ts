@@ -363,3 +363,33 @@ test("a manual round waits when its last fallback hits a limit and every agent i
   assert.deepEqual([resumed?.run, resumed?.agent.id], [round, "a2"], "earliest reset agent resumes the round");
   it.check();
 });
+
+test("a disconnected endpoint hands off without reporting quota exhaustion and comes back for new work", () => {
+  const it = hub();
+  it.message();
+  const first = it.claim();
+  it.act("finish", first.run, first.token, { ...it.limited(1), error: "endpoint_unavailable" });
+  const next = it.claim();
+  assert.equal(next.agent.id, "a2");
+  assert.equal(next.run, first.run);
+  assert.match(it.notices()[0].title, /连接/);
+  it.act("finish", next.run, next.token, { outcome: "done" });
+  it.pass(2);
+  it.message("#2");
+  assert.equal(it.claim().agent.id, "a1");
+  it.check();
+});
+
+test("a write with no confirmed result stops and notifies even without an original thread", () => {
+  for (const started of [true, false]) {
+    const it = hub();
+    it.message();
+    const first = it.claim();
+    if (started) it.act("started", first.run, first.token, { session: "running" });
+    it.act("finish", first.run, first.token, { outcome: "cancelled", error: "unconfirmed", summary: "待核实" });
+    assert.equal(it.run(first.run).error, "unconfirmed");
+    assert.ok(it.cards().some((card) => card.text === "unconfirmed"));
+    assert.equal(it.claim(), null);
+    it.check();
+  }
+});
