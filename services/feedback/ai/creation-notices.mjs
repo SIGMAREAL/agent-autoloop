@@ -109,8 +109,14 @@ export async function pollCreations({ db, pin, read, send }) {
       continue;
     }
     try {
-      const ref = await send({ ...creationView(row), key, ref: prior?.ref ?? null });
+      const payload = { ...creationView(row), key };
+      const ref = await send({ ...payload, ref: prior?.ref ?? null });
       if (!ref || (prior?.ref && ref !== prior.ref)) throw Error("missing_receipt");
+      if (prior && !prior.ref) {
+        // A deduplicated retry can return the original receipt without replacing its stale contents.
+        db.prepare("UPDATE cards SET ref=? WHERE key=?").run(ref, key);
+        if ((await send({ ...payload, ref })) !== ref) throw Error("missing_update_receipt");
+      }
       db.prepare("UPDATE cards SET ref=?,status=? WHERE key=?").run(ref, row.status, key);
       if (prior?.ref) updated++;
       else sent++;

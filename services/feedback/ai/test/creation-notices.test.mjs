@@ -111,3 +111,28 @@ test("an old unconfirmed send cannot duplicate a card or hold newer notification
   assert.equal(sent.length, 1);
   assert.equal(db.prepare("SELECT cursor FROM watch").get().cursor, result.cutoff);
 });
+test("a deduplicated send only recovers the receipt, so patch with the latest status", async (t) => {
+  const { poll } = fixture(t);
+  await poll([]);
+  const current = { ...pet, created_at: new Date(start + 31000).toISOString() };
+  const completed = { ...current, status: "completed" };
+  let shown,
+    attempts = 0;
+  async function deliver({ ref, tone }) {
+    if (!ref) {
+      if (!shown) {
+        shown = tone;
+        throw Error("receipt lost");
+      }
+      return "existing";
+    }
+    assert.equal(ref, "existing");
+    if (!attempts++) throw Error("busy");
+    shown = tone;
+    return ref;
+  }
+  await assert.rejects(poll([current], deliver));
+  await assert.rejects(poll([completed], deliver));
+  await poll([completed], deliver);
+  assert.equal(shown, "success");
+});
