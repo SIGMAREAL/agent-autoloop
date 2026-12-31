@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "start": "node main.mjs",
-    "test": "node --test relay.test.mjs ../../tests/notifications.test.ts"
+    "test": "node --test relay.test.mjs creation/*.test.mjs ../../tests/notifications.test.ts"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }

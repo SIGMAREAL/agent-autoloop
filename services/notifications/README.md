@@ -1,3 +1,5 @@
+宠物创建的飞书私聊提醒使用[独立事件队列和监听进程](creation/README.md)，不使用下面的企微转发服务。
+
 # 本机通知服务
 
 在 API 所在 Linux 主机部署经过审核的 agent-autoloop 版本。需要 Node 24、systemd 和独立的 petwins-notifications 系统用户。在固定版本仓库根目录先执行 npm --prefix packages/a2ui ci --ignore-scripts 安装渲染依赖。示例单元使用 /opt/agent-autoloop 和 /opt/node24/bin/node。只有服务与受信任的 API 应能访问套接字。先在隔离环境确认容器身份可以访问 0700 目录和 0600 套接字。不可放宽为公共读写。宿主重启后先确认服务就绪再启动容器。

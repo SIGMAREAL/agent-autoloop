@@ -11,6 +11,11 @@ export function checkImports(path: string, source: string, errors: string[]) {
   const fail = (s: string) => errors.push(path + "：依赖超出分层边界 " + s);
   function check(s: string) {
     if (isBuiltin(s)) return;
+    if (
+      s === "pg" &&
+      ["services/notifications/package.json", "services/notifications/creation/main.mjs"].includes(path)
+    )
+      return;
     if (layer === "plugins") {
       if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
       return;

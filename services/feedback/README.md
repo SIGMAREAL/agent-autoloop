@@ -144,12 +144,4 @@ Petwins 只保留迁移指引和历史证据。
 
 ### 宠物创建私聊提醒
 
-在仓库根目录安装反馈服务依赖后，用单实例调度器每 20 秒运行一次。无需启动模型，不改业务库。停止调度即可暂停，恢复时沿用同一个状态文件。
-
-```sh
-node services/feedback/ai/creation-watch.mjs "$PRIVATE_AI_CONFIG" "$PRIVATE_STATE_DB" "$RECIPIENT_PIN"
-```
-
-使用仅本人可读的私聊配置和独立状态库，目录权限 0700。需要 send、statistics、raw 授权、rawProductionData 和 newUserDrag 只读连接。部署时独立核对应用和收件人，把应用 ID、一个 NUL 字节和用户 open_id 拼接后的 SHA-256 小写十六进制值固定为 RECIPIENT_PIN。私聊名单须且仅含该用户的摘要。群配置、身份不符或更换状态库绑定均拒发。
-
-首次成功读取以数据库时间为起点。排除测试账号和已有宠物同步。每次创建共用一张 A2UI 卡片，首次观察已结束时直接给结果。完成指云端创建完成。读库或更新失败时保留进度，下次重试。首次发送未确认时复用同一个幂等键，超过 50 分钟后暂停该条并记录 held 数，核对私聊回执后再处理。日志不记录用户资料。
+由[服务端通知进程](../notifications/creation/README.md)接收创建事件。无需启动本机任务或模型。
