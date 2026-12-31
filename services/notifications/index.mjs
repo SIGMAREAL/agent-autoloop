@@ -29,6 +29,7 @@ export async function deliver(config, event, id, send) {
       throw Error("invalid_admin_url");
   }
   const metrics = event.metrics;
+  if (["daily", "weekly"].includes(event.type) && (!event.url || !metrics)) throw Error("report_required");
   if (
     metrics !== undefined &&
     (!Array.isArray(metrics) ||

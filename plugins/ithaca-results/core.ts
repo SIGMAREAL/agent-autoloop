@@ -1,10 +1,11 @@
+import { checkChannel } from "@agent-autoloop/platform-core";
 import { readFileSync, statSync, lstatSync, mkdirSync, chmodSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { issueResultView, renderA2ui } from "@agent-autoloop/feishu-adapter";
 import { Avatars } from "@agent-autoloop/feishu-adapter/avatars";
-import { run as command } from "@agent-autoloop/feishu-adapter/cli";
+import { deliver, run as command } from "@agent-autoloop/feishu-adapter/cli";
 import { readSnapshot } from "./source.ts";
 
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -54,6 +55,7 @@ function argv(x: unknown): x is string[] {
 export function readConfig(file: string): Config {
   const c = privateJson(file),
     d = privateJson(c.destinationConfig);
+  checkChannel(d, "feishu");
   if (typeof c.enabled !== "boolean" || !/^[\w-]+$/.test(c.source || "") || !/^[\w-]+$/.test(c.project || ""))
     throw Error("invalid_source");
   if (
@@ -141,12 +143,26 @@ export function selectResults(snapshot: any, c: Pick<Config, "project" | "reposi
             : i.pr?.failed
               ? "CI：未通过，等待修复；尚未合并。"
               : "CI：未确认通过；等待人工 Review，尚未合并。";
-    const blocker = outcome === "human" ? i.blocker || blocked?.blocker || (blocked ? "execution" : null) : null;
+    const rawBlocker = i.blocker || blocked?.blocker || (blocked ? "execution" : null);
+    const verifiedPR =
+      outcome === "human" &&
+      !blocked &&
+      t?.state === "review" &&
+      t.result?.hostVerified === true &&
+      typeof t.result.headSha === "string" &&
+      i.pr?.state === "open" &&
+      i.pr.head === t.result.headSha &&
+      (!rawBlocker || rawBlocker === "execution");
+    const ciOnly = verifiedPR && i.pr.hasChangeRequests === false && i.pr.green !== true;
+    const reviewBlocked = verifiedPR && i.pr.hasChangeRequests === true;
+    const blocker = outcome === "human" ? (reviewBlocked ? "review" : ciOnly ? "ci" : rawBlocker) : null;
     const blockers: Record<string, string> = {
       "pr-head-changed": "PR 提交已由其他操作改变，需要人工检查。",
       authorization: "改动超出当前持续授权，需要人工处理。",
       cleanup: "上一轮进程清理状态未确认，已停止自动重试。",
       execution: "开发或验证未完成，需要人工检查运行记录。",
+      ci: "GitHub CI 尚未通过，请打开 PR 的检查页查看失败说明，处理后重跑。",
+      review: "GitHub Reviewer 要求修改，请打开 PR 查看审查意见并处理。",
     };
     return [
       {
@@ -156,11 +172,15 @@ export function selectResults(snapshot: any, c: Pick<Config, "project" | "reposi
         title: clip(i.title, 200),
         outcome,
         status,
-        summary: blocker
-          ? t
-            ? "自动处理已停下，原有 PR 已保留。"
-            : "自动处理已停下，原有工作记录已保留。"
-          : clip((outcome === "pr" ? t?.result?.summary : null) || i.summary, 300),
+        summary: reviewBlocked
+          ? "本机验证已通过，PR 有待处理的审查意见。"
+          : ciOnly
+            ? "本机检查与独立审查已通过，PR 等待 GitHub CI。"
+            : blocker
+              ? t
+                ? "自动处理已停下，原有 PR 已保留。"
+                : "自动处理已停下，原有工作记录已保留。"
+              : clip((outcome === "pr" ? t?.result?.summary : null) || i.summary, 300),
         reason: clip(blocker ? blockers[blocker] || blockers.execution : outcome === "pr" ? ci : i.reason, 500),
         author: clip(i.author, 80),
         avatarUrl: i.avatarUrl,
@@ -271,6 +291,15 @@ export async function poll(
           }),
         );
         if (Buffer.byteLength(content) > 29_000) throw Error("result_card_too_large");
+        const delivery = {
+          command: c.larkCommand,
+          profile: c.profile,
+          target: ["--chat-id", c.chatId],
+          content,
+          key: "ithaca-" + id.slice(0, 40),
+          execute: run,
+          signal: ports.signal,
+        };
         let created = false;
         if (!record.messageId) {
           const now = (ports.now || Date.now)();
@@ -279,59 +308,12 @@ export async function poll(
             throw Error("发送回执仍未知，该条已暂停；请核对原消息，避免重复发卡");
           record.firstSendAt ??= now;
           put("results", id, { ...record, result, pendingDigest: digest });
-          const answer = JSON.parse(
-            await run(
-              c.larkCommand,
-              [
-                "im",
-                "+messages-send",
-                "--profile",
-                c.profile,
-                "--as",
-                "bot",
-                "--chat-id",
-                c.chatId,
-                "--msg-type",
-                "interactive",
-                "--content",
-                "-",
-                "--idempotency-key",
-                "ithaca-" + id.slice(0, 40),
-                "--json",
-              ],
-              content,
-              ports.signal,
-            ),
-          );
-          if (answer.ok !== true || answer.identity !== "bot" || !/^om_[\w-]+$/.test(answer.data?.message_id || ""))
-            throw Error("bot_send_unconfirmed");
-          record.messageId = answer.data.message_id;
+          record.messageId = await deliver(delivery);
           created = true;
           put("results", id, { ...record, result, pendingDigest: digest });
         }
         // A replayed native send may return an older payload; synchronize before recording the new digest.
-        const answer = JSON.parse(
-          await run(
-            c.larkCommand,
-            [
-              "im",
-              "messages",
-              "patch",
-              "--profile",
-              c.profile,
-              "--as",
-              "bot",
-              "--message-id",
-              record.messageId,
-              "--data",
-              "-",
-              "--json",
-            ],
-            JSON.stringify({ content }),
-            ports.signal,
-          ),
-        );
-        if (answer.ok !== true || answer.identity !== "bot") throw Error("bot_update_unconfirmed");
+        await deliver({ ...delivery, ref: record.messageId });
         put("results", id, {
           ...record,
           result,

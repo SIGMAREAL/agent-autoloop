@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Avatars } from "./avatars.mjs";
 import { LiveReplies, destination, memberSubject } from "./live.mjs";
-import { run } from "./cli.mjs";
+import { deliver } from "./cli.mjs";
 
 type Card = {
   id: number;
@@ -123,61 +123,16 @@ export function binding(file: string, signal: AbortSignal, progress: boolean, su
   const publish = async (payload: unknown, ref: string | null, key: string) => {
     const c = active();
     const content = JSON.stringify(payload);
-    if (ref) {
-      if (!/^om_[\w-]+$/.test(ref)) throw Error("reply_message_ref_required");
-      const patched = JSON.parse(
-        await run(
-          c.command,
-          [
-            "im",
-            "messages",
-            "patch",
-            "--profile",
-            c.profile,
-            "--as",
-            "bot",
-            "--message-id",
-            ref,
-            "--data",
-            "-",
-            "--json",
-          ],
-          JSON.stringify({ content }),
-          signal,
-          15000,
-        ),
-      );
-      if (patched.ok !== true || patched.identity !== "bot") throw Error("reply_update_unconfirmed");
-      return ref;
-    }
-    const result = JSON.parse(
-      await run(
-        c.command,
-        [
-          "im",
-          "+messages-send",
-          "--profile",
-          c.profile,
-          "--as",
-          "bot",
-          ...c.target,
-          "--msg-type",
-          "interactive",
-          "--content",
-          "-",
-          "--idempotency-key",
-          key,
-          "--json",
-        ],
-        content,
-        signal,
-        15000,
-      ),
-    );
-    const id = result.data?.message_id;
-    if (result.ok !== true || result.identity !== "bot" || typeof id !== "string" || !/^om_[\w-]+$/.test(id))
-      throw Error("reply_send_unconfirmed");
-    return id;
+    return deliver({
+      command: c.command,
+      profile: c.profile,
+      target: c.target,
+      content,
+      signal,
+      timeout: 15000,
+      key,
+      ref,
+    });
   };
   const live = initial ? new LiveReplies(initial.config, initial.target[1]) : null;
   return { live, active, publish };

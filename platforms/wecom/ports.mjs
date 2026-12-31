@@ -1,3 +1,4 @@
+import { markdownPayload, requireZeroCode } from "../core/webhook.ts";
 import { resolveCard, getValue, value } from "../../packages/a2ui/resolve.mjs";
 const plain = (text) => text.replace(/[<>\[\]()\\*_~\x60]/g, "\\$&");
 export async function render(view, url) {
@@ -28,8 +29,7 @@ export async function render(view, url) {
       };
     }
     const content = "**" + plain(view.title) + "**\n" + plain(message) + (url ? "\n[打开后台](" + url + ")" : "");
-    if (Buffer.byteLength(content) > 2048) throw Error("notification_too_large");
-    return { msgtype: "markdown", markdown: { content } };
+    return markdownPayload(content);
   });
 }
 export async function post(target, view, url, send = fetch) {
@@ -47,7 +47,8 @@ export async function post(target, view, url, send = fetch) {
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    if (response.ok && (await response.json()).errcode === 0) return;
+    await requireZeroCode(response);
+    return;
   } catch {}
   throw Error("notification_unconfirmed");
 }

@@ -40,6 +40,10 @@ test("platforms have isolated capability contracts", async () => {
   assert.equal(permissions({ eventType: "slack.feedback" }).id, "slack");
   assert.equal(permissions({ platform: "slack", grants: ["send", "receive", "feedback"] }).id, "slack");
   assert.throws(() => permissions({ platform: "slack", grants: ["send", "receive", "feedback", "forms"] }), /denied/);
+  assert.throws(
+    () => permissions({ platform: "feishu", grants: ["receive", "send", "feedback"], viewStore: "private" }),
+    /denied/,
+  );
   assert.equal(permissions({}).id, "feishu");
 });
 test("lint blocks cross-platform, service, SDK and presentation leaks for new names", () => {
@@ -48,7 +52,13 @@ test("lint blocks cross-platform, service, SDK and presentation leaks for new na
     ["services/pay/package-lock.json", "{}"],
   ]);
   const cases = [
-    ["web/packages/test/entry.mjs", 'import "../../../platforms/demo/api.mjs"'],
+    ["web/packages/sample/entry.mjs", 'import "@slack/bolt"'],
+    ["services/sample/core.ts", 'const raw={schema:"2.0",body:{elements:[]}}'],
+    ["services/sample/core.ts", 'run(["im","+messages-send"])'],
+    ["plugins/new-alert/core.ts", 'const argv=["im","+messages-send"]'],
+    ["plugins/new-alert/route.ts", 'import "@slack/bolt"'],
+
+    ["web/packages/sample/entry.mjs", 'import "../../../platforms/demo/api.mjs"'],
     ["services/pay/main.ts", 'fetch("https://open.feishu.cn/open-apis/im/v1/messages")'],
     ["services/pay/main.ts", 'const card = {msgtype:"template_card",template_card:{}}'],
     ["services/pay/main.ts", 'import("../../platforms/" + name)'],
@@ -67,4 +77,25 @@ test("lint blocks cross-platform, service, SDK and presentation leaks for new na
       lint(new Map([...base, [file, content]])).some((e) => e.includes(file)),
       file + content,
     );
+});
+
+test("detached reply plugins cannot expand their configured grants", async () => {
+  const { checkChannel } = await import("../platforms/core/grants.mjs");
+  for (const field of [
+    { viewStore: "store" },
+    { assets: {} },
+    { media: { ffmpegProgram: "program" } },
+    { members: {} },
+    { progress: {} },
+  ]) {
+    assert.throws(() => checkChannel({ platform: "feishu", grants: ["send"], ...field }, "feishu"), /denied/);
+  }
+  assert.throws(() => checkChannel({ platform: "slack", grants: ["send"] }, "feishu"), /denied/);
+  checkChannel({ platform: "feishu", grants: ["send", "pages"], viewStore: "store" }, "feishu");
+});
+test("old built-in channel names still resolve without a user-installed override", async () => {
+  for (const id of ["feishu", "slack"]) {
+    const legacy = await import("../plugins/" + id + "-replies/channel.ts");
+    assert.equal(legacy.default, (await import("../platforms/" + id + "/channel.ts")).default);
+  }
 });

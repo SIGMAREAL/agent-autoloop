@@ -7,6 +7,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@agent-autoloop/platform-core": "file:../../platforms/core",
     "@agent-autoloop/a2ui": "file:../../packages/a2ui",
     "@agent-autoloop/feishu-adapter": "file:../../platforms/feishu"
   }

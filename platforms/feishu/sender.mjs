@@ -1,3 +1,4 @@
+import { sendArgs, receipt } from "./cli.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 function run(program, args, input) {
@@ -41,23 +42,7 @@ export function createCardSender({ program, profile, chatIds, directUser, viewSt
     const chatId = target(conversationId);
     const result = await execute(
       program,
-      [
-        "im",
-        "+messages-send",
-        "--profile",
-        profile,
-        "--as",
-        "bot",
-        directUser ? "--user-id" : "--chat-id",
-        chatId,
-        "--msg-type",
-        "interactive",
-        "--content",
-        "-",
-        "--idempotency-key",
-        key,
-        "--json",
-      ],
+      sendArgs(profile, [directUser ? "--user-id" : "--chat-id", chatId], key),
       payload,
     );
     let data;
@@ -71,13 +56,8 @@ export function createCardSender({ program, profile, chatIds, directUser, viewSt
         /* Retain an unknown outcome. */
       }
     }
-    if (
-      result.exitCode === 0 &&
-      data?.ok === true &&
-      data.identity === "bot" &&
-      /^om_[\w-]+$/.test(data.data?.message_id || "")
-    )
-      return data.data.message_id;
+    const id = receipt(data);
+    if (result.exitCode === 0 && id) return id;
     const definitelyNotSent = ["authorization", "validation"].includes(data?.error?.type);
     throw Object.assign(new Error(definitelyNotSent ? "card_rejected" : "card_send_unknown"), { definitelyNotSent });
   };

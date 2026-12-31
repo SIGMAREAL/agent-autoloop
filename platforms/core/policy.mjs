@@ -71,7 +71,7 @@ export function permissions(c) {
     pulls: c.prRepositoriesFile,
     forms: c.bugGovernance,
     members: c.members,
-    pages: c.operationsDetailChatId,
+    pages: c.operationsDetailChatId || c.viewStore,
   }))
     if (enabled) required.push(key);
   const scope = { platform: p.id, grants: legacy ? required : c.grants };

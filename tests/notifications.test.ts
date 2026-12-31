@@ -39,6 +39,12 @@ test("two notification subscriptions, independent delivery and authenticated des
   await assert.rejects(deliver({ ...config, grants: [] }, event, "ops", send));
   for (const target of ["https://example.com/cgi-bin/webhook/send?key=a", hooks[0] + "&key=b"])
     await assert.rejects(deliver({ ...config, destinations: { ops: target } }, event, "ops", send));
+  for (const type of ["daily", "weekly"]) {
+    await assert.rejects(deliver(config, { ...event, type }, "ops", send));
+    await assert.rejects(
+      deliver(config, { ...event, type, url: undefined, metrics: [{ label: "A", value: 1 }] }, "ops", send),
+    );
+  }
   assert.equal(sent.length, 2);
   await deliver(
     config,

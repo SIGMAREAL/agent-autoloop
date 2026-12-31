@@ -1,3 +1,4 @@
+import { checkChannel } from "@agent-autoloop/platform-core";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -44,6 +45,7 @@ const key = (pr: PR) => createHash("sha256").update(`${pr.repo.toLowerCase()}#${
 
 export function readConfig(file: string): Config {
   const c = JSON.parse(readFileSync(file, "utf8"));
+  checkChannel(c, "feishu");
   if (
     typeof c.enabled !== "boolean" ||
     !Array.isArray(c.repositories) ||

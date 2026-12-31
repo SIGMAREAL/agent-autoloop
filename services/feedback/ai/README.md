@@ -55,7 +55,7 @@ SQL限定单条 SELECT/WITH，支持普通引号和行注释；反斜杠、美�
 - 已由用户登录的官方 Codex CLI；本次使用独立安装的 0.170.0，复用原登录，
   不读取或复制登录凭据，不修改原全局 CLI。
 - 已登录且可查询/创建目标仓库 Issue 的 `gh`。
-- 仓库根目录运行 `npm run feedback:install`，安装锁定的官方 MCP SDK 与共享 A2UI 本地包；本包测试用 `npm test`。直接安装本包时使用 `npm ci --ignore-scripts --install-links`，部署时携带本包 `node_modules`，无需相对寻找其他插件。共享展示源码变化后重新安装，更新消费者内的副本。
+- 仓库根目录运行 `npm run feedback:install`，安装锁定的官方 MCP SDK 与共享 A2UI 本地包；本包测试用 `npm test`。完整部署须带上 platforms、packages 和 services 的依赖，按固定版本整体切换。共享展示源码变化后重新安装，更新消费者内的副本。
 
 私有配置放 Git 外，权限 0600，示例：
 

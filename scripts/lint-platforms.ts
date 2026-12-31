@@ -6,12 +6,17 @@ const shared =
   /^(?:@agent-autoloop\/(?:a2ui|platform-core)|@modelcontextprotocol\/sdk|@a2ui\/web_core|esbuild|zod|ws)(?:\/|$)/;
 export function checkImports(path: string, source: string, errors: string[]) {
   const [layer, owner] = path.split("/");
-  if (!["services", "packages", "platforms", "web"].includes(layer)) return;
+  if (!["services", "packages", "platforms", "web", "plugins"].includes(layer)) return;
   if (layer === "web" && !/\.[cm]?[jt]sx?$/.test(path)) return;
   const fail = (s: string) => errors.push(path + "：依赖超出分层边界 " + s);
   function check(s: string) {
     if (isBuiltin(s)) return;
+    if (layer === "plugins") {
+      if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
+      return;
+    }
     if (layer === "web") {
+      if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
       if (s.includes("platforms/") || (s.startsWith("@agent-autoloop/") && !shared.test(s))) fail(s);
       return;
     }
@@ -33,6 +38,7 @@ export function checkImports(path: string, source: string, errors: string[]) {
         (target === "worker" && name === "contract.ts"))
     )
       return;
+    if (layer === "platforms" && target === "host" && ["channels.ts", "lines.ts", "command.ts"].includes(name)) return;
     if (
       target === "packages" ||
       (target === layer && name === owner) ||
@@ -74,7 +80,15 @@ export function checkImports(path: string, source: string, errors: string[]) {
       arg = n.arguments[0];
     if (n.type === "NewExpression" && n.callee.name === "URL" && n.arguments[1]?.object?.type === "MetaProperty")
       arg = n.arguments[0];
-    if (layer === "services" || layer === "packages") {
+    if (layer !== "platforms" && n.type === "StringLiteral" && n.value === "+messages-send") fail("平台发送命令");
+    if (layer === "services" || layer === "packages" || layer === "plugins" || layer === "web") {
+      if (
+        n.type === "ObjectExpression" &&
+        n.properties.some((p: any) => (p.key?.name ?? p.key?.value) === "schema" && p.value?.value === "2.0") &&
+        n.properties.some((p: any) => (p.key?.name ?? p.key?.value) === "body")
+      )
+        fail("平台卡片");
+
       if (
         n.type === "ObjectProperty" &&
         ["msgtype", "template_card", "open_id", "chat_id", "tenant_key", "receive_id_type", "channel_id"].includes(
@@ -92,6 +106,7 @@ export function checkImports(path: string, source: string, errors: string[]) {
       if (arg.type === "StringLiteral") check(arg.value);
       else if (arg.type === "TemplateLiteral" && !arg.expressions.length) check(arg.quasis[0].value.cooked);
       else if (
+        layer !== "plugins" &&
         path !== "platforms/core/policy.mjs" &&
         !(
           path === "services/feedback/ai/diagnostics/visual.mjs" &&
