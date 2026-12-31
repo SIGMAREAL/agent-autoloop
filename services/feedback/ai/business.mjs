@@ -135,7 +135,7 @@ export const invitationFields = (z) => ({
   count: z.number().int().min(1).max(400),
   prefix: z
     .string()
-    .regex(/^[a-zA-Z0-9_-]{0,32}$/)
+    .regex(/^[a-zA-Z0-9]{0,32}$/)
     .optional(),
   batchLabel: z.string().max(128).optional(),
   note: z.string().max(512).optional(),

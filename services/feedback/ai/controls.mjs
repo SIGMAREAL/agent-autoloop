@@ -82,7 +82,11 @@ function manager(c, r, db, deps) {
 }
 async function preview(kind, body, admin) {
   const expires = Date.now() + 600000;
-  if (kind === "invite") return { body: inviteBody.parse(body), expires, status: "pending" };
+  if (kind === "invite") {
+    const fields = inviteBody.parse(body);
+    if (fields.prefix) fields.prefix = fields.prefix.toUpperCase();
+    return { body: fields, expires, status: "pending" };
+  }
   const args = accessBody.parse(body);
   if (!args.role && (!args.mode || !args.permission)) throw Error("invalid_change");
   const { confirm, ...preview } = await admin(args);
@@ -239,7 +243,7 @@ export function controlCard(item) {
     ? (body.batchLabel || "邀请码") +
       (batch ? " · 已创建" : pending ? " · 待确认" : " · " + (status === "cancelled" ? "已取消" : "管理"))
     : pending
-      ? "权限变更 · 待确认"
+      ? (preview?.before.name || "权限变更").slice(0, 80) + " · 权限变更待确认"
       : "成员与群权限";
   const c = cardLayout("operations", title, { control: id });
   const parts = [];
@@ -249,6 +253,19 @@ export function controlCard(item) {
     if (rows.length > 20)
       c.children.push(c.text("more", "卡片展示前 20 条，全部 " + rows.length + " 条可在管理页查看", "caption"));
   };
+  if (invite && !body.count) {
+    if (item.history?.length)
+      table(
+        ["最近批次", "数量", "创建日期"],
+        item.history.map((row) => [
+          row.label || "未命名批次",
+          String(row.count),
+          row.at ? new Date(row.at).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" }) : "—",
+        ]),
+        ["left", "right", "right"],
+      );
+    else c.children.push(c.text("start", "还没有创建记录。填写数量、前缀和使用上限，确认后生成邀请码。"));
+  }
   if (invite && body.count) {
     const items = [
       { label: "邀请码", value: body.count, unit: "个" },

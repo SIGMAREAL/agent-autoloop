@@ -135,3 +135,18 @@ test("web bridge selects the matching private route after sign-in and refuses a 
   assert.equal((await run({ op: "answer", id, session, edits: { op: "cancel", rev } })).status, 200);
   await assert.rejects(run({ op: "answer", id, session, edits: { op: "confirm", rev } }), (e) => e.status === 409);
 });
+test("show the effective prefix, keep untrusted notes literal, and show recent private batches", async (t) => {
+  const { open, run } = setup(t);
+  const draft = await open("invite", { count: 1, prefix: "camp01", note: "**成员**\n|A|B|\n|---|---|\n|甲|乙|" });
+  assert.equal(draft.body.prefix, "CAMP01");
+  await assert.rejects(open("invite", { count: 1, prefix: "--" }));
+  const card = await renderA2ui(controlCard(draft));
+  assert.equal(
+    card.body.elements.some((v) => ["table", "markdown"].includes(v.tag)),
+    false,
+  );
+  assert.ok(card.body.elements.some((v) => v.text?.content?.includes("**成员**")));
+  await run(draft.id, { op: "confirm", rev: draft.rev });
+  const list = await renderA2ui(controlCard(await open("invite", {})));
+  assert.equal(list.body.elements.find((v) => v.tag === "table").rows.length, 1);
+});

@@ -62,12 +62,12 @@ function InvitationDraft({ meta, draft, submit, busy }) {
     +values.count > 400 ||
     !Number.isSafeInteger(+values.maxUses) ||
     +values.maxUses < 1 ||
-    !/^[A-Za-z0-9_-]{0,32}$/.test(values.prefix);
+    !/^[A-Za-z0-9]{0,32}$/.test(values.prefix);
   const fields = [
     ["batchLabel", "批次名称", "例如 上海科技大学", 128],
     ["count", "生成数量", "1–400", 3],
     ["maxUses", "每码可用次数", "至少 1 次", 16],
-    ["prefix", "前缀", "可选，英文、数字、短横线或下划线", 32],
+    ["prefix", "前缀", "可选，英文字母和数字，自动转大写", 32],
     ["note", "备注", "可选，仅用于识别这批邀请码", 512],
   ];
   const ready = meta.status === "pending" && fields.every(([key]) => String(values[key]) === String(draft[key] ?? ""));
@@ -94,7 +94,9 @@ function InvitationDraft({ meta, draft, submit, busy }) {
                 maxLength={max}
                 inputMode={["count", "maxUses"].includes(key) ? "numeric" : "text"}
                 value={String(values[key])}
-                onChange={(e) => set({ ...values, [key]: e.target.value })}
+                onChange={(e) =>
+                  set({ ...values, [key]: key === "prefix" ? e.target.value.toUpperCase() : e.target.value })
+                }
               />
             </label>
           ))}
@@ -288,7 +290,7 @@ function Permissions({ matrix, preview, meta, submit, busy }) {
         <LayerCard className="desk-confirm">
           <div>
             <small>
-              待确认 · {preview.scope} · {format(meta.expires)} 前有效
+              待确认 · {preview.before.id.slice(-8)} · {preview.scope} · {format(meta.expires)} 前有效
             </small>
             <h2>
               {preview.before.name} ·{" "}

@@ -94,7 +94,7 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
         case "Text": {
           const text = p.text instanceof ResolvedBinding ? p.text.value : p.text;
           if (typeof text !== "string") throw new Error("unresolved_a2ui_text");
-          if (allowTables)
+          if (allowTables && !surface.dataModel?.control)
             return renderReportText(
               text,
               p.variant === "caption" ? "notation" : "normal",
