@@ -1,3 +1,4 @@
+import { nativeTable } from "./tables.mjs";
 import { z } from "zod";
 import { gap } from "@agent-autoloop/a2ui/design";
 import { imageKey } from "./upload.mjs";
@@ -95,6 +96,47 @@ function steps({ stage }) {
 }
 export function renderBlock(type, data, media, surface) {
   switch (type) {
+    case "DataTable": {
+      const { headers, rows, align } = z
+        .object({
+          headers: z.array(label).min(1).max(5),
+          rows: z
+            .array(z.array(z.string().max(256)))
+            .min(1)
+            .max(20),
+          align: z.array(z.enum(["left", "right"])),
+        })
+        .strict()
+        .parse(data);
+      if (align.length !== headers.length || rows.some((row) => row.length !== headers.length))
+        throw Error("invalid_table");
+      return [nativeTable({ headers, rows, separators: align.map((v) => (v === "right" ? "---:" : "---")) }, 6)];
+    }
+    case "Decision": {
+      const { id, rev, label } = z
+        .object({
+          id: z.string().regex(/^[a-f0-9]{64}$/),
+          rev: z.string().regex(/^[a-f0-9]{32}$/),
+          label: z.enum(["确认创建", "确认变更"]),
+        })
+        .strict()
+        .parse(data);
+      const column = (text, choice) => ({
+        tag: "column",
+        width: "weighted",
+        weight: 1,
+        elements: [
+          {
+            tag: "button",
+            type: choice === "confirm" ? "primary" : "default",
+            width: "fill",
+            text: { tag: "plain_text", content: text },
+            behaviors: [{ type: "callback", value: { control: id, rev, choice } }],
+          },
+        ],
+      });
+      return [{ tag: "column_set", columns: [column(label, "confirm"), column("取消", "cancel")] }];
+    }
     case "Gallery":
       return pictures(data, media, surface);
     case "Steps":

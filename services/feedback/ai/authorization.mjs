@@ -14,6 +14,7 @@ export function requestScope(c, inbox, context, name, args) {
         "business_operation",
         "business_catalog",
         "create_invitations",
+        "invitation_workspace",
         "my_permissions",
         "assign_role",
         "manage_access",

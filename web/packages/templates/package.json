@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./controls": "./controls.jsx",
     "./document": "./document.jsx",
     "./report": "./reports/report.jsx",
     "./catalog": "./assets/catalog.mjs",

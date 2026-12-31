@@ -5,6 +5,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
 import { configure, sessionUser, authorize, deny, deviceLogin, hash, members, token } from "./access.mjs";
+import { controlActor, controlRequest, controlPage, patcher } from "../feedback/ai/controls.mjs";
 import { openConfirmation } from "./confirmation.mjs";
 import { editPlan, liveData } from "./data.mjs";
 import { origin, loadPlan, savePlan } from "../feedback/ai/view-link.mjs";
@@ -77,6 +78,39 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     inFlight++;
     try {
       const actor = await authorize(user, plan, policy, member);
+      if (plan.source === "control") {
+        if (
+          !c.controlFiles ||
+          !c.ai?.access ||
+          !["answer", "view"].includes(op) ||
+          (op === "view" && edits && Object.keys(edits).length)
+        )
+          deny(400);
+        const subject = hash(actor);
+        const file = c.controlFiles.find((path) => {
+          const x = read(path);
+          return (
+            x.access?.direct &&
+            x.access.file === c.ai.access.file &&
+            x.viewStore === store &&
+            (x.members ? true : x.allowedConversations?.includes(subject))
+          );
+        });
+        if (!file) deny();
+        const cfg = read(file),
+          r = controlActor(cfg, subject);
+        try {
+          const item = await controlRequest(cfg, r, id, op === "answer" ? edits : null, {
+            patch: await patcher(cfg, file, r),
+          });
+          return { status: 200, data: controlPage(item) };
+        } catch (e) {
+          if (e.message === "access_denied") deny();
+          if (e.message.startsWith("stale_")) deny(409);
+          if (e.name === "ZodError" || /^(invalid|unsupported|unknown|ambiguous)_/.test(e.message)) deny(400);
+          throw e;
+        }
+      }
       if (confirmation) return openConfirmation(c.bugs, plan, actor, op, edits);
       if (document) {
         if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);

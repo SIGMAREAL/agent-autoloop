@@ -38,24 +38,7 @@ export function renderReportText(text, textSize, takeTable) {
     }
     const { headers, separators, rows } = part;
     if (headers.length <= 50 && takeTable()) {
-      elements.push({
-        tag: "table",
-        page_size: Math.min(rows.length, 10),
-        row_height: "auto",
-        header_style: { bold: true, background_style: "grey", lines: 3 },
-        columns: headers.map((header, index) => ({
-          name: `col_${index}`,
-          display_name: header,
-          data_type: "text",
-          width: "auto",
-          horizontal_align: separators[index].endsWith(":")
-            ? separators[index].startsWith(":")
-              ? "center"
-              : "right"
-            : "left",
-        })),
-        rows: rows.map((row) => Object.fromEntries(row.map((value, index) => [`col_${index}`, value]))),
-      });
+      elements.push(nativeTable({ headers, separators, rows }));
     } else {
       // Feishu caps tables per card and columns per table; preserve every value as labelled rows past those limits.
       elements.push(
@@ -64,4 +47,25 @@ export function renderReportText(text, textSize, takeTable) {
     }
   });
   return elements.length ? elements : [plain(text)];
+}
+
+export function nativeTable({ headers, separators, rows }, pageSize = 10) {
+  return {
+    tag: "table",
+    page_size: Math.min(rows.length, pageSize),
+    row_height: "auto",
+    header_style: { bold: true, background_style: "grey", lines: 3 },
+    columns: headers.map((header, index) => ({
+      name: `col_${index}`,
+      display_name: header,
+      data_type: "text",
+      width: "auto",
+      horizontal_align: separators[index].endsWith(":")
+        ? separators[index].startsWith(":")
+          ? "center"
+          : "right"
+        : "left",
+    })),
+    rows: rows.map((row) => Object.fromEntries(row.map((value, index) => [`col_${index}`, value]))),
+  };
 }

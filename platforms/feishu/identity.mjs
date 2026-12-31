@@ -106,6 +106,7 @@ export function configFrom(dir, pages = {}, read) {
   return {
     bugs,
     pageChats,
+    controlFiles: [join(dir, "enterprise-private-ai.json"), join(dir, "enterprise-members-ai.json")],
     appId,
     appSecret,
     chats,
