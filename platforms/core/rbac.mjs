@@ -76,6 +76,8 @@ export const tools = {
   my_permissions: "self",
   assign_role: "roles",
   create_invitations: "invite",
+  business_catalog: "business",
+  business_operation: "business",
 };
 export function principal(c, s) {
   const { route, realm, direct } = c.access;

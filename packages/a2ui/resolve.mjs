@@ -113,7 +113,7 @@ export function destinationOf(node, definition, surfaceId) {
   if (
     surfaceId === "operations" &&
     typeof url === "string" &&
-    /^https:\/\/admin\.petwins\.site\/admin\/(?:users\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|pet-creations\/[a-zA-Z0-9_-](?:[a-zA-Z0-9_-]|%3A){0,196})$/.test(
+    /^https:\/\/admin\.petwins\.site\/admin\/(?:invitations|users\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|pet-creations\/[a-zA-Z0-9_-](?:[a-zA-Z0-9_-]|%3A){0,196})$/.test(
       url,
     )
   )

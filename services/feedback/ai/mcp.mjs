@@ -1,3 +1,4 @@
+import { businessTools } from "./business.mjs";
 import { requestScope, accountTools } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { activationReply, attachView, onboardingView, viewInput, viewPlan } from "./view-link.mjs";
@@ -712,6 +713,7 @@ if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
     true,
   );
 }
+businessTools(register, z, config, inbox, (name) => requestScope(config, inbox, readContext(), name, {}));
 accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());
 process.once("SIGTERM", async () => {
