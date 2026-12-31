@@ -52,12 +52,12 @@ export function record(db, date, records) {
   try {
     db.prepare("DELETE FROM evidence WHERE day=? OR day<date(?,'-29 days')").run(date, date);
     db.prepare("DELETE FROM daily WHERE day<date(?,'-29 days')").run(date);
-    db.prepare(
-      "UPDATE cases SET ref=NULL WHERE NOT EXISTS(SELECT 1 FROM evidence WHERE evidence.ref=cases.ref) AND (changed IS NULL OR changed<date(?,'-29 days'))",
-    ).run(date);
     for (const [k, items] of Object.entries(stats))
       for (const item of items)
         db.prepare("INSERT OR IGNORE INTO evidence VALUES(?,?,?,?)").run(date, k, item.ref, item.elapsed);
+    db.exec(
+      "UPDATE cases SET ref=NULL WHERE NOT EXISTS(SELECT 1 FROM evidence WHERE evidence.ref=cases.ref AND evidence.kind=cases.kind)",
+    );
     db.prepare(
       "INSERT INTO daily(day,total,counts) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET counts=excluded.counts,total=excluded.total",
     ).run(

@@ -1,6 +1,17 @@
 import { createHash } from "node:crypto";
 import { creationView } from "./view.mjs";
 
+export function guardedPost(authorize, post) {
+  return async (card) => {
+    try {
+      await authorize();
+    } catch (cause) {
+      throw Object.assign(Error("not_authorized", { cause }), { beforeSend: true });
+    }
+    return post(card);
+  };
+}
+
 export async function publish(row, send, save, snapshot = creationView(row)) {
   const card = { ...snapshot, key: row.id };
   const ref = await send({ ...card, ref: row.ref });

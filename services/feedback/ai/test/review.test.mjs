@@ -70,3 +70,14 @@ test("distinct scenarios in one category track independently and a rejected issu
   assert.equal(n, 3);
   assert.equal(db.prepare("select count(distinct issue) as n from cases where state='closed'").get().n, 2);
 });
+test("report refresh keeps today's references and retires expired private evidence", async () => {
+  const { record } = await import("../review.mjs");
+  const db = store(":memory:"),
+    items = [{ id: "a", elapsed: 65000, text: "", tools: [] }];
+  const { ref } = record(db, "2027-01-01", items).slow[0];
+  confirm(db, "slow", ref, "problem", "reply");
+  record(db, "2027-01-01", items);
+  assert.equal(db.prepare("select ref from cases").get().ref, ref);
+  record(db, "2027-01-31", []);
+  assert.equal(db.prepare("select ref from cases").get().ref, null);
+});

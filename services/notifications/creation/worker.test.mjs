@@ -144,3 +144,19 @@ test("only the official account avatar can be loaded, without exposing its URL i
   ])
     assert.equal(creationView({ ...row, avatar_url: invalid }).avatar, undefined);
 });
+test("revocation is safe to retry but a lost response stays ambiguous", async () => {
+  const { guardedPost } = await import("./worker.mjs");
+  let posted = 0;
+  const post = async () => {
+    posted++;
+    throw Error("lost response");
+  };
+  const denied = guardedPost(() => {
+    throw Error("revoked");
+  }, post);
+  await assert.rejects(denied({}), { beforeSend: true });
+  assert.equal(posted, 0);
+  const send = guardedPost(() => {}, post);
+  await assert.rejects(send({}), (err) => err.message === "lost response" && !err.beforeSend);
+  assert.equal(posted, 1);
+});

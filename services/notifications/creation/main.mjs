@@ -1,7 +1,7 @@
 import { jobFile } from "../../../platforms/core/rbac.mjs";
 import pg from "pg";
 import { readFileSync, statSync } from "node:fs";
-import { listen } from "./worker.mjs";
+import { listen, guardedPost } from "./worker.mjs";
 import { output } from "../../../platforms/core/policy.mjs";
 
 function stop() {
@@ -15,10 +15,7 @@ async function main() {
   const adapter = await output(recipient);
   jobFile(file, "creation", "notify");
   const post = adapter.privateNotices(recipient, pin);
-  const send = (card) => {
-    jobFile(file, "creation", "notify");
-    return post(card);
-  };
+  const send = guardedPost(() => jobFile(file, "creation", "notify"), post);
   const db = new pg.Client({
     ...database,
     user: "petwins_creation_delivery",
