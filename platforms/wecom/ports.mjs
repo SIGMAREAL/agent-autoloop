@@ -15,16 +15,21 @@ export async function render(view, url) {
     const metrics = nodes.find((n) => n.type === "MetricStrip");
     if (metrics) {
       if (!url) throw Error("report_link_required");
-      const [first, ...others] = value(getValue(metrics.props).payload).items;
+      const {
+        items: [first, ...others],
+        subtitle,
+      } = value(getValue(metrics.props).payload);
       return {
         msgtype: "template_card",
         template_card: {
           card_type: "text_notice",
+          source: { desc: "Petwins 数据", desc_color: 3 },
+          sub_title_text: subtitle,
           main_title: { title: view.title, desc: message },
           emphasis_content: { title: String(first.value), desc: first.label },
           horizontal_content_list: others.map((m) => ({ keyname: m.label, value: String(m.value) })),
           card_action: { type: 1, url },
-          jump_list: [{ type: 1, title: "打开后台", url }],
+          jump_list: [{ type: 1, title: "打开用户分析后台", url }],
         },
       };
     }
@@ -32,12 +37,15 @@ export async function render(view, url) {
     return markdownPayload(content);
   });
 }
-export async function post(target, view, url, send = fetch) {
+export function validateTarget(target) {
   if (
     typeof target !== "string" ||
     !/^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[a-zA-Z0-9_-]+$/.test(target)
   )
     throw Error("invalid_webhook");
+}
+export async function post(target, view, url, send = fetch) {
+  validateTarget(target);
   const body = JSON.stringify(await render(view, url));
   try {
     const response = await send(target, {
@@ -49,6 +57,8 @@ export async function post(target, view, url, send = fetch) {
     });
     await requireZeroCode(response);
     return;
-  } catch {}
+  } catch (e) {
+    if (e.rejected) throw Object.assign(Error("notification_rejected"), { rejected: true });
+  }
   throw Error("notification_unconfirmed");
 }

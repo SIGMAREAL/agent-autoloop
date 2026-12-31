@@ -39,7 +39,12 @@ export async function deliver(config, event, id, send) {
   )
     throw Error("invalid_metrics");
   const view = metrics
-    ? reportView(event.title, event.message, null, [{ component: "MetricStrip", payload: { items: metrics } }])
+    ? reportView(event.title, event.message, null, [
+        {
+          component: "MetricStrip",
+          payload: { items: metrics, ...(event.subtitle ? { subtitle: event.subtitle } : {}) },
+        },
+      ])
     : messageView(event.title, event.message);
   return adapter.post(target, view, event.url, send);
 }
