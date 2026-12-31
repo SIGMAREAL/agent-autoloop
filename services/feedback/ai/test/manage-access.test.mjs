@@ -138,3 +138,10 @@ test("a member can lose a shared permission and restore the inherited value with
     assert.equal(decide(policy(file), group, "assets").role, "operations");
   }
 });
+test("administrator preview discloses role-only business privileges without making them grantable switches", async (t) => {
+  const { call } = fixture(t);
+  const { before, after } = await call({ kind: "member", target: bob, role: "admin" });
+  assert.deepEqual(before.roleOnly, []);
+  assert.deepEqual(after.roleOnly, ["后台业务读写", "管理下级角色"]);
+  await assert.rejects(call({ kind: "member", target: bob, permission: "business", mode: "allow" }));
+});

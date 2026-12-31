@@ -22,6 +22,7 @@ export async function authorize(user, plan, c, member) {
     if (!route) deny();
     const r = { platform: c.ai.platform, realm: tenant, route: route[0], actor: id, conversation };
     requireRight(file, r, "pages");
+    if (plan.source !== "document") requireRight(file, r, plan.source === "confirmation" ? "bugs" : "statistics");
     if (plan.detail || plan.source === "invitations") requireRight(file, r, "detail");
   }
   return actor;

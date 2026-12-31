@@ -65,16 +65,24 @@ function inventory(p, r, directory) {
     const available = scope.allow.filter(
       (a) => Object.hasOwn(names, a) && (kind === "member" || scope.shared?.includes(a)),
     );
-    const enabled = available.filter((a) => {
+    const permitted = (a) => {
       try {
         decide(p, caller, a);
         return true;
       } catch {
         return false;
       }
-    });
+    };
+    const enabled = available.filter(permitted);
+    const labels = { business: "后台业务读写", roles: "管理下级角色" };
     return {
       ...item,
+      roleOnly:
+        kind === "member"
+          ? Object.keys(labels)
+              .filter(permitted)
+              .map((k) => labels[k])
+          : undefined,
       kind,
       route: key,
       role: kind === "member" ? roles[decide(p, caller, "self").role] : undefined,

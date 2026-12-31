@@ -1,3 +1,4 @@
+import { check } from "./authorization.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { readFileSync } from "node:fs";
 import { cardLayout, feedbackForm as form } from "../../../packages/a2ui/design.mjs";
@@ -226,6 +227,18 @@ export class BugConfirmations {
     const r = this.db.prepare("SELECT * FROM bug_drafts WHERE ref=? AND outcome IS NULL").get(ref);
     if (!r || !isReporter(this.cfg, r, actor)) return false;
     if (!["confirm", "cancel"].includes(choice) || Date.now() - r.created > 86400000) return false;
+    try {
+      check(
+        this.cfg,
+        {
+          conversationId: this.cfg.allowedConversations[0],
+          actorKey: createHash("sha256").update(actor).digest("hex"),
+        },
+        "bugs",
+      );
+    } catch {
+      return false;
+    }
     const note = info.note?.trim();
     if (note && !safe.safeParse(note).success) return false;
     const outcome = JSON.stringify({
