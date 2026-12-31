@@ -23,6 +23,7 @@ const VIEWS = {
   seen: "kind name seen_at",
   keys: "kind name hash created_at",
   pauses: "name by reason since until",
+  limits: "agent until reason since",
 };
 
 /** Made anew at every start, so changing them takes no rebuild and no migration. */
@@ -50,7 +51,7 @@ const SPENDING = `SELECT COUNT(*) AS rounds,
   COALESCE(SUM(json_extract(usage, '$.cost')), 0) AS cost,
   COUNT(*) - COUNT(COALESCE(json_extract(usage, '$.input'), json_extract(usage, '$.output'))) AS missingTokens,
   COUNT(*) - COUNT(json_extract(usage, '$.cost')) AS missingCost
-  FROM runs WHERE finished_at >= ? AND (claimed_at IS NOT NULL OR usage IS NOT NULL)`;
+  FROM runs WHERE finished_at >= ? AND (claimed_at IS NOT NULL OR usage IS NOT NULL OR attempts > 0)`;
 
 const COUNTS = `
   SELECT rule, agent, state, COUNT(*) AS count,
@@ -69,6 +70,7 @@ const EVENTS_OF_RUN = `
 type Reads = {
   all: <T>(sql: string, params?: SQLInputValue[]) => T[];
   view: (card: Row) => ReturnType<typeof cardView>;
+  blocked: () => Row[];
   unrouted: () => Row[];
 };
 
@@ -123,7 +125,66 @@ export function skippedOf(all: Reads["all"], rule: string, since: string, everyt
   return { count, events: events.map(skippedView) };
 }
 
-export function stateOf(now: number, before: number | undefined, rules: Rules, { all, view, unrouted }: Reads) {
+/** A rule's tags by its name, as the rules are now: none for one without them or no longer there. */
+function tagsOf(rules: Rules) {
+  const tags = new Map(rules.rules.map((rule) => [rule.name, rule.tags ?? []]));
+  return (rule: string) => tags.get(rule) ?? [];
+}
+
+function runView(run: Row, all: Reads["all"], tags: string[]) {
+  return {
+    id: run.id as number,
+    rule: run.rule,
+    tags,
+    agent: run.agent,
+    state: run.state,
+    attempts: run.attempts,
+    createdAt: run.created_at,
+    claimedAt: run.claimed_at,
+    finishedAt: run.finished_at,
+    notBefore: run.not_before,
+    summary: run.summary ?? "",
+    error: run.error ?? "",
+    link: run.link ?? "",
+    session: run.session,
+    usage: run.usage ? JSON.parse(run.usage) : null,
+    stopping: run.cancel_at !== null,
+    manual: Boolean(run.manual),
+    events: all<Row>(EVENTS_OF_RUN, [run.id]),
+    // The list is capped for the page; how many there are is what a stopped round has to report.
+    eventCount: all<{ count: number }>("SELECT COUNT(*) AS count FROM run_events WHERE run_id = ?", [run.id])[0].count,
+  };
+}
+
+export function runHistory(all: Reads["all"], rules: Rules, rule?: string, before?: number) {
+  const limit = 20;
+  const clauses = ["state NOT IN ('queued', 'claimed')"];
+  const params: SQLInputValue[] = [];
+  if (rule !== undefined) {
+    clauses.unshift("rule = ?");
+    params.push(rule);
+  }
+  if (before !== undefined) {
+    clauses.push("id < ?");
+    params.push(before);
+  }
+  const rows = all<Row>(`SELECT * FROM runs WHERE ${clauses.join(" AND ")} ORDER BY id DESC LIMIT ?`, [
+    ...params,
+    limit + 1,
+  ]);
+  const tags = tagsOf(rules);
+  return {
+    runs: rows.slice(0, limit).map((run) => runView(run, all, tags(run.rule))),
+    nextBefore: rows.length > limit ? rows[limit - 1].id : null,
+  };
+}
+
+export function stateOf(
+  now: number,
+  before: number | undefined,
+  rules: Rules,
+  { all, view, blocked, unrouted }: Reads,
+) {
   const seen = new Map(
     all<Row>("SELECT kind, name, seen_at FROM seen").map((row) => [`${row.kind}:${row.name}`, row.seen_at as string]),
   );
@@ -133,16 +194,13 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
   };
   const counts = all<Row>(COUNTS, [iso(dayStart(now, rules.timezone))]);
   const openCards = all<Row>("SELECT * FROM cards WHERE state = 'open' ORDER BY id DESC");
-  const lastDeliveries = new Map(
-    all<Row>(
-      "SELECT channel, card_id, tries, error, given_up FROM deliveries " +
-        "WHERE (channel, card_id) IN (SELECT channel, MAX(card_id) FROM deliveries GROUP BY channel)",
-    ).map((row) => [row.channel as string, row]),
-  );
   const recentCards = all<Row>("SELECT * FROM cards WHERE state <> 'open' ORDER BY id DESC LIMIT 20");
+  // A timer past its time is due at the next tick; until then it's no longer upcoming.
   const timers = before
     ? []
-    : all<Row>("SELECT rule, lane, key, about, at FROM timers WHERE event_id IS NULL ORDER BY at");
+    : all<Row>("SELECT rule, lane, key, about, at FROM timers WHERE event_id IS NULL ORDER BY at").filter(
+        (timer) => Date.parse(timer.at) > now,
+      );
   const older = before ? "WHERE id < ?" : "";
   const page = all<Row>(
     `SELECT * FROM runs ${older} ORDER BY id DESC LIMIT ?`,
@@ -167,6 +225,7 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
     const { by, reason, since, until, skipped } = pause;
     return { by, reason, since, until, skipped };
   };
+  const tags = tagsOf(rules);
   const skippedAt = new Map(
     all<Row>("SELECT rule, skipped_at FROM schedules").map((row) => [row.rule, row.skipped_at]),
   );
@@ -176,8 +235,13 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
     spending: spendingOf(all, now, rules.timezone),
     totals: { ...tally(counts), attention: openCards.length },
     // The owner's own: which matter a card is about, and what its asker left for whoever carries on. Channels don't get them.
-    cards: openCards.map((card) => ({ ...view(card), lane: card.lane, about: card.about })),
-    recentCards: recentCards.map((card) => ({ ...view(card), lane: card.lane, about: card.about })),
+    cards: openCards.map((card) => ({ ...view(card), tags: tags(card.rule), lane: card.lane, about: card.about })),
+    recentCards: recentCards.map((card) => ({
+      ...view(card),
+      tags: tags(card.rule),
+      lane: card.lane,
+      about: card.about,
+    })),
     timers: timers.map(({ rule, lane, key, about, at }) => ({ rule, lane, key, about, at })),
     sources: Object.entries(rules.sources).map(([id, { name }]) => {
       const events = all<Row>("SELECT COUNT(*) AS n FROM events WHERE source = ?", [id])[0].n as number;
@@ -187,6 +251,7 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
       id: rule.name,
       name: rule.name,
       group: rule.group,
+      tags: rule.tags ?? [],
       agent: rule.to,
       source: eventRule(rule) ? rule.when.source : SCHEDULE,
       types: eventRule(rule) ? rule.when.types : [],
@@ -203,13 +268,20 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
       const shown = { id: name, name, source, agent: to, cron, every: describeCron(cron), next, where };
       return { ...shown, ...(model && { model }), ...(effort && { effort }) };
     }),
-    agents: Object.entries(rules.agents).map(([id, { name, use, worker, program }]) => {
+    agents: Object.entries(rules.agents).map(([id, { name, use, worker, program, fallback }]) => {
       const totals = tally(counts.filter((row) => row.agent === id));
-      return { id, name, use, worker, ...(program && { program }), ...presence(`worker:${worker}`), totals };
+      // Like a pause, one past its end is lifted at the next tick and already holds nothing.
+      const limit = all<Row>("SELECT until, reason, since FROM limits WHERE agent = ?", [id])[0];
+      const limited = limit && Date.parse(limit.until) > now ? limit : null;
+      const shown = { id, name, use, worker, ...(program && { program }), ...(fallback && { fallback }) };
+      return { ...shown, ...presence(`worker:${worker}`), totals, limited };
     }),
     channels: Object.entries(rules.channels).map(([id, { name }]) => {
       // Coming back says the channel's program runs, not that a card got through: the last one it was given says that.
-      const last = lastDeliveries.get(id);
+      const [last] = all<Row>(
+        "SELECT card_id, tries, error, given_up FROM deliveries WHERE channel = ? ORDER BY card_id DESC LIMIT 1",
+        [id],
+      );
       const lastFailure = last?.error
         ? {
             card: last.card_id as number,
@@ -220,27 +292,21 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
         : undefined;
       return { id, name, ...presence(`channel:${id}`), ...(lastFailure && { lastFailure }) };
     }),
-    runs: visible.map((run) => ({
-      id: run.id as number,
-      rule: run.rule,
-      agent: run.agent,
-      state: run.state,
-      attempts: run.attempts,
-      createdAt: run.created_at,
-      claimedAt: run.claimed_at,
-      finishedAt: run.finished_at,
-      notBefore: run.not_before,
-      summary: run.summary ?? "",
-      error: run.error ?? "",
-      link: run.link ?? "",
-      session: run.session,
-      usage: run.usage ? JSON.parse(run.usage) : null,
-      stopping: run.cancel_at !== null,
-      manual: Boolean(run.manual),
-      events: all<Row>(EVENTS_OF_RUN, [run.id]),
-    })),
+    runs: visible.map((run) => runView(run, all, tags(run.rule))),
     hasMore,
     nextBefore: hasMore ? page[PAGE - 1].id : null,
+    blocked: blocked().map(
+      ({
+        source,
+        type,
+        subject,
+        summary,
+        hops,
+        blocked_limit: blockedLimit,
+        origin_run: originRun,
+        received_at: receivedAt,
+      }) => ({ source, type, subject, summary, hops, blockedLimit, originRun, receivedAt }),
+    ),
     unrouted: unrouted(),
   };
 }

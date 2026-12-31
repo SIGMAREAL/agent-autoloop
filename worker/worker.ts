@@ -2,35 +2,21 @@
 // job. An agent runs detached, in its own process group, writing to files, so the worker can stop and come back and
 // find it still going, or finished. A job is saved before anything slow happens; a result is saved before it's handed
 // in and stays until the hub has taken it.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { setImmediate as yieldToHub } from "node:timers/promises";
-import path from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { HubError, type Hub } from "../protocol/client.ts";
-import { HOME } from "../host/home.ts";
 import { commandLine, processCommand } from "../host/command.ts";
 import type { Job } from "../protocol/job.ts";
-import { addUsage, type Notice, type Result } from "../protocol/validate.ts";
-import { adapterFor, type Adapter, type Reading, type Turn, type Usage } from "./agents.ts";
-import { promptFor, readMessage, repairPrompt, resultFrom } from "./contract.ts";
+import { createJournal, KEEP_DAYS, type Entry } from "./journal.ts";
+import { files, snapshot, supervise } from "./processes.ts";
+import { addUsage, dateTime, type Notice, type Result } from "../protocol/validate.ts";
+import { adapterFor, type Adapter, type Reading, type Usage } from "./agents.ts";
+import { fit, promptFor, readMessage, repairPrompt, resultFrom } from "./contract.ts";
 import { loadUsage, saveUsage, usageDelta } from "./usage.ts";
 
-const RUNS = path.join(HOME, "worker", "runs");
+export { snapshot };
+
 const NOTHING: Usage = { input: 0, output: 0, cached: 0, cost: 0 };
 const TIMEOUT_MINUTES = 180;
 /** A reader of the turn's end that doesn't exit is given this long. */
@@ -38,39 +24,11 @@ const GRACE = 30_000;
 /** A process told to stop is given this long. */
 const STOP_GRACE = 10_000;
 const REPAIRS = 2;
-const KEEP_DAYS = 14;
-/** A worker can run for months, so clearing can't wait for it to start again. */
-const TIDY_EVERY = 60 * 60_000;
 const WAIT = 50;
 const PAUSE = 30_000;
 const UNREACHABLE = 10 * 60_000;
 const TELL_TRIES = 5;
-/** Enough of a long output to find what's at either end of it, while it runs. */
-const HEAD = 64 * 1024;
-const TAIL = 1024 * 1024;
 
-type Entry = {
-  run: number;
-  token: string;
-  attempt: number;
-  job: Job;
-  dir: string;
-  prompt: string;
-  turn: number;
-  session: string;
-  resume: string | null;
-  repairs: number;
-  triedFresh: boolean;
-  usage?: Usage;
-  usageBaseline?: Usage;
-  pid?: number;
-  launchedAt?: number;
-  finishedAt?: number;
-  told?: string;
-  stopping?: number;
-  why?: "cancel" | "timeout" | "finished";
-  result?: Result;
-};
 export type WorkerHub = Pick<Hub, "work" | "started" | "result">;
 export type WorkerOptions = {
   hub: WorkerHub;
@@ -81,105 +39,14 @@ export type WorkerOptions = {
   unreachable?: string[];
   wait?: number;
   now?: () => number;
+  inspectProcess?: typeof processCommand;
 };
-
-function save(entry: Entry) {
-  const file = path.join(entry.dir, "entry.json");
-  writeFileSync(`${file}.tmp`, JSON.stringify(entry), { mode: 0o600 });
-  renameSync(`${file}.tmp`, file);
-}
 
 /** How far a launch took its session's total. One that didn't go on in that session started it from nothing. */
 function sessionRise(entry: Entry, { session, sessionUsage }: Reading) {
   if (!session || !sessionUsage) return;
   saveUsage(entry.job.agent.use, session, sessionUsage);
   return usageDelta(sessionUsage, session === entry.resume ? entry.usageBaseline : NOTHING);
-}
-
-/** What the agent's environment gets: never the hub's secrets, and nothing of a session the worker itself may be in. */
-function agentEnvironment(entry: Entry) {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_|CODEX_(?!HOME$))/.test(name)) continue;
-    env[name] = value;
-  }
-  return {
-    ...env,
-    AGENT_AUTOLOOP_HOME: HOME,
-    AGENT_AUTOLOOP_RUN: String(entry.run),
-    AGENT_AUTOLOOP_CONTEXT: path.join(entry.dir, "context.json"),
-  };
-}
-
-const files = (entry: Entry) => ({
-  out: path.join(entry.dir, `stdout-${entry.turn}.log`),
-  err: path.join(entry.dir, `stderr-${entry.turn}.log`),
-  exit: path.join(entry.dir, `exit-${entry.turn}`),
-  command: path.join(entry.dir, `command-${entry.turn}.${process.platform === "win32" ? "json" : "sh"}`),
-});
-const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
-const marker = (entry: Entry) => `agent-autoloop-run:${entry.run}:${entry.attempt}:${entry.turn}`;
-
-/** Whether the run's process is still going: false when it is gone, null when we could not look. */
-async function alive(entry: Entry): Promise<boolean | null> {
-  if (!entry.pid) return false;
-  try {
-    const command = await processCommand(entry.pid);
-    return command.includes(marker(entry));
-  } catch (error) {
-    // A process that is gone makes ps exit with status 1; anything else (EPERM, EACCES, a spawn
-    // failure) means we could not look, which is not the same as it being gone.
-    const status = (error as { code?: unknown }).code;
-    if (process.platform !== "win32" && status === 1) return false;
-    return null;
-  }
-}
-
-function signal(entry: Entry, name: NodeJS.Signals) {
-  try {
-    if (entry.pid) process.kill(process.platform === "win32" ? entry.pid : -entry.pid, name);
-  } catch {}
-}
-
-/** Whether anything in the run's group is still going, null when we could not look. */
-async function groupAlive(entry: Entry): Promise<boolean | null> {
-  // The wrapper can die before a child; zombies have already stopped and only their parent can reap them.
-  if (!entry.pid) return false;
-  if (process.platform === "win32") return alive(entry);
-  try {
-    return execFileSync("ps", ["-ax", "-o", "pgid=", "-o", "stat="], { encoding: "utf8" })
-      .trim()
-      .split("\n")
-      .some((line) => {
-        const [group, state] = line.trim().split(/\s+/);
-        return Number(group) === entry.pid && !state.startsWith("Z");
-      });
-  } catch {
-    // ps itself may be missing or blocked in a sandbox. This group was started here, so it can be asked about
-    // directly: no such group is gone, anything else means it couldn't be looked at.
-    try {
-      process.kill(-entry.pid, 0);
-      return true;
-    } catch (failure) {
-      return (failure as NodeJS.ErrnoException).code === "ESRCH" ? false : null;
-    }
-  }
-}
-
-function snapshot(file: string) {
-  if (!existsSync(file)) return "";
-  const size = statSync(file).size;
-  if (size <= HEAD + TAIL) return readFileSync(file, "utf8");
-  const fd = openSync(file, "r");
-  try {
-    const head = Buffer.alloc(HEAD);
-    const end = Buffer.alloc(TAIL);
-    readSync(fd, head, 0, HEAD, 0);
-    readSync(fd, end, 0, TAIL, size - TAIL);
-    return `${head.toString("utf8")}\n${end.toString("utf8")}`;
-  } finally {
-    closeSync(fd);
-  }
 }
 
 export function createWorker({
@@ -190,36 +57,27 @@ export function createWorker({
   unreachable,
   wait = WAIT,
   now = Date.now,
+  inspectProcess = processCommand,
 }: WorkerOptions) {
   let claim = randomUUID();
   let unreachableSince: number | null = null;
   let told = false;
   let tries = 0;
   let blind = false;
-  let tidied = -Infinity;
   const said = new Set<string>();
   /** Trouble that lasts comes round every second, and once in the log will do. */
   const sayOnce = (line: string) => {
     if (!said.has(line)) log(line);
     said.add(line);
   };
-  mkdirSync(RUNS, { recursive: true, mode: 0o700 });
-
-  // Only this worker creates entries. Rebuild the index on restart and each scheduled history sweep.
-  // Keep the files authoritative for recovery, including partially written or temporarily unreadable entries.
-  let candidates: Set<string> | undefined;
-  const entries = () =>
-    [...(candidates ??= new Set(readdirSync(RUNS)))].flatMap((id) => {
-      try {
-        return [JSON.parse(readFileSync(path.join(RUNS, id, "entry.json"), "utf8")) as Entry];
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") candidates?.delete(id);
-        return [];
-      }
-    });
+  const processes = supervise(now, inspectProcess, log);
+  const { begin, save, entries, release, refresh, tidy } = createJournal(now, sayOnce, processes.resetChecks);
 
   /** Starts a turn of the agent: a process that outlives this one, leaving its output and exit code in files. */
   function launch(entry: Entry, adapter: Adapter, prompt: string) {
+    if (adapter.strictResume && entry.job.sessionBusy && entry.turn === 0)
+      return blockResume(entry, "另一轮可能仍在占用原会话");
+    processes.forget(entry);
     entry.turn += 1;
     entry.launchedAt = now();
     entry.usageBaseline = entry.resume ? loadUsage(entry.job.agent.use, entry.resume) : undefined;
@@ -228,87 +86,15 @@ export function createWorker({
     delete entry.stopping;
     delete entry.why;
     save(entry);
-    const { rule, agent } = entry.job;
-    const cwd = rule.cwd.replace(/^~(?=[/\\])/, homedir());
-    const turn: Turn = {
-      prompt,
-      session: entry.session,
-      resume: entry.resume,
-      cwd,
-      model: agent.model,
-      effort: agent.effort,
-      tier: agent.tier,
-      access: agent.access as Turn["access"],
-      command: agent.command,
-      program: agent.program,
-      contextFile: path.join(entry.dir, "context.json"),
-      folder: entry.dir,
-    };
-    if (!existsSync(cwd)) throw new Error(`在 ${cwd} 启动不了：这个目录不存在`);
-    const argv = adapter.command(turn);
-    const { out, err, exit, command } = files(entry);
-    if (process.platform === "win32") {
-      writeFileSync(command, JSON.stringify({ argv, cwd, exit }), { mode: 0o600 });
-      const output = openSync(out, "w");
-      const errors = openSync(err, "w");
-      try {
-        const child = spawn(
-          process.execPath,
-          [
-            "--disable-warning=ExperimentalWarning",
-            path.join(import.meta.dirname, "run.ts"),
-            "--supervise",
-            command,
-            marker(entry),
-          ],
-          {
-            cwd,
-            env: { ...agentEnvironment(entry), AGENT_AUTOLOOP_NODE: process.execPath },
-            detached: true,
-            windowsHide: true,
-            stdio: ["ignore", output, errors],
-          },
-        );
-        child.on("error", (error) => log(`run ${entry.run}: ${error}`));
-        child.unref();
-        entry.pid = child.pid;
-      } finally {
-        closeSync(output);
-        closeSync(errors);
-      }
-      save(entry);
-      log(`run ${entry.run} (${rule.name}) turn ${entry.turn} started, pid ${entry.pid}`);
-      return;
+    try {
+      processes.start(entry, adapter, prompt);
+    } catch (error) {
+      if (adapter.strictResume && entry.resume !== null)
+        return blockResume(entry, "无法启动原会话，请检查工作目录、启动程序和会话编号");
+      throw error;
     }
-    // Login shells don't agree on how a command reads its arguments (fish has no $0 or $@), so the command waits in a
-    // file for /bin/sh. Its path travels by environment because the install path can hold any character.
-    writeFileSync(command, `unset AGENT_AUTOLOOP_COMMAND\nexec ${argv.map(quoted).join(" ")}\n`, { mode: 0o600 });
-    // Output and the exit code go through the shell, so they land in their files even if this program has gone by then.
-    const script = [
-      "out=$1",
-      "err=$2",
-      "result=$3",
-      "shift 3",
-      "umask 077",
-      '"$@" >"$out" 2>"$err"',
-      'echo $? >"$result.tmp"',
-      'mv "$result.tmp" "$result"',
-      // A final external command can replace the shell before publishing its exit file.
-      ":",
-    ].join("\n");
-    // The login shell gives it the PATH and sign-in its owner has in a terminal; launchd and systemd give neither.
-    const login = [process.env.SHELL ?? "/bin/sh", "-lc", 'exec /bin/sh "$AGENT_AUTOLOOP_COMMAND"'];
-    const child = spawn("/bin/sh", ["-c", script, marker(entry), out, err, exit, ...login], {
-      cwd,
-      env: { ...agentEnvironment(entry), AGENT_AUTOLOOP_COMMAND: command },
-      detached: true,
-      stdio: "ignore",
-    });
-    child.on("error", (error) => log(`run ${entry.run}: ${error}`));
-    child.unref();
-    entry.pid = child.pid;
     save(entry);
-    log(`run ${entry.run} (${rule.name}) turn ${entry.turn} started, pid ${child.pid}`);
+    log(`run ${entry.run} (${entry.job.rule.name}) turn ${entry.turn} started, pid ${entry.pid}`);
   }
 
   function endWith(entry: Entry, result: Result) {
@@ -316,40 +102,45 @@ export function createWorker({
     save(entry);
   }
 
+  function blockResume(entry: Entry, reason: string) {
+    const error = fit(`严格续接已停下，未改开会话或排队。请先核实原会话再决定是否重新触发。原因：${reason}`, 500);
+    endWith(entry, {
+      outcome: "cancelled",
+      ...(entry.resume && { session: entry.resume }),
+      summary: error,
+      error,
+      ...(entry.usage && { usage: entry.usage }),
+    });
+  }
+
+  function writeContext(entry: Entry) {
+    const file = files(entry).context;
+    writeFileSync(file, JSON.stringify(entry.job.context, null, 2), { mode: 0o600 });
+    return file;
+  }
+
   async function start(job: Job) {
-    const dir = path.join(RUNS, `${job.run}-${job.attempt}`);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const entry: Entry = {
-      run: job.run,
-      token: job.token,
-      attempt: job.attempt,
-      job,
-      dir,
-      prompt: "",
-      turn: 0,
-      session: job.session ?? randomUUID(),
-      resume: job.session,
-      repairs: 0,
-      triedFresh: false,
-    };
-    candidates?.add(path.basename(dir));
-    // Kept before anything slow: a worker stopped from here on still has the job.
-    save(entry);
+    const entry = begin(job, job.session ?? randomUUID());
     try {
-      writeFileSync(path.join(dir, "context.json"), JSON.stringify(job.context, null, 2), { mode: 0o600 });
+      const file = writeContext(entry);
       const adapter = await adapterFor(job.agent.use);
-      entry.prompt = promptFor(job, path.join(dir, "context.json"));
+      entry.prompt = promptFor(job, file);
       save(entry);
       launch(entry, adapter, entry.prompt);
     } catch (error) {
-      endWith(entry, { outcome: "failed", error: String((error as Error).message ?? error).slice(0, 500) });
+      endWith(entry, { outcome: "failed", error: fit(String((error as Error).message ?? error), 500) });
     }
   }
 
   function read(entry: Entry, adapter: Adapter, code: number | null): Reading {
     const { out, err } = files(entry);
     try {
-      const reading = adapter.read(snapshot(out), code, code === null ? "" : snapshot(err));
+      const reading = adapter.read(
+        snapshot(out),
+        code,
+        code === null ? "" : snapshot(err),
+        entry.job.rule.doneRequiresReceipt,
+      );
       if (!reading) throw new Error("它什么也没给");
       return reading;
     } catch (error) {
@@ -360,13 +151,28 @@ export function createWorker({
     }
   }
 
-  function discardReceipt(entry: Entry, adapter: Adapter, problem: string) {
-    const original = { ...entry, turn: entry.turn - entry.repairs };
+  const originalTurn = (entry: Entry) => ({ ...entry, turn: entry.turn - entry.repairs });
+
+  function discardReceipt(entry: Entry, adapter: Adapter, problem: string, limitedUntil?: string) {
+    const original = originalTurn(entry);
     const reading = read(original, adapter, 0);
     const { result } = resultFrom(readMessage(reading.text ?? ""), {
       session: reading.session ?? (adapter.link ? entry.session : undefined),
       usage: entry.usage,
     });
+    // An opted-in rule cannot fall back to the original, unconfirmed done on any repair failure, even after restart.
+    if (entry.job.rule.doneRequiresReceipt && result.outcome === "done") {
+      // A normal receipt notice would stay open after a successful retry and suppress the hub's own failure alert.
+      log(`run ${entry.run}: required receipt failed; original message in ${files(original).out}`);
+      return endWith(entry, {
+        outcome: "failed",
+        error: fit(`完成回执无效（${problem}）`, 500),
+        ...(result.session && { session: result.session }),
+        ...(entry.usage && { usage: entry.usage }),
+        ...(dateTime(limitedUntil) && { limitedUntil }),
+      });
+    }
+    if (result.outcome === "failed" && dateTime(limitedUntil)) result.limitedUntil = limitedUntil;
     const notice: Notice = {
       title: `「${entry.job.rule.name}」的回执读不懂`,
       text: `这一轮按第一行算结束了，但它要中台做的事没有生效（${problem}）。原文在 ${files(original).out}，留 ${KEEP_DAYS} 天。`,
@@ -380,13 +186,32 @@ export function createWorker({
    * it in would take the old one's place, so the retry would start over in a new one.
    */
   function madeUp(entry: Entry, adapter: Adapter, seen: Reading) {
+    if (adapter.strictResume) return entry.resume ?? undefined;
     return adapter.link && (!entry.triedFresh || seen.started) ? entry.session : undefined;
   }
 
   /** A turn has ended. What it said is a result, or a reason to ask it again without redoing anything. */
-  function conclude(entry: Entry, adapter: Adapter, code: number | null) {
-    // One ended because its turn was over but it wouldn't exit said what it had to say first.
-    const seen = read(entry, adapter, entry.finishedAt ? 0 : code);
+  function conclude(entry: Entry, adapter: Adapter, code: number | null, unseen = false) {
+    // Ignore the exit code only when we stopped a finished turn. It can still fail on its own during the grace period.
+    const exit = entry.why === "finished" ? 0 : code;
+    const seen = read(entry, adapter, exit);
+    if (seen.uncertain && entry.why !== "cancel") {
+      const summary = seen.error || "操作结果待核实，已停止自动重试";
+      return endWith(entry, {
+        outcome: "cancelled",
+        summary,
+        error: summary,
+        ...(entry.resume && { session: entry.resume }),
+      });
+    }
+    if (adapter.strictResume && entry.resume !== null && entry.why === "cancel")
+      return endWith(entry, { outcome: "cancelled", summary: "已停止", session: entry.resume });
+    if (adapter.strictResume && entry.resume !== null) {
+      if (entry.why === "timeout") return blockResume(entry, `超过 ${entry.job.agent.timeout ?? TIMEOUT_MINUTES} 分钟`);
+      if (exit === null) return blockResume(entry, "进程退出状态不明");
+      if (exit !== 0 || seen.session !== entry.resume || seen.error !== undefined || !seen.text?.trim())
+        return blockResume(entry, seen.error || "无法确认原会话及本轮结果");
+    }
     entry.usage = addUsage(addUsage(entry.usage, seen.usage), sessionRise(entry, seen));
     const session = seen.session ?? (entry.turn > 0 ? madeUp(entry, adapter, seen) : undefined);
     if (seen.session) entry.session = seen.session;
@@ -395,16 +220,23 @@ export function createWorker({
     if (entry.why === "cancel") return endWith(entry, { outcome: "cancelled", summary: "已停止", ...known, ...usage });
     if (entry.why === "timeout") {
       const minutes = entry.job.agent.timeout ?? TIMEOUT_MINUTES;
-      const error = `超过 ${minutes} 分钟还没结束，已停止`;
+      // Past the grace period with a group that could be neither looked at nor signalled, nothing watched this run stop:
+      // 已停止 there is a claim about a fact nobody observed, and it is the line the owner reads on the third failure.
+      const stopped = unseen ? "停止信号发出后没能确认进程组已结束，进程可能还在" : "已停止";
+      const error = `超过 ${minutes} 分钟还没结束，${stopped}`;
       if (entry.repairs) return discardReceipt(entry, adapter, error);
       return endWith(entry, { outcome: "failed", error, ...known, ...usage });
     }
-    if (seen.error !== undefined || !seen.text?.trim()) {
-      const error = seen.error || "没留下结果";
-      if (entry.repairs) return discardReceipt(entry, adapter, error);
+    // Some adapters report the final message even if their process subsequently failed.
+    const { doneRequiresReceipt } = entry.job.rule;
+    const badRepairExit = doneRequiresReceipt && entry.repairs > 0 && exit !== 0;
+    if (badRepairExit || seen.error !== undefined || !seen.text?.trim()) {
+      const error = seen.error || (badRepairExit ? "补写进程未正常退出" : "没留下结果");
+      if (entry.repairs) return discardReceipt(entry, adapter, error, seen.limitedUntil);
       // The conversation may not be there to go on in, or something else has it open: this go carries on in a new one.
       // Not once the turn has started: a new one would do its work again. The hub tries again later, in this one.
-      if (entry.resume && !entry.triedFresh && entry.repairs === 0 && !seen.started) {
+      // Out of quota, a new one would fail the same way.
+      if (entry.resume && !entry.triedFresh && entry.repairs === 0 && !seen.started && !seen.limitedUntil) {
         log(`run ${entry.run}: couldn't go on in ${entry.resume} (${error}); starting a new session`);
         entry.triedFresh = true;
         entry.resume = null;
@@ -413,21 +245,35 @@ export function createWorker({
           launch(entry, adapter, entry.prompt);
           return;
         } catch (failure) {
-          return endWith(entry, { outcome: "failed", error: String(failure).slice(0, 500) });
+          return endWith(entry, { outcome: "failed", error: fit(String(failure), 500) });
         }
       }
-      return endWith(entry, { outcome: "failed", error: error.slice(0, 500), ...known, ...usage });
+      // The hub refuses a whole result with a time it can't read, and the run would wait for a result that never comes.
+      const limited = dateTime(seen.limitedUntil) && { limitedUntil: seen.limitedUntil };
+      return endWith(entry, { outcome: "failed", error: fit(error, 500), ...limited, ...known, ...usage });
     }
-    const { result, problem } = resultFrom(readMessage(seen.text), { session, usage: entry.usage });
-    if (entry.repairs && !problem && result.outcome === "failed") return discardReceipt(entry, adapter, result.error!);
-    if (!problem) return endWith(entry, result);
-    // Its work is done and only the receipt is wrong: it writes the receipt again, and does nothing again.
+    const message = readMessage(seen.text, doneRequiresReceipt);
+    const { result, problem } = resultFrom(message, { session, usage: entry.usage });
+    if (entry.repairs && result.outcome === "failed" && (!problem || doneRequiresReceipt)) {
+      return discardReceipt(entry, adapter, result.error!);
+    }
+    if (entry.repairs && doneRequiresReceipt) {
+      const original = read(originalTurn(entry), adapter, 0);
+      if (readMessage(original.text ?? "").outcome !== result.outcome) {
+        return discardReceipt(entry, adapter, "补写时改变了原来的结论");
+      }
+    }
+    if (!problem) {
+      if (entry.repairs && !message.receipt) return discardReceipt(entry, adapter, "重写时没有附上回执");
+      return endWith(entry, result);
+    }
+    // Repair the message in the same session without repeating the work.
     if (entry.repairs < REPAIRS && seen.session) {
       log(`run ${entry.run}: receipt not readable (${problem}); asking again`);
       entry.repairs += 1;
       entry.resume = seen.session;
       try {
-        launch(entry, adapter, repairPrompt(problem));
+        launch(entry, adapter, repairPrompt(problem, doneRequiresReceipt));
         return;
       } catch (error) {
         return discardReceipt(entry, adapter, String(error));
@@ -443,35 +289,34 @@ export function createWorker({
     try {
       adapter = await adapterFor(entry.job.agent.use);
     } catch (error) {
-      return endWith(entry, { outcome: "failed", error: String((error as Error).message).slice(0, 500) });
+      return endWith(entry, { outcome: "failed", error: fit(String((error as Error).message), 500) });
     }
     if (entry.turn === 0) {
       // The worker stopped while starting it, before anything was launched.
-      if (!entry.prompt) entry.prompt = promptFor(entry.job, path.join(entry.dir, "context.json"));
+      if (!entry.prompt) entry.prompt = promptFor(entry.job, files(entry).context);
       try {
-        writeFileSync(path.join(entry.dir, "context.json"), JSON.stringify(entry.job.context, null, 2), {
-          mode: 0o600,
-        });
+        writeContext(entry);
         return launch(entry, adapter, entry.prompt);
       } catch (error) {
-        return endWith(entry, { outcome: "failed", error: String((error as Error).message ?? error).slice(0, 500) });
+        return endWith(entry, { outcome: "failed", error: fit(String((error as Error).message ?? error), 500) });
       }
     }
     const { exit } = files(entry);
     const exitCode = () => (existsSync(exit) ? Number(readFileSync(exit, "utf8").trim()) : null);
     if (entry.stopping !== undefined) {
-      const going = await groupAlive(entry);
       const overdue = now() - entry.stopping > STOP_GRACE;
-      if (going === true) {
-        if (overdue) signal(entry, "SIGKILL");
-        return;
-      }
+      const going = await processes.stopping(entry, overdue);
+      if (going === true) return;
       if (going === null) {
         // The forced kill is the last thing that can be done to it, and whether it worked can't be seen.
         if (!overdue) return;
-        signal(entry, "SIGKILL");
         // A turn that was over, or a timeout, ends on what it said: `failed` there is tried again, redoing work done.
-        if (entry.why !== "cancel") return conclude(entry, adapter, exitCode());
+        // A blocked resume ends without a retry only once the process group is known to be gone.
+        if (adapter.strictResume && entry.resume !== null && entry.why !== "cancel") {
+          sayOnce(`run ${entry.run}: strict resume waiting for confirmation the process group stopped`);
+          return;
+        }
+        if (entry.why !== "cancel") return conclude(entry, adapter, exitCode(), true);
         // Reporting `cancelled` would release the item while a process may still be in it, which the protocol forbids
         // (docs/protocol.md: 确认组内没有活进程后才交 cancelled). A cancelled run's `failed` isn't tried again.
         return endWith(entry, {
@@ -483,13 +328,14 @@ export function createWorker({
     }
     if (existsSync(exit)) return conclude(entry, adapter, exitCode());
     // The shell can publish its exit between the first file check and ps returning.
-    const looking = await alive(entry);
+    const looking = await processes.alive(entry);
     if (looking === false) return conclude(entry, adapter, exitCode());
     // Unable to look, the run counts as still going, so its timeout and its finished turn still end it.
     if (looking === null && !blind) log(`couldn't inspect processes; runs count as going until they end or time out`);
     blind = looking === null;
     const seen = read(entry, adapter, null);
-    // Kept as soon as it's read: if the end can't be read, the one made up at launch may be nothing its CLI knows of.
+    // A resumed CLI may announce a different thread before it exits. Never publish that as the new target.
+    if (adapter.strictResume && entry.resume !== null && seen.session !== entry.resume) delete seen.session;
     if (seen.session && seen.session !== entry.session) {
       entry.session = seen.session;
       save(entry);
@@ -513,17 +359,17 @@ export function createWorker({
         entry.finishedAt = moment;
         save(entry);
       } else if (moment - entry.finishedAt > GRACE) {
-        stop(entry, "finished");
+        await stop(entry, "finished");
       }
     }
   }
 
-  function stop(entry: Entry, why: NonNullable<Entry["why"]>) {
+  async function stop(entry: Entry, why: NonNullable<Entry["why"]>) {
     if (entry.stopping !== undefined || entry.result) return;
     entry.stopping = now();
     entry.why = why;
     save(entry);
-    signal(entry, "SIGTERM");
+    await processes.terminate(entry);
     log(`run ${entry.run}: stopping (${why})`);
   }
 
@@ -532,16 +378,21 @@ export function createWorker({
     if (!entry.result) return;
     try {
       const answer = await hub.result(entry.run, entry.token, entry.result);
-      for (const item of answer?.rejected ?? []) log(`run ${entry.run}: not applied: ${JSON.stringify(item)}`);
+      // The hub always says what it didn't apply; a 200 without that came from something in front of it, so send again.
+      // Sending again is safe: the hub gives the same execution's same result the same answer.
+      if (!Array.isArray(answer?.rejected)) {
+        return log(`run ${entry.run}: couldn't hand in the result: the hub's answer didn't confirm it`);
+      }
+      for (const item of answer.rejected) log(`run ${entry.run}: not applied: ${JSON.stringify(item)}`);
       log(`run ${entry.run}: ${entry.result.outcome}`);
     } catch (error) {
-      if (!(error instanceof HubError) || error.status >= 500) {
+      if (!(error instanceof HubError) || error.status < 400 || error.status >= 500) {
         return log(`run ${entry.run}: couldn't hand in the result: ${error}`);
       }
       log(`run ${entry.run}: the hub refused its result (${error.status}: ${error.message}); dropped`);
     }
-    unlinkSync(path.join(entry.dir, "entry.json"));
-    candidates?.delete(path.basename(entry.dir));
+    release(entry);
+    processes.forget(entry);
   }
 
   /** Nothing else can tell the owner when the hub is what's gone. */
@@ -559,7 +410,7 @@ export function createWorker({
     const text = `${name} 连不上中台已经 ${minutes} 分钟了，派给它的活暂时没人接；它还在一直重试。`;
     const [program, args] = commandLine(unreachable.map((part) => part.replaceAll("{text}", text)));
     try {
-      execFileSync(program, args, { timeout: 60_000, stdio: "ignore" });
+      execFileSync(program, args, { timeout: 60_000, stdio: "ignore", windowsHide: true });
       told = true;
     } catch (error) {
       log(`couldn't tell anyone the hub is gone: ${error}`);
@@ -568,7 +419,7 @@ export function createWorker({
 
   /** Trouble with one run, a folder it can't write to say, is for the next round and holds up no other. */
   async function eachEntry(step: (entry: Entry) => Promise<unknown>) {
-    for (const entry of entries()) {
+    for (const entry of await entries()) {
       try {
         await step(entry);
       } catch (error) {
@@ -579,16 +430,10 @@ export function createWorker({
 
   /** One round: look at what's in hand, hand in what's ended, come for more. Whether the hub could be reached. */
   async function tick() {
-    // The run directory can disappear even when the active index is empty.
-    if (!statSync(RUNS).isDirectory()) throw new Error("Worker run directory unavailable");
-    // Here and not in run: whatever drives the worker comes through here.
-    if (now() - tidied >= TIDY_EVERY) {
-      tidied = now();
-      for (const _ of sweep(tidied)) await yieldToHub();
-    }
+    await refresh();
     await eachEntry(check);
     await eachEntry(settle);
-    const held = entries();
+    const held = await entries();
     let reachable = true;
     try {
       const answer = await hub.work({
@@ -599,7 +444,7 @@ export function createWorker({
       });
       for (const id of answer?.cancel ?? []) {
         const entry = held.find((entry) => entry.run === id);
-        if (entry) stop(entry, "cancel");
+        if (entry) await stop(entry, "cancel");
       }
       if (answer?.job) {
         claim = randomUUID();
@@ -611,31 +456,6 @@ export function createWorker({
     }
     watchHub(reachable, now());
     return reachable;
-  }
-
-  /** Output of finished runs is kept a while for looking into, then goes. */
-  function* sweep(moment: number) {
-    candidates = new Set(readdirSync(RUNS));
-    let count = 0;
-    for (const id of candidates) {
-      // Large histories share this process with the HTTP listener and reply channels.
-      if (++count % 64 === 0) yield;
-      const dir = path.join(RUNS, id);
-      try {
-        if (statSync(path.join(dir, "entry.json"), { throwIfNoEntry: false })) continue;
-        candidates.delete(id);
-        const expired = moment - statSync(dir).mtimeMs > KEEP_DAYS * 24 * 3600_000;
-        if (expired) rmSync(dir, { recursive: true, force: true });
-      } catch (error) {
-        sayOnce(`couldn't clear ${dir}: ${error}`);
-      }
-    }
-  }
-
-  function tidy(moment = now()) {
-    for (const _ of sweep(moment)) {
-      // Explicit maintenance is synchronous.
-    }
   }
 
   async function run(signalled: AbortSignal) {

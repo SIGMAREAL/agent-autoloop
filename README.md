@@ -1,5 +1,7 @@
 # Agent Autoloop
 
+飞书和 Slack 的业务回执入口见 [Feishu](plugins/feishu-replies/) · [Slack](plugins/slack-replies/) · [Codex SSH](plugins/codex-bridge/).
+
 > [正式业务服务](services/README.md)包括飞书、Slack、素材库和运营服务。
 
 **让你的命令行 Agent 在后台自己接活、自己跟进到底；平时不烦你，遇到拿不准的事才发卡片找你拍板。**
@@ -27,14 +29,18 @@
 Windows PowerShell：
 
 ```powershell
-irm https://raw.githubusercontent.com/KKKKhazix/agent-autoloop/main/install.ps1 | iex
+iex ((irm https://raw.githubusercontent.com/KKKKhazix/agent-autoloop/main/install.ps1).TrimStart([char]0xFEFF))
 ```
+
+如果用 `AGENT_AUTOLOOP_HOME` 指定相对路径，安装器和命令行都以 PowerShell 当前目录为准。
 
 macOS / Linux：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/KKKKhazix/agent-autoloop/main/install.sh | sh
 ```
+
+macOS 和 Linux 安装时，相对的 `AGENT_AUTOLOOP_HOME` 从当前目录算起。安装器给 PATH 里的命令创建指向程序绝对路径的链接。换目录使用时，把这个变量设为同一数据目录的绝对路径。
 
 安装和 `agent-autoloop update` 都装最新的 [Release](https://github.com/KKKKhazix/agent-autoloop/releases)，那是通过了全部检查的版本。
 
@@ -43,6 +49,8 @@ curl -fsSL https://raw.githubusercontent.com/KKKKhazix/agent-autoloop/main/insta
 ```bash
 agent-autoloop try
 ```
+
+`try` 只显示接了这次 `try.start` 事件的规则所提的试跑问题。上次的问题还没答，可以接着答。没有规则接单时，命令会提示你检查或恢复试跑规则。
 
 下面是在终端里的真实输出：
 
@@ -59,7 +67,7 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 答完运行 agent-autoloop status，能看到它接着把活干完。
 ```
 
-交互终端里直接输入数字回车；非交互终端运行 `agent-autoloop answer 1 2` 选择“绿色”。再跑 `agent-autoloop status`，就能看到它接上刚才的会话并显示“你选了绿色，试跑通过”，还有今天和最近 7 天的轮数、Token 和费用（[统计口径](skills/agent-autoloop/SKILL.md#看情况回答)）。
+交互终端里直接输入数字回车；非交互终端运行 `agent-autoloop answer 1 2` 选择“绿色”。`answer` 和 `resolve` 的卡片编号及 `answer` 的选项序号都按显示的十进制正整数填写，不加前导零。再跑 `agent-autoloop status`，就能看到它接上刚才的会话并显示“你选了绿色，试跑通过”，还有今天和最近 7 天的轮数、Token 和费用（[统计口径](skills/agent-autoloop/SKILL.md#看情况回答)）。
 
 ## 一件事怎么转起来
 
@@ -89,6 +97,8 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 }
 ```
 
+定时按规则的时区计算。比如 `0 9 29 2 */6` 只在 2 月 29 日恰逢周六或周日时运行。即使隔了 16 年，2032 年那次之后仍会排到 2048 年 2 月 29 日早上 9 点。
+
 外部事件写法一样，只是要先接好来源。比如有人提新 Issue 时交给 Codex，先按[说明](skills/agent-autoloop/SKILL.md#接一个事件插件)在 `sources` 里登记 `github`：
 
 ```json
@@ -102,9 +112,9 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 }
 ```
 
-`agent-autoloop pause <规则>`、`resume <规则>` 暂停和恢复一条规则，暂停期间到点不跑、来事件不接也不排队，恢复后不自动补跑；恢复时会列出暂停期间跳过的事件，照着给出的 `agent-autoloop replay <规则> --since <时间>` 一次补跑，每条只补一次。`agent-autoloop run <规则>` 立即跑一轮。这些记在中台的日志里，不改 `rules.json`。`agent-autoloop runs [规则]` 列出做完的轮次，`--before <第几轮>` 往前翻，拿到编号再用 `agent-autoloop why <第几轮>` 看来龙去脉。
+`agent-autoloop pause <规则>`、`resume <规则>` 暂停和恢复一条规则，暂停期间到点不跑、来事件不接也不排队，恢复后不自动补跑；恢复时会列出暂停期间跳过的事件，照着给出的 `agent-autoloop replay <规则> --since <时间>` 一次补跑，每条只补一次。`agent-autoloop run <规则>` 立即跑一轮。这些记在中台的日志里，不改 `rules.json`。`agent-autoloop runs [规则]` 列出做完的轮次，`--before <第几轮>` 往前翻，拿到编号再用 `agent-autoloop why <第几轮>` 看来龙去脉。`agent-autoloop wakeups [规则]` 把最近 100 轮按规则和叫醒原因（约好的复查、你的回答、别的事件）分组，列出每组的轮数、已上报的用量和几个轮次编号，方便看出哪条规则在反复复查。
 
-保存后几秒内自动生效，可以运行 `agent-autoloop check` 检查，`agent-autoloop check <文件>` 检查一份草稿，不碰正在跑的中台；`agent-autoloop rules explain [文件]` 看生效的规则和下次定时（也可以指定一份草稿），`agent-autoloop emit <类型> --dry-run` 预演一条事件会派给谁（不连接中台、不写日志）。就算改错了，或者文件被删、读不到，系统也会继续按旧规则跑，并发卡片提醒你。
+`rules.json` 和 `config.json` 都用 UTF-8 保存，带不带 BOM 都可以。规则保存后几秒内自动生效，可以运行 `agent-autoloop check` 检查，`agent-autoloop check <文件>` 检查一份草稿，不碰正在跑的中台；`agent-autoloop rules explain [文件]` 看生效的规则和下次定时（也可以指定一份草稿），`agent-autoloop emit <类型> --dry-run` 预演一条事件会派给谁（不连接中台、不写日志）。就算改错了，或者文件被删、读不到，系统也会继续按旧规则跑，并发卡片提醒你。
 
 ### Agent 怎么跟中台配合？
 
@@ -125,7 +135,9 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 ```
 ````
 
-除了提问（`ask`），还能发通知（`notice`）、关闭已解决的卡片（`resolve`）、预约复查（`later`）和触发新事件（`events`）。通告不需要回答，但结案时可以顺手写一句处理说明，这句话会留在卡片上；只是告诉一声的通告标成 `fyi`，不带按钮。万一 JSON 写错了，中台只让它在原会话里重写最后这段回复，不会把已经干完的业务重做一遍；重写也失败时，保留原结论并通知你回执没有生效（通用命令没有会话，直接走这一步）。接着旧会话跑也一样：会话接不上才开新的；接上了、干到一半断了，就算没跑成，过几分钟回到原会话重试，不开新会话重做。同一事项的新事件默认开新会话；规则写 `"resume": true` 就接着上一轮的会话。
+除了提问（`ask`），还能发通知（`notice`）、关闭已解决的卡片（`resolve`）、预约复查（`later`）和触发新事件（`events`）。通告不需要回答，但结案时可以顺手写一句处理说明，这句话会留在卡片上；只是告诉一声的通告标成 `fyi`，不带按钮。万一 JSON 写错了，中台只让它在原会话里重写最后这段回复，不会把已经干完的业务重做一遍；重写失败或漏掉回执时，保留原结论并通知你回执没有生效（通用命令没有会话，直接走这一步）。接着旧会话跑也一样：会话接不上才开新的；接上了、干到一半断了，就算没跑成，过几分钟回到原会话重试，不开新会话重做。同一事项的新事件默认开新会话；规则写 `"resume": true` 就接着上一轮的会话。Claude Code 或 Codex 的订阅用量到了上限，中台按它报的恢复时间停止给它派活，排着的和新来的事件都留着，到点自动接着派，并通知你一次几点恢复；给它写了替补（`fallback`）的，这期间活先交给替补。
+
+常规任务还在自动重试时，可以少收一条提醒。给规则加上 `"quietRetries": ["report.daily"]`，当这轮只有日报事件时，中台会省去连续第 3 次失败的提醒。其他类型的事件一起进来时，仍按默认方式提醒。连续失败 10 次后，中台会停止重试并通知你。
 
 ## 拿来即用的场景模板
 
@@ -158,12 +170,14 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 
 | 方向 | 内置 | 配置 |
 |---|---|---|
-| **事件**：怎么发现新活 | [GitHub Webhook](plugins/github/source.ts)、[GitLab Webhook](plugins/gitlab/source.ts)、[HTTP 接口](docs/protocol.md#来源把世界变成事件)、[定时规则](skills/agent-autoloop/SKILL.md#改规则)、[Issue 轮询脚本](examples/watch-github-issues.sh) | [说明](skills/agent-autoloop/SKILL.md#接一个事件插件) |
+| **事件**：怎么发现新活 | [GitHub Webhook](plugins/github/source.ts)、[GitLab Webhook](plugins/gitlab/source.ts)、[HTTP 接口](docs/protocol.md#来源把世界变成事件)、[定时规则](skills/agent-autoloop/SKILL.md#改规则)、[Issue 轮询脚本](examples/recipes/github-issues/watch.ts) | [说明](skills/agent-autoloop/SKILL.md#接一个事件插件) |
 | **Agent**：谁来干活 | [Claude Code](plugins/claude/agent.ts)、[Codex](plugins/codex/agent.ts)、[ACP](plugins/acp/agent.ts)、[DeepSeek Harness](plugins/dsh/agent.ts)、[ZCode](plugins/zcode/agent.ts)、[通用命令](plugins/command/agent.ts) | [说明](skills/agent-autoloop/SKILL.md#接一个-agent) |
 | **通道**：去哪找你拍板 | [桌面通知](plugins/desktop/channel.ts)（默认开启）、[飞书](plugins/feishu/channel.ts)、[钉钉 / 企微 / Slack / Discord](plugins/webhook/templates.ts) | [说明](skills/agent-autoloop/SKILL.md#接一个通道) |
 | **交付**：把 CI/CD 也做成插件 | [`delivery`](plugins/delivery/delivery.ts) | [说明](skills/agent-autoloop/SKILL.md#交付流水线) |
 
-**实测情况：** Claude Code、Codex 和 ACP（官方 Codex ACP 适配器）跑通了多轮问答和跨进程会话续接；ZCode 跑通了提问、回答后接回原会话；飞书跑通了发送、按钮回调和卡片更新；四种 Webhook 模板只在本地模拟服务上验证过，GitLab Webhook 按官方文档的格式测试，没连过真实 GitLab。这些文字通道靠回答链接拍板，要把 `hub.publicUrl` 配成手机或电脑能打开的地址。
+需要保留原会话时，在规则里写 `"resume": true`，对应 Agent 选 [`"use": "codex-strict"`](plugins/codex-strict/agent.ts)。首次照常开会话。中台指定了会话后，遇到写入锁或无法确认结果时，接单程序会停下并说明原因。先核实原会话，释放占用后再决定是否重新触发。它不会改开新会话或发到桌面队列。详见[严格续接](docs/plugins.md#严格续接)。
+
+**实测情况：** Claude Code、Codex 和 ACP（官方 Codex ACP 适配器）跑通了多轮问答和跨进程会话续接；ZCode 跑通了提问、回答后接回原会话；[Agentica](https://github.com/shibing624/agentica) 1.6.1 用 `use: "acp"` 跑通了多轮问答和跨进程会话续接；飞书跑通了发送、按钮回调和卡片更新；四种 Webhook 模板只在本地模拟服务上验证过，GitLab Webhook 按官方文档的格式测试，没连过真实 GitLab。这些文字通道靠回答链接拍板，要把 `hub.publicUrl` 配成手机或电脑能打开的地址。
 
 **内置 Agent 走第三方网关。** Claude Code、Codex 要接第三方模型服务，或者启动前要先设好环境变量，写一个设好变量再启动它的小脚本，在 Agent 里写 `"program": "脚本路径"`，会话续接和用量统计照旧，见[说明](skills/agent-autoloop/SKILL.md#接一个-agent)。
 
@@ -180,9 +194,9 @@ Agent 结束了这一轮，问了你一个问题。它现在不占进程、不�
 
 OpenClaw 的 `agent exec` 每次默认最多跑 600 秒，到点就算失败；要跑更久的，在命令里加 `--timeout <秒>`（`0` 不限时）。
 
-会说 ACP 的 Agent 用 `use: "acp"` 接，还能接着原来的会话做：[Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) 写 `"command": ["gemini", "--acp"]`，[OpenCode](https://opencode.ai/docs/acp) 写 `"command": ["opencode", "acp"]`，Antigravity 写 `"command": ["agy", "acp"]`。Gemini CLI 0.67.0 和 OpenCode 1.1.2 已经跑通 ACP 握手，多轮问答和会话续接还没跑过。Antigravity（agy 1.5.5）在 Windows 上跑通了多轮问答和会话续接。
+会说 ACP 的 Agent 用 `use: "acp"` 接，还能接着原来的会话做：[Agentica](https://github.com/shibing624/agentica) 1.6.1 写 `"command": ["agentica", "acp"]`，[Gemini CLI](https://geminicli.com/docs/cli/acp-mode/) 写 `"command": ["gemini", "--acp"]`，[OpenCode](https://opencode.ai/docs/acp) 写 `"command": ["opencode", "acp"]`，Antigravity 写 `"command": ["agy", "acp"]`。Agent 列出选项时，桥接先选 `model`，再按该模型的最新选项设置思考深度 `effort`。Agentica 已跑通多轮问答和跨进程会话续接（同一个 `sessionId` 走 `session/load`）；它的 ACP 会话默认放在 `~/.agentica/acp/sessions`，可用 `AGENTICA_ACP_SESSION_DIR` 换目录。只要单轮、不需要会话续接，也可以 `use: "command"` + `["agentica", "--query", "{prompt}", "--print"]`，实测跑通一轮，但没有用量统计和会话续接。Gemini CLI 0.67.0 和 OpenCode 1.1.2 已经跑通 ACP 握手，多轮问答和会话续接还没跑过。Antigravity（agy 1.5.5）在 Windows 上跑通了多轮问答和会话续接；agy 1.5.25 在 macOS 上按规则的 `model` 选上 `gemini-4-neon-xhigh` 跑通了一轮。
 
-**交付流水线。** 配好交付规则后，给 GitHub PR 打上 `deliver` 标签后，它会自己跟进到上线：**审代码 → 等 CI → 合并 PR → 等部署 → 核对线上版本**。审查可以按写代码的 Agent 指定，也可以让多个项目共用一份策略。审查和交付配置只从 `main` 读取，绝不在接单电脑上检出或运行 PR 里的代码；排队、并发和重试直接复用内核。
+**交付流水线。** 配好交付规则后，给 GitHub PR 打上 `deliver` 标签后，它会自己跟进到上线：**审代码 → 等 CI → 合并 PR → 等部署 → 核对线上版本**。审查可以按写代码的 Agent 指定，也可以让多个项目共用一份策略。审查和交付配置只从 `main` 读取，绝不在接单电脑上检出或运行 PR 里的代码；排队、并发和重试直接复用内核。内置 Codex 审查默认使用 `gpt-6.3-astra` 和 `medium` 推理深度，可在审查策略中另行指定。
 
 **写自己的插件。** 从 [Agent](examples/plugins/hello-agent/agent.ts)、[通道](examples/plugins/hello-channel/channel.ts)、[事件](examples/plugins/hello-source/source.ts) 三个可运行的最小模板开始，见[插件开发说明](docs/plugins.md)。要让 Agent 操作网页，先看[浏览器接入](docs/plugins.md#浏览器接入)。命令行和 [MCP](skills/agent-autoloop/SKILL.md#mcp-与密钥撤销) 也能查看和回答卡片。
 
@@ -228,10 +242,12 @@ Apple M5 Pro、24 GB、Node 24.21.0。写入逐条提交，事务落盘后才应
 | 持久化写入 | 2394 条/秒 |
 | 派活 p99 | 1.82 ms |
 | 排队 5000 时被挡下的心跳 p99 | 1.66 ms |
-| 110 万条事实时的启动 | 99.8 ms |
+| 110 万条事实时的启动 | 112.3 ms |
 | 运行时依赖 | 0 |
 
-历史变大后，状态汇总会变慢，日志和索引也继续占磁盘；格式变化后的首次启动要从日志全量重建，110 万条用时 43.1 秒。[完整数据和测法](docs/protocol.md#历史增长实测)。
+历史变大后，状态汇总会变慢，日志和索引也继续占磁盘；格式变化后的首次启动要从日志全量重建，110 万条用时 48.2 秒。[完整数据和测法](docs/protocol.md#历史增长实测)。
+
+运行 `agent-autoloop status` 可看中台主库、写前日志大小和磁盘可用空间。可用空间不足 1 GiB 时会在终端提示。已有监控可定期运行 `agent-autoloop status --min-free-mib 2048 --json`，退出码 2 表示低于 2 GiB，1 表示检查失败。只在查询时检查，保留全部历史。
 
 ## 用量与合规说明
 

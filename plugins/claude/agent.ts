@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { findProgram, tail, type Adapter } from "../../worker/agents.ts";
-import { readMessage, receiptBlock } from "../../worker/contract.ts";
+import { receiptBlock } from "../../worker/contract.ts";
 
 const PERMISSIONS = { read: "plan", edit: "acceptEdits", full: "bypassPermissions" };
 
@@ -23,6 +23,20 @@ export function inTheApp() {
     const builds = folders(path.join(root, version));
     return builds.map((build) => path.join(root, version, build, "claude.app/Contents/MacOS/claude"));
   });
+}
+
+const HOUR = 3_600_000;
+
+/**
+ * When a subscription's usage limit lets it work again. At its 5-hour limit 2.1.318 ends the turn within two seconds with
+ * `api_error` "usage_limit_reached" and the result "You've hit your 5-hour limit · resets 1:50pm (Asia/Shanghai)", after a
+ * `rate_limit_event` whose `rate_limit_info.resetsAt` is that moment in Unix seconds. Without one, an hour.
+ */
+function limitedUntil(messages: any[], result: any) {
+  if (result.api_error !== "usage_limit_reached") return {};
+  const info = messages.findLast((message) => message?.type === "rate_limit_event")?.rate_limit_info;
+  const resets = Number(info?.resetsAt) * 1000;
+  return { limitedUntil: new Date(resets > 0 ? resets : Date.now() + HOUR).toISOString() };
 }
 
 export default {
@@ -45,7 +59,7 @@ export default {
     // finds it, but the desktop app, opening the session link from the run's folder, showed only its first message.
     "--disallowedTools=EnterWorktree,ExitWorktree",
   ],
-  read(stdout, code, stderr) {
+  read(stdout, code, stderr, doneRequiresReceipt = false) {
     const messages = stdout.split("\n").flatMap((line) => {
       try {
         // With "json" and verbose on in its settings, every message comes as one array on a single line.
@@ -89,20 +103,19 @@ export default {
     // A background task that ends after its answer calls the run back for another turn, and that turn's word replaces the
     // one that carried its receipt. What it asked of the hub is still what it wants, so the words stay the last turn's and
     // the receipt is carried along: dropped, the card it asked for never exists and the work looks untouched.
-    // One it wrote wrongly is its own and is written again; only a turn with no receipt at all keeps the earlier one.
-    const own = readMessage(said);
+    // Keep the latest attempt even when malformed: it still needs repair after another callback with no receipt.
     const carried =
-      own.receipt === undefined && own.problem === undefined
+      receiptBlock(said, doneRequiresReceipt) === undefined
         ? messages
             .slice(0, messages.lastIndexOf(result))
             .filter((message) => message?.type === "result")
-            .map((message) => receiptBlock(String(message.result ?? "")))
+            .map((message) => receiptBlock(String(message.result ?? ""), doneRequiresReceipt))
             .findLast((block) => block !== undefined)
         : undefined;
     const text = carried === undefined ? said : `${said}\n\n${carried}`;
     if (result.is_error || result.subtype !== "success") {
       const error = said.split("\n")[0] || result.errors?.[0] || result.subtype || "没留下结果";
-      return { ...known, usage, sessionUsage, finished: true, error };
+      return { ...known, usage, sessionUsage, finished: true, error, ...limitedUntil(messages, result) };
     }
     return { text, ...known, usage, sessionUsage, finished: true };
   },

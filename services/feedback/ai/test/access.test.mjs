@@ -137,3 +137,16 @@ test("managed platform or job without policy is denied and a running job notices
     assert.throws(() => requestScope({ platform }, {}, {}, "read_context", {}));
   }
 });
+test("development cannot be delegated by grants, group sharing or assigning admin", () => {
+  const p = policy();
+  p.routes.private.allow.push("develop");
+  p.routes.private.grants[person].push("develop");
+  p.roles[app + ":" + person] = "admin";
+  p.routes.ops.allow.push("develop");
+  p.routes.ops.shared.push("develop");
+  assert.equal(decide(p, request("private", owner), "develop").role, "superadmin");
+  assert.throws(() => decide(p, request(), "develop"));
+  assert.throws(() => decide(p, request("ops", owner), "develop"));
+  p.routes.private.disabled = ["develop"];
+  assert.throws(() => decide(p, request("private", owner), "develop"));
+});

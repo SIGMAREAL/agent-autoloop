@@ -30,6 +30,7 @@ const restricted = [
   "raw",
   "detail",
   "review",
+  "develop",
   "assets",
   "provision",
   "documents",
@@ -75,6 +76,7 @@ export const tools = {
   query_production_data: "raw",
   my_permissions: "self",
   assign_role: "roles",
+  develop_assistant: "develop",
   manage_access: "configuration",
   create_invitations: "invite",
   invitation_workspace: "invite",
@@ -114,6 +116,7 @@ export function decide(p, r, operation) {
     deny();
   const id = r.realm + ":" + r.actor,
     role = roleOf(p, id);
+  if (operation === "develop" && (!scope.direct || role !== "superadmin")) deny();
   if (
     !rights[role].includes(operation) &&
     !scope.shared?.includes(operation) &&

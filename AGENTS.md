@@ -1,13 +1,15 @@
-# 给改这个仓库的 Agent
+# agent-autoloop
 
-先读 [docs/protocol.md](docs/protocol.md) 和 [架构图](docs/architecture.svg)：它们说明最终实现。
+改动提交前运行：
 
-## 原则
+- `npm run format:check`
+- `npm run typecheck`
+- `npm run test:quick`（改动 `kernel/`、`protocol/`、`sim/` 时运行 `npm test`）
 
 - **内核只收、只分、只派、只记。** `kernel/` 不主动连接任何东西，不知道任何产品的名字。`tests/purity.test.ts` 守着这几条，也守着 host、protocol、worker 不认识具体产品。新的产品、新的连接方式都是外面的插件。
 - **业务服务独立。** 需要独立安装、常驻运行或部署的业务放在根目录 [services/](services/README.md)。每个服务使用私有包、独立锁文件和测试。通用示例留在 `examples/recipes/`，生产代码、构建和部署不得引用示例。中台通过协议和插件接入服务。新增服务同样受 `npm run lint` 约束。
 - **前端独立。** 网页应用放在根目录 [web/apps/](web/README.md)，复用模块放在 `web/packages/`。前端使用独立的 npm 工作区和锁文件。`bin/`、`cli/`、`host/`、`kernel/`、`protocol/`、`worker/` 只能直接导入 Node 内置模块和这六个目录内的代码。插件仍由加载器按配置加载。中台自带的无脚本卡片表单保持独立。
-- **协议是产品。** 改协议就是改所有插件的约定：先核对 `docs/protocol.md` 与现有行为测试，改了要写清兼容。
+- **协议是产品。** 改协议就是改所有插件的约定：先核对 协议文档 与现有行为测试，改了要写清兼容。
 - **文字是资料，规则才是指令。** 事件里的字不进提示词，也影响不了交给谁、在哪、用什么权限。
 - **一轮不等人。** 要问人就结束这一轮。不加任何让 Agent 阻塞等待的东西。
 - **中台没有运行时依赖。** 根目录 `package.json` 不声明 `dependencies` 或 `workspaces`。安装、启动和更新中台都不需要构建网页。
@@ -49,7 +51,7 @@ PR 一开出来就开审查，几个 PR 同时审，不排队。审查报的问�
 - 接单程序丢了跑完的结果、把还在跑的当成跑完、把接上原会话后断了的一轮换新会话重做、停止时留下子进程。
 - 内核里出现了对外请求、产品名字或界面。
 - 卡片页面把别人写的字当成标记显示，或者打开链接就算回答。
-- 老插件、规则或配置不改就跑不了，这一版却不是第一位版本（见[协议](docs/protocol.md#版本与兼容)）。
+- 老插件、规则或配置不改就跑不了，这一版却不是第一位版本（见协议「版本与兼容」）。
 
 ## 一批怎么收尾
 
@@ -64,7 +66,7 @@ PR 一开出来就开审查，几个 PR 同时审，不排队。审查报的问�
 
 ## 怎么发版
 
-常规改动一天最多发一版，崩溃、丢数据、安全问题、装不上的修复随时发；版本号怎么加见[协议](docs/protocol.md#版本与兼容)。版本号只写在 tag 上，不进任何文件。选一个 `main` 的检查已经通过、真实跑过并核实过的提交，在它上面跑每日检查（`gh workflow run nightly.yml --ref main -f commit=<完整提交号>`，20 万步模拟和穷举也在里面），过了再把 tag 打在它上面，写清这一版改了什么。发出去的 tag 不挪不删。
+常规改动一天最多发一版，崩溃、丢数据、安全问题、装不上的修复随时发；版本号怎么加见协议「版本与兼容」。版本号只写在 tag 上，不进任何文件。选一个 `main` 的检查已经通过、真实跑过并核实过的提交，在它上面跑每日检查（`gh workflow run nightly.yml --ref main -f commit=<完整提交号>`，20 万步模拟和穷举也在里面），过了再把 tag 打在它上面，写清这一版改了什么。发出去的 tag 不挪不删。
 
 ## 内核边界
 
@@ -90,3 +92,5 @@ PR 一开出来就开审查，几个 PR 同时审，不排队。审查报的问�
 本机用 `init --no-service` 准备验收时，先从临时 `config.json` 和 `rules.json` 的 `channels` 移除 `desktop` 再启动 `up`。验收桌面通道时才保留 `desktop`，并用放在 PATH 最前面的假命令接收通知。后台启动时记下这次进程的 PID，正常结束、失败和中断时都等该进程退出后再删临时目录。
 
 `scripts/install-smoke.sh` 在临时 HOME 里走一遍从安装到卸载，装的是已提交的代码，CI 在 Ubuntu 和 macOS 上都跑。Windows 用 `scripts/install-smoke-windows.ts`，共用行为和原生进程检查用 `npm run test:windows`。Unix shell、Homebrew 与服务模拟仍在 Unix 验证，Windows 原生安装、通知和进程树由专用测试覆盖。登录服务在真实桌面会话验证，CI 不注册用户任务。
+
+架构边界、零运行时依赖、插件规范、工作流 SHA 固定与文档链接均由 `tests/purity.test.ts` 与 `tests/guard-repo-rules.test.ts` 自动检查。

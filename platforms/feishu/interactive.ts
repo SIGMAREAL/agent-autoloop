@@ -5,9 +5,10 @@
 //   "channels": { "feishu": { "name": "飞书", "answerers": ["ou_xxx"] } } in rules.json: who may answer.
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Card, ChannelContext } from "../../host/channels.ts";
+import { deliverCard, pendingCards, type Card, type ChannelContext } from "../../host/channels.ts";
 import { eachLine } from "../../host/lines.ts";
 import { commandLine } from "../../host/command.ts";
+const fit = (text: string, limit: number) => Array.from(text).slice(0, limit).join("");
 
 /** Feishu sends these values as JSON in a string, which may be empty. */
 function safeJson(text: unknown): any {
@@ -25,6 +26,35 @@ function outcomeOf(card: Card) {
   if (card.state === "done") return `你选了「${chosen}」。${card.result ? `已执行：${card.result}` : "已执行。"}`;
   if (card.state === "closed" && card.kind === "ask") return `不用决定了：${card.result ?? ""}`;
   return card.state === "closed" && card.result ? card.result : null;
+}
+
+/** What lark-cli said, on one line and short enough for a log, without cutting a character in half. */
+const oneLine = (text: unknown) =>
+  fit(
+    String(text ?? "")
+      .replace(/\s+/g, " ")
+      .trim(),
+    300,
+  );
+
+/**
+ * A failure as the reason and the next thing to do: the CLI's error body is JSON meant for a program, not the reader.
+ * The bot's permissions come from the app's settings in Feishu's developer console, and signing in again doesn't change
+ * them; only the user identity is fixed by lark-cli auth login.
+ */
+function explain(where: string, body: any, failure: Error | undefined, printed: string, identity?: string) {
+  const type = typeof body?.type === "string" ? body.type : "";
+  const said = typeof body?.message === "string" ? oneLine(body.message) : "";
+  const because = [type, said].filter(Boolean).join("：");
+  if (type === "authorization" || type === "authentication") {
+    const page = typeof body?.console_url === "string" ? `：${oneLine(body.console_url)}` : "";
+    const hint = typeof body?.hint === "string" ? oneLine(body.hint) : "";
+    return identity === "bot"
+      ? `${where} 没通过飞书授权（${because}）：在飞书开发者后台给这个应用开通所需权限${page}`
+      : `${where} 没通过飞书授权（${because}）：${hint || "在这台电脑运行 lark-cli auth login 重新登录"}`;
+  }
+  if (because) return `${where} 失败：飞书说 ${because}`;
+  return `${where} 失败：${(oneLine(printed) || oneLine(failure?.message)).replace(/^Error:\s*/, "") || "没有说明原因"}`;
 }
 
 /** One card, as it looks now: the options while it's open, what became of it after. */
@@ -60,13 +90,15 @@ export function render(card: Card) {
           rows: 2,
           auto_resize: true,
           max_length: 1000,
-          label: { tag: "plain_text", content: notice ? "处理说明（可不填）" : "选项都不合适，就直接写回答" },
+          // The label stays while typing, the placeholder goes: an option click doesn't carry the words, so the label says so.
+          label: {
+            tag: "plain_text",
+            content: notice ? "处理说明（可不填）" : "写了字要点“提交文字”，点选项不会带上写的字",
+          },
           label_position: "top",
           placeholder: {
             tag: "plain_text",
-            content: notice
-              ? "比如：已回复他视频下周发；或：群发广告，不用管"
-              : "写好点“提交文字”；写了再点选项，文字不会带上",
+            content: notice ? "比如：已回复他视频下周发；或：群发广告，不用管" : "选项都不合适，就直接写回答",
           },
         },
         {
@@ -101,22 +133,37 @@ export function render(card: Card) {
   };
 }
 
-export default async function feishu({ hub, options, log, signal }: ChannelContext) {
+export default async function feishu(channel: ChannelContext) {
+  const { hub, options, log, signal } = channel;
   const program = (options.lark as string | undefined) ?? "lark-cli";
   const lark = async (args: string[], input?: string) => {
-    const printed = await new Promise<string>((resolve, reject) => {
+    const ran = await new Promise<{ failure?: Error; stdout: string; stderr: string }>((resolve) => {
       const child = execFile(
         ...commandLine([program, ...args]),
-        { encoding: "utf8", timeout: 60_000, signal },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        { encoding: "utf8", timeout: 60_000, signal, windowsHide: true },
+        (failure, stdout, stderr) => resolve({ failure: failure ?? undefined, stdout, stderr }),
       );
-      child.stdin!.on("error", input === undefined ? () => {} : reject);
+      child.stdin!.on(
+        "error",
+        input === undefined ? () => {} : (failure) => resolve({ failure, stdout: "", stderr: "" }),
+      );
       child.stdin!.end(input);
     });
-    const out = JSON.parse(printed);
-    if (out.ok === false || out.error) {
-      throw new Error(`lark-cli ${args.slice(0, 3).join(" ")}: ${JSON.stringify(out.error ?? out).slice(0, 300)}`);
+    const where = `lark-cli ${args.slice(0, 3).join(" ")}`;
+    // What it did is on stdout; what went wrong is on stderr, and an error body can come with either exit code.
+    const printed = ran.failure ? ran.stderr : ran.stdout;
+    let out: any;
+    try {
+      out = JSON.parse(printed);
+    } catch {
+      out = null;
     }
+    const identity =
+      typeof out?.identity === "string" ? out.identity : args.includes("--as") ? args[args.indexOf("--as") + 1] : "";
+    if (out?.ok === false || out?.error)
+      throw new Error(explain(where, out.error ?? out, ran.failure, printed, identity));
+    if (ran.failure) throw new Error(explain(where, null, ran.failure, printed));
+    if (!out) throw new Error(`${where} 失败：返回的不是 JSON（${oneLine(printed) || "没有输出"}）`);
     return out;
   };
   const owner = (options.user as string | undefined) ?? (await lark(["auth", "status"], "")).identities?.user?.openId;
@@ -133,19 +180,10 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
   }
 
   async function deliver() {
-    while (!signal.aborted) {
-      let card: Card | null;
-      try {
-        ({ card } = await hub.nextCard(50));
-      } catch (error) {
-        log(`couldn't reach the hub: ${error}`);
-        await new Promise((resolve) => setTimeout(resolve, 10_000));
-        continue;
-      }
-      if (!card) continue;
-      try {
+    for await (const card of pendingCards(channel)) {
+      await deliverCard(channel, card, async () => {
+        const ref = card.ref;
         const content = JSON.stringify(render(card));
-        let ref = card.ref;
         if (ref) {
           try {
             await updateMessage(ref, content);
@@ -158,13 +196,11 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
             log(`card ${card.id}: couldn't update ${ref} (${error}); sending it again`);
             await sendMessage(`agent-autoloop-card-${card.id}-v${card.version}`, content);
           }
-          // The key is the card alone, not its version: a report that got lost must not make a second message.
-        } else ref = await sendMessage(`agent-autoloop-card-${card.id}`, content);
-        await hub.delivered(card.id, card.version, ref);
-      } catch (error) {
-        log(`card ${card.id} not sent: ${error}`);
-        await hub.failed(card.id, card.version, String(error)).catch(() => {});
-      }
+          return ref;
+        }
+        // The key is the card alone, not its version: a lost acknowledgement must not make a second message.
+        return sendMessage(`agent-autoloop-card-${card.id}`, content);
+      });
     }
   }
 
@@ -213,6 +249,7 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
       // stdin stays open: lark-cli ends an unbounded consume when its stdin closes.
       const consume = spawn(...commandLine([program, "event", "consume", "card.action.trigger", "--as", "bot"]), {
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
       });
       // Unheard, this would end the whole hub. A process that never started still closes, which starts it again below.
       consume.on("error", (error) => log(`the click listener couldn't run: ${error}`));

@@ -3,7 +3,8 @@ import { Worker, parentPort, workerData } from "node:worker_threads";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { join } from "node:path";
 import { View } from "../kernel/evolve.ts";
-import { cardView, configuration, unrouted } from "../kernel/query.ts";
+import { storageOf } from "./storage.ts";
+import { blocked, cardView, configuration, unrouted } from "../kernel/query.ts";
 import { HOME } from "./home.ts";
 import { stateOf } from "./state.ts";
 
@@ -16,6 +17,7 @@ function snapshot(now: number, before?: number) {
     const view = new View(db, Number(row.seq), JSON.parse(String(row.next)), String(row.format));
     return {
       seq: view.seq,
+      storage: storageOf(join(HOME, "hub.db")),
       ...stateOf(now, before, configuration(view), {
         all: <T>(sql: string, params: SQLInputValue[] = []) =>
           db
@@ -24,6 +26,7 @@ function snapshot(now: number, before?: number) {
             .map((r) => ({ ...r }) as T),
         // The owner response has no signed card links. Never load the signing secret here.
         view: (card) => cardView(card, { secret: "", publicUrl: "" }),
+        blocked: () => blocked(view),
         unrouted: () => unrouted(view),
       }),
     };

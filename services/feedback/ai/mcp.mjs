@@ -1,3 +1,4 @@
+import { developmentTool } from "./development.mjs";
 import { controlNotice } from "./controls.mjs";
 import { managementTool } from "./manage-access.mjs";
 import { decide, policy } from "../../../platforms/core/rbac.mjs";
@@ -763,6 +764,7 @@ managementTool(
   () => requestScope(config, inbox, readContext(), "manage_access", {}),
   controlNotice,
 );
+developmentTool(register, z, config);
 accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());
 process.once("SIGTERM", async () => {
