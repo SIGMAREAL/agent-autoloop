@@ -108,8 +108,17 @@ export async function resolveCard(view, form, visit) {
 }
 
 export const value = (v) => (v instanceof ResolvedBinding ? v.value : v);
-export function destinationOf(node, definition) {
-  return navigation(node.context.dataContext.resolveDynamicValue(definition.action.functionCall.args.url));
+export function destinationOf(node, definition, surfaceId) {
+  const url = node.context.dataContext.resolveDynamicValue(definition.action.functionCall.args.url);
+  if (
+    surfaceId === "operations" &&
+    typeof url === "string" &&
+    /^https:\/\/admin\.petwins\.site\/admin\/(?:users\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|pet-creations\/[a-zA-Z0-9_-](?:[a-zA-Z0-9_-]|%3A){0,196})$/.test(
+      url,
+    )
+  )
+    return url;
+  return navigation(url);
 }
 
 export { getValue };

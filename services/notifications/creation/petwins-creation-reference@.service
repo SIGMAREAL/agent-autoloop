@@ -1,0 +1,22 @@
+[Unit]
+Description=Read one Petwins creation reference
+
+[Service]
+DynamicUser=yes
+LoadCredentialEncrypted=reference-cos:/etc/credstore.encrypted/petwins-creation-reference.cred
+ExecStart=/usr/bin/python3.11 -I -B /opt/petwins/runtime/creation-reference/reference.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=10
+MemoryMax=160M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=

@@ -29,19 +29,20 @@ export function privateNotices(config, pin, request = fetch) {
       method,
       signal: AbortSignal.timeout(15000),
       redirect: "error",
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      },
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
     });
     const result = await response.json();
     if (!response.ok || result.code !== 0) throw Error("private_delivery_rejected");
     return result;
   }
-  return async ({ view, tone, key, ref }) => {
+  const images = new Map();
+  return async ({ view, tone, key, ref, reference, referenceId }) => {
     let posting = false;
     try {
-      const card = await renderA2ui(view, { tone, update: true });
-      card.config.enable_forward = false;
-      const content = JSON.stringify(card);
       const { tenant_access_token: token } = await api("auth/v3/tenant_access_token/internal", "POST", {
         app_id: appId,
         app_secret: appSecret,
@@ -49,6 +50,29 @@ export function privateNotices(config, pin, request = fetch) {
       if (!token) throw Error("missing_bot_token");
       const im = async (path, method = "GET", body) => (await api("im/v1/" + path, method, body, token)).data;
       if ((await im("chats/" + directChat)).chat_mode !== "p2p") throw Error("private_chat_required");
+      const image = async (url) => {
+        if (url !== "urn:petwins:creation-reference" || !reference || !config.grants?.includes("media")) return;
+        if (referenceId && images.has(referenceId)) return images.get(referenceId);
+        try {
+          const bytes = await reference();
+          const body = new FormData();
+          body.set("image_type", "message");
+          body.set("image", new Blob([bytes], { type: "image/jpeg" }), "reference.jpg");
+          const result = await im("images", "POST", body);
+          if (!result?.image_key) throw Error();
+          if (referenceId) {
+            if (images.size >= 64) images.delete(images.keys().next().value);
+            images.set(referenceId, result.image_key);
+          }
+          return result.image_key;
+        } catch {
+          console.warn("private_reference_unavailable");
+          return;
+        }
+      };
+      const card = await renderA2ui(view, { tone, update: true, image });
+      card.config.enable_forward = false;
+      const content = JSON.stringify(card);
       if (ref) {
         if (!/^om_[\w-]+$/.test(ref)) throw Error("invalid_ref");
         const path = "messages/" + ref;
