@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Button } from "@cloudflare/kumo/components/button";
+import { download } from "../workbook.mjs";
 import { Table } from "@cloudflare/kumo/components/table";
 import { splitText } from "@maozai/a2ui";
 export function RichText({ text }) {
@@ -17,8 +21,23 @@ export function RichText({ text }) {
       );
       return;
     }
-    parts.push(
-      <div key={parts.length} className="scroll">
+    parts.push(<FilterTable key={parts.length} headers={headers} data={rows} />);
+  });
+  return <div className="doc-text">{parts}</div>;
+}
+function FilterTable({ headers, data }) {
+  const [q, set] = useState("");
+  const rows = data.filter((r) => r.join(" ").toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div>
+      <div className="desk-line">
+        <Input aria-label="筛选表格" placeholder="筛选表格" value={q} onChange={(e) => set(e.target.value)} />
+        <Button variant="outline" disabled={!rows.length} onClick={() => download("表格", [headers, ...rows])}>
+          导出 {rows.length} 行
+        </Button>
+      </div>
+      <div className="scroll">
+        {" "}
         <Table>
           <Table.Header>
             <Table.Row>
@@ -37,8 +56,7 @@ export function RichText({ text }) {
             ))}
           </Table.Body>
         </Table>
-      </div>,
-    );
-  });
-  return <div className="doc-text">{parts}</div>;
+      </div>
+    </div>
+  );
 }

@@ -1,3 +1,4 @@
+import { controlNotice } from "./controls.mjs";
 import { managementTool } from "./manage-access.mjs";
 import { decide, policy } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
@@ -746,8 +747,22 @@ if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
     true,
   );
 }
-businessTools(register, z, config, inbox, (name) => requestScope(config, inbox, readContext(), name, {}));
-managementTool(register, z, config, inbox, () => requestScope(config, inbox, readContext(), "manage_access", {}));
+businessTools(
+  register,
+  z,
+  config,
+  inbox,
+  (name) => requestScope(config, inbox, readContext(), name, {}),
+  controlNotice,
+);
+managementTool(
+  register,
+  z,
+  config,
+  inbox,
+  () => requestScope(config, inbox, readContext(), "manage_access", {}),
+  controlNotice,
+);
 accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());
 process.once("SIGTERM", async () => {

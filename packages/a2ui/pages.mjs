@@ -1,3 +1,4 @@
+import { splitText } from "./tables.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -33,12 +34,30 @@ export function documentLink(view, page) {
   const surface = view.messages[0].createSurface;
   const kind = templateFor(surface.surfaceId).name;
   // Live analyses and expiring shares already have their own destinations.
-  if (kind === "Resource" || surface.components.some((c) => c.id === "open_report" || c.component === "Steps")) return;
+  if (
+    surface.dataModel?.control ||
+    kind === "Resource" ||
+    surface.components.some((c) => c.id === "open_report" || c.component === "Steps")
+  )
+    return;
+  let visual = "";
+  for (const node of surface.components) {
+    if (node.component === "Decision") return;
+    if (["Trend", "Ranking"].includes(node.component)) visual = "查看图表";
+    if (node.component === "Text") {
+      const text = typeof node.text === "string" ? node.text : surface.dataModel?.[node.text?.["@path"]?.slice(1)];
+      if (typeof text === "string")
+        splitText(text, (part) => {
+          if (part.rows) visual = "筛选与导出表格";
+        });
+    }
+  }
+  if (kind !== "Form" && !visual) return;
   const scope = pageScope(page);
   const plan =
     kind === "Form"
       ? { source: "confirmation", scope, draft: page.draft }
       : { source: "document", scope, title: view.title, surface: view.messages[0] };
   if (kind === "Form" && !/^[a-f0-9]{64}$/.test(page.draft)) throw Error("invalid_draft");
-  return { url: origin + "/v/" + savePlan(page.dir, plan), label: kind === "Form" ? "打开确认页" : "打开网页版" };
+  return { url: origin + "/v/" + savePlan(page.dir, plan), label: kind === "Form" ? "打开确认页" : visual };
 }

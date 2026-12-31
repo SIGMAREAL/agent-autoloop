@@ -133,9 +133,13 @@ export function Document({ screen, theme, logout, busy, submit }) {
           <div key={id}>
             <strong>{n.data.label}</strong>
             {n.data.values.map(({ label, value }, i) => (
-              <p key={i}>
-                {label} · {value}
-              </p>
+              <div key={i} className="doc-series">
+                <span>{label}</span>
+                <div className="usage">
+                  <div style={{ width: (value * 100) / Math.max(1, ...n.data.values.map((row) => row.value)) + "%" }} />
+                </div>
+                <b>{value.toLocaleString()}</b>
+              </div>
             ))}
           </div>
         );

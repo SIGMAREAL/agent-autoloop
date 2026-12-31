@@ -29,25 +29,7 @@ export function invitationQuery(args, labels, web = false) {
     count(DISTINCT id) FILTER (WHERE signup) AS signups,
     count(DISTINCT id) FILTER (WHERE signup IS NOT FALSE) - count(DISTINCT id) FILTER (WHERE signup) AS unverified,
     count(DISTINCT id) FILTER (WHERE context = 'first_pet_bootstrap') AS at_creation`;
-  const sql = `WITH wanted AS (
-    SELECT code, ord FROM unnest(ARRAY[${codes.map((c) => "'" + c + "'").join(",")}]) WITH ORDINALITY AS w(code,ord)
-  ), hits AS (
-    SELECT w.code, w.ord, c.id IS NOT NULL AS found, r.id AS redemption, r.redeemed_at AS redeemed, r.context,
-      u.id, u.created_at AS registered, u.display_name AS name, u.phone, u.email,
-      CASE WHEN u.id IS NULL AND r.id IS NOT NULL THEN EXISTS (
-        SELECT 1 FROM public.petwins_users g WHERE g.id=public.petwins_invitation_canonical_user(r.user_id)
-          AND g.primary_provider='cat-fixture'
-      ) ELSE false END AS guest,
-      CASE WHEN r.context = 'auth' THEN v.signup ELSE false END AS signup
-    FROM wanted w LEFT JOIN public.petwins_invitation_codes c ON c.code=w.code
-    LEFT JOIN public.petwins_invitation_redemptions r ON r.invitation_code_id=c.id
-      ${from ? "AND r.redeemed_at >= '" + from + "'::timestamptz AND r.redeemed_at < '" + to + "'::timestamptz" : "AND r.redeemed_at < current_timestamp"}
-    LEFT JOIN petwins_invitation_reports.registration v ON v.redemption_id=r.id
-    LEFT JOIN public.petwins_users u ON u.id=public.petwins_invitation_canonical_user(r.user_id)
-      AND u.primary_provider IS DISTINCT FROM 'cat-fixture'
-      AND u.account_state='active' AND u.deleted_at IS NULL AND u.merged_into_user_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM public.petwins_analytics_user_flags f WHERE f.user_id IN (r.user_id,u.id) AND f.is_test)
-  ), per_code AS (
+  const sql = `${invitationHits(codes, from, to)}  ), per_code AS (
     SELECT code,ord,found,${metrics} FROM hits GROUP BY code,ord,found
   ), totals AS (SELECT ${metrics} FROM hits)
   SELECT current_timestamp AS at,(SELECT to_jsonb(t) FROM totals t) AS totals,
@@ -157,4 +139,45 @@ export function invitationReport(dir, labels, { at, from, to, totals, invitation
     invitations: channels,
     uiCards: reportCards(dir, "邀请码使用与注册", period, summary.join("\n"), sections),
   };
+}
+
+function invitationHits(codes, from, to, usage = false) {
+  return `WITH wanted AS (
+    SELECT code, ord FROM unnest(ARRAY[${codes.map((c) => "'" + c + "'").join(",")}]) WITH ORDINALITY AS w(code,ord)
+  ), hits AS (
+    SELECT w.code, w.ord, c.id IS NOT NULL AS found,${usage ? "c.status," : ""} r.id AS redemption, r.redeemed_at AS redeemed, r.context,
+      u.id, u.created_at AS registered, u.display_name AS name, u.phone, u.email,
+      CASE WHEN u.id IS NULL AND r.id IS NOT NULL THEN EXISTS (
+        SELECT 1 FROM public.petwins_users g WHERE g.id=public.petwins_invitation_canonical_user(r.user_id)
+          AND g.primary_provider='cat-fixture'
+      ) ELSE false END AS guest,
+      CASE WHEN r.context = 'auth' THEN v.signup ELSE false END AS signup
+    FROM wanted w LEFT JOIN public.petwins_invitation_codes c ON c.code=w.code
+    LEFT JOIN public.petwins_invitation_redemptions r ON r.invitation_code_id=c.id
+      ${from ? "AND r.redeemed_at >= '" + from + "'::timestamptz AND r.redeemed_at < '" + to + "'::timestamptz" : "AND r.redeemed_at < current_timestamp"}
+    LEFT JOIN petwins_invitation_reports.registration v ON v.redemption_id=r.id
+    LEFT JOIN public.petwins_users u ON u.id=public.petwins_invitation_canonical_user(r.user_id)
+      AND u.primary_provider IS DISTINCT FROM 'cat-fixture'
+      AND u.account_state='active' AND u.deleted_at IS NULL AND u.merged_into_user_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM public.petwins_analytics_user_flags f WHERE f.user_id IN (r.user_id,u.id) AND f.is_test)
+`;
+}
+export async function batchUsage(config, codes) {
+  if (!codes.length || codes.length > 400 || codes.some((v) => !/^[a-zA-Z0-9_-]{1,64}$/.test(v.code)))
+    throw Error("invalid_batch");
+  const sql =
+    invitationHits(
+      codes.map((v) => v.code),
+      undefined,
+      undefined,
+      true,
+    ) +
+    `), counts AS (
+ SELECT code,ord,max(status) as status,GREATEST(count(redemption),case when max(status)='used' then 1 else 0 end) AS uses,
+ count(distinct id) filter(where signup) as signups FROM hits GROUP BY code,ord)
+ SELECT current_timestamp AS at,(select count(distinct id) from hits where signup) as signups,jsonb_agg(to_jsonb(counts) order by ord) AS items FROM counts`;
+  const result = await queryProductionData(config, { sql, limit: 1 });
+  const data = result.rows[0];
+  if (!result.complete || data.items?.length !== codes.length) throw Error("usage_unavailable");
+  return { at: data.at, signups: data.signups, rows: codes.map((c, i) => ({ ...c, ...data.items[i] })) };
 }

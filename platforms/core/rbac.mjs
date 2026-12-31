@@ -77,6 +77,7 @@ export const tools = {
   assign_role: "roles",
   manage_access: "configuration",
   create_invitations: "invite",
+  invitation_workspace: "invite",
   business_catalog: "business",
   business_operation: "business",
 };
