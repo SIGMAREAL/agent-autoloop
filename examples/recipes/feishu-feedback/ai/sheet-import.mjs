@@ -1,3 +1,4 @@
+import { resourceView } from "@agent-autoloop/feishu-a2ui";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -98,37 +99,15 @@ export class SheetImports {
 }
 
 export function sheetView({ title, url, count, privateChat }) {
-  return {
-    title: "已转为飞书在线表格",
-    messages: [
-      {
-        version: "1.0",
-        createSurface: {
-          surfaceId: "sheet",
-          catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          components: [
-            { id: "root", component: "Column", children: ["name", "summary", "open"] },
-            { id: "name", component: "Text", text: title },
-            {
-              id: "summary",
-              component: "Text",
-              variant: "caption",
-              text: count + " 张工作表 · " + (privateChat ? "你可以编辑" : "本群成员可编辑"),
-            },
-            {
-              id: "open",
-              component: "Button",
-              variant: "primary",
-              child: "label",
-              action: { functionCall: { "@call": "openUrl", args: { url } } },
-            },
-            { id: "label", component: "Text", text: "打开在线表格" },
-          ],
-          dataModel: {},
-        },
-      },
+  return resourceView(
+    "sheet",
+    "已转为飞书在线表格",
+    [
+      { label: title },
+      { label: count + " 张工作表 · " + (privateChat ? "你可以编辑" : "本群成员可编辑"), caption: true },
     ],
-  };
+    { label: "打开在线表格", url },
+  );
 }
 
 // The CLI's +import shortcut also grants its logged-in user management rights.

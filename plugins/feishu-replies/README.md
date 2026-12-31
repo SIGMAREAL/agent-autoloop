@@ -76,3 +76,17 @@ npm test
 ### 可选的实时进度
 
 企业模式每个通道只绑定一个群或一个 directUser。AI 配置的 progress.hubDb 指向同机中台只读投影，progress.afterRow 是启用前消息的最后一个 rowid。用反馈标识、规则和本轮的事件绑定卡片，显示排队、当前步骤、重试及结束。回复通知 key 使用原 deliveryId，更新原进度卡。没有匹配标识时走普通新卡。卡片仅展示已知工具的固定步骤名，不公开调用参数、返回值或模型思考。原群模式不启用时不依赖进度数据库。
+
+## 猫在助手的五套 A2UI 模板
+
+| 模板 | 场景 | 保留的 surfaceId |
+| --- | --- | --- |
+| Message | 回答、授权提示、排队、进度、失败、完成 | reply |
+| Entity | Issue、单条或多条 PR、Bug 详情、开发结果 | github |
+| Report | 运营统计、邀请码、激活、引导路径、Bug 清单 | operations |
+| Resource | 素材入库、分享、下载、在线表格 | assets、sheet |
+| Form | Bug 确认、补充、撤销、过期 | feedback |
+
+在 [design.mjs](design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。运营看板和素材库通过 [web.mjs](web.mjs) 按各自的目录解析模块，使用 Kumo 和 [design.css](design.css)。网页只加载对应的 Report 或 Resource 模块，保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
+
+修改模板后运行仓库根目录的 `npm run feedback:install` 更新各插件的本地依赖副本，再运行 `npm run test:feedback`。两个网页在各自目录执行 `npm ci`、`npm test` 和 `npm run build`。发布时保持通道、任务程序和网页使用同一版本，旧卡片和固定链接不需要重新生成。

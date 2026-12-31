@@ -52,35 +52,12 @@ import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 echarts.use([GridComponent, TooltipComponent, LineChart, BarChart, CanvasRenderer]);
 
-import {
-  Catalog,
-  MessageProcessor,
-  NodeResolver,
-  getValue,
-  ResolvedBinding,
-  basicCatalog,
-  DynamicValueSchema,
-} from "@a2ui/web_core/v1_0";
+import * as core from "@a2ui/web_core/v1_0";
+import { installDesign, pageResolver } from "../../../../plugins/feishu-replies/web.mjs";
 import { z } from "zod";
-export const modules = {
-  MetricStrip: "指标卡",
-  Trend: "每日趋势",
-  Ranking: "分组排行",
-  Records: "用户明细",
-  Notes: "口径说明",
-};
-const catalog = new Catalog(
-  location.origin + "/catalog/operations/v1",
-  "1.0",
-  [
-    basicCatalog.components.get("Column"),
-    ...["Journey", ...Object.keys(modules)].map((name) => ({
-      name,
-      schema: z.object({ payload: DynamicValueSchema }).strict(),
-    })),
-  ],
-  [],
-);
+import { reportSections as modules } from "../../../../plugins/feishu-replies/design.mjs";
+installDesign("operations");
+const resolve = pageResolver(core, z, location.origin, "operations");
 export const labels = { school: "学校", day: "日期", system: "系统版本", channel: "下载渠道" };
 const channels = labels;
 const metrics = {
@@ -132,27 +109,6 @@ const chartTabs = [
 ];
 function chartColor(index, dark) {
   return (dark ? ["#72acf9", "#49cfb3", "#bd9afe", "#edab70"] : ["#2665e6", "#0b9885", "#8057df", "#dd811f"])[index];
-}
-async function resolve(spec) {
-  const p = new MessageProcessor([catalog], undefined, { version: "v1.0" });
-  let r;
-  try {
-    await p.processMessages([spec]);
-    r = new NodeResolver(p.model.getSurface("operations"));
-    const root = getValue(r.rootNode);
-    if (root.type !== "Column" || root.state !== "resolved") throw Error("Unexpected A2UI root");
-    const resolved = getValue(root.props).children.map((c) => {
-      if (c.state !== "resolved") throw Error("Unresolved component");
-      const x = getValue(c.props).payload;
-      const data = x instanceof ResolvedBinding ? x.value : x;
-      if (!data || data["@path"]) throw Error("Missing A2UI data");
-      return [c.type, data];
-    });
-    return { spec, blocks: Object.fromEntries(resolved) };
-  } finally {
-    r?.dispose();
-    p.dispose();
-  }
 }
 function Spark({ values, color }) {
   const w = 86,
@@ -542,7 +498,7 @@ function App() {
     try {
       const data = await request("view", edits);
       if (seq.current !== n) return;
-      const { blocks } = await resolve(data.surface);
+      const blocks = await resolve(data.surface);
       if (seq.current !== n) return;
       last.current = edits;
       fail(null);

@@ -1,3 +1,4 @@
+import { messageView, renderA2ui } from "./ui.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { chmodSync } from "node:fs";
@@ -33,12 +34,12 @@ const activity = {
   read_video_frames: "查看录屏",
 };
 function stage(row, run) {
-  if (row.state === "local_ping") return ["助手在线", "已收到你的消息，其他任务仍按顺序处理。", "green", true];
-  if (row.state === "routing_held") return ["暂未分派", "正在等待恢复", "orange"];
-  if (!run) return ["已收到", "等待分派", "blue"];
+  if (row.state === "local_ping") return ["助手在线", "已收到你的消息，其他任务仍按顺序处理。", "success", true];
+  if (row.state === "routing_held") return ["暂未分派", "正在等待恢复", "warning"];
+  if (!run) return ["已收到", "等待分派", "info"];
   switch (run.state) {
     case "queued":
-      return run.attempts ? ["正在重试", "上次处理未完成", "orange"] : ["正在排队", "等待 Codex 接手", "blue"];
+      return run.attempts ? ["正在重试", "上次处理未完成", "warning"] : ["正在排队", "等待 Codex 接手", "info"];
     case "claimed":
       return [
         "Codex 处理中",
@@ -49,23 +50,23 @@ function stage(row, run) {
             : row.searched
               ? "正在核对已有工单"
               : "正在分析你的消息",
-        "blue",
+        "info",
       ];
     case "unknown":
-      return ["暂时失去连接", "还没收到最新进度", "orange"];
+      return ["暂时失去连接", "还没收到最新进度", "warning"];
     case "cancelled":
-      return ["处理已停止", "这次没有完成，请稍后重试", "red", true];
+      return ["处理已停止", "这次没有完成，请稍后重试", "error", true];
     case "nothing":
-      return ["已查看", "无需进一步处理", "grey", true];
+      return ["已查看", "无需进一步处理", "muted", true];
     case "done":
       return [
         row.issue ? "已处理工单 #" + row.issue : "已处理",
         row.issue ? "工单详情见回执" : "本次处理已结束",
-        "green",
+        "success",
         true,
       ];
     default:
-      return ["等待进度", "稍后会自动更新", "grey"];
+      return ["等待进度", "稍后会自动更新", "muted"];
   }
 }
 
@@ -142,7 +143,7 @@ export class LiveReplies {
         this.inbox.prepare("SELECT 1 FROM sqlite_master WHERE name='feedback_activity'").get()
       )
         row.tool = this.inbox.prepare("SELECT tool FROM feedback_activity WHERE id=?").get(item.id)?.tool;
-      const [title, detail, color, final] = stage(row, run);
+      const [title, detail, tone, final] = stage(row, run);
       const age = Math.floor((Date.now() - item.started) / 1000);
       const phase = title + detail + (final ? "" : Math.floor(age / 20));
       if (phase === item.phase) continue;
@@ -150,23 +151,10 @@ export class LiveReplies {
         this.db.prepare("UPDATE live SET final=1 WHERE id=?").run(item.id);
         continue;
       }
-      const payload = {
-        schema: "2.0",
-        config: { wide_screen_mode: true, update_multi: true },
-        header: { template: color, title: { tag: "plain_text", content: title } },
-        body: {
-          elements: [
-            {
-              tag: "div",
-              text: {
-                tag: "plain_text",
-                content: detail + (age >= 2 ? "  ·  " + age + " 秒" : ""),
-                text_size: "notation",
-              },
-            },
-          ],
-        },
-      };
+      const payload = await renderA2ui(messageView(title, detail + (age >= 2 ? "  ·  " + age + " 秒" : ""), true), {
+        tone,
+        update: true,
+      });
       let ref;
       try {
         ref = await send(payload, item.ref, "live-" + item.id.slice(0, 40));

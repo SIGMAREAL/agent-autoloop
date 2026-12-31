@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { BASIC_CATALOG } from "../../../../plugins/feishu-replies/github-view.mjs";
+import { cardLayout } from "../../../../plugins/feishu-replies/design.mjs";
 import { saveView } from "../../../../plugins/feishu-replies/ui.mjs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -251,12 +251,8 @@ export function confirmationView(d, result) {
   const canceled = result?.choice === "cancel" || result?.choice === "expired";
   const status = result?.choice === "expired" ? "已过期" : canceled ? "已取消" : result ? "已确认" : "待确认";
   const title = "【演练】" + status + " · " + d.title;
-  const components = [],
-    dataModel = {};
-  const node = (id, component, props = {}) => {
-    components.push({ id, component, ...props });
-    return id;
-  };
+  const dataModel = {};
+  const { node, children, view } = cardLayout("feedback", title, dataModel);
   const text = (id, content, variant = "body") => {
     dataModel[id] = content;
     return node(id, "Text", { text: { "@path": "/" + id }, ...(variant === "caption" ? { variant } : {}) });
@@ -398,28 +394,20 @@ export function confirmationView(d, result) {
       );
     layout.push(node(form.name, "Card", { child: node("inputs", "Column", { children: fields }) }));
   }
-  node("root", "Column", { children: layout });
-  return {
-    title,
-    messages: [
-      { version: "1.0", createSurface: { surfaceId: "feedback", catalogId: BASIC_CATALOG, components, dataModel } },
-    ],
-  };
+  children.push(...layout);
+  return view();
 }
 
 export async function confirmationCard(d, result, dir) {
   const view = confirmationView(d, result);
-  const card = await renderReply(
+  return renderReply(
     { kind: "notice", rule: "intake", state: "open", text: saveView(dir, view), title: view.title },
     "intake",
     dir,
     undefined,
     form,
+    result?.choice === "cancel" || result?.choice === "expired" ? "muted" : result ? "success" : "info",
   );
-  card.config.enable_forward = false;
-  card.header.template =
-    result?.choice === "cancel" || result?.choice === "expired" ? "grey" : result ? "green" : "blue";
-  return card;
 }
 
 export function confirmationConsumer(inbox, c, file) {

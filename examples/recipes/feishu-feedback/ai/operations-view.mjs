@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { saveView } from "@agent-autoloop/feishu-a2ui";
+import { saveView, reportView } from "@agent-autoloop/feishu-a2ui";
 import { channelCode, channelName, local, systemVersion } from "./new-user-drag.mjs";
 
 // The operator pins the destination. Neither a tool argument nor a sender can opt in.
@@ -186,23 +186,7 @@ export function reportCards(dir, heading, period, summary, sections) {
   return (sections.length ? pages(sections) : [[]]).map((page, i, all) => {
     const title = heading + (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
     const text = [period, ...(i ? [] : [summary]), ...page.map((table) => table.join("\n"))].join("\n\n");
-    const view = {
-      title,
-      messages: [
-        {
-          version: "1.0",
-          createSurface: {
-            surfaceId: "operations",
-            catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-            components: [
-              { id: "root", component: "Column", children: ["report"] },
-              { id: "report", component: "Text", text },
-            ],
-            dataModel: {},
-          },
-        },
-      ],
-    };
+    const view = reportView(title, text);
     return { title, text: saveView(dir, view) };
   });
 }

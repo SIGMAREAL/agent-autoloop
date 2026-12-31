@@ -1,30 +1,3 @@
-body {
-  margin: 0;
-  --ink: var(--text-color-kumo-default);
-  --sub: var(--text-color-kumo-subtle);
-  --edge: var(--color-kumo-line);
-  --brand: var(--text-color-kumo-link);
-  --sheet: var(--color-kumo-base);
-  background: var(--color-kumo-canvas);
-  font:
-    14px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    "PingFang SC",
-    "Microsoft YaHei",
-    sans-serif;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-button:enabled,
-[role="switch"]:not(:disabled),
-[role="option"] {
-  cursor: pointer;
-}
-button:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid var(--color-kumo-focus);
-  outline-offset: 1px;
-}
 .canvas {
   width: calc(100% - 88px);
   max-width: 1200px;
@@ -45,7 +18,7 @@ button:focus-visible,
 .sub {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-gap, 8px);
 }
 .spread,
 .metricrow {
@@ -58,13 +31,6 @@ button:focus-visible,
 .bar {
   height: 64px;
   gap: 38px;
-}
-.brand {
-  font-weight: 650;
-  font-size: 18px;
-  letter-spacing: -0.6px;
-  white-space: nowrap;
-  gap: 10px;
 }
 .bar nav {
   min-width: 0;
@@ -113,13 +79,13 @@ footer {
 }
 .sub {
   margin: 6px 0 0;
-  gap: 8px;
+  gap: var(--ui-gap, 8px);
 }
 .smallunit {
   font-weight: 400;
 }
 .controls {
-  gap: 8px;
+  gap: var(--ui-gap, 8px);
 }
 .tags {
   flex-wrap: wrap;

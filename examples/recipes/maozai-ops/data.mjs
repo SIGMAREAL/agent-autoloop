@@ -1,3 +1,4 @@
+import { pageSurface } from "../../../plugins/feishu-replies/design.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
@@ -248,18 +249,7 @@ export function surface(plan, data) {
     Notes: { note: data.note },
   };
   const enabled = blocks.filter((k) => k !== "Records" || (plan.detail && data.headers?.length));
-  return {
-    version: "1.0",
-    createSurface: {
-      surfaceId: "operations",
-      catalogId: origin + "/catalog/operations/v1",
-      components: [
-        { id: "root", component: "Column", children: enabled.map((k) => "part_" + k) },
-        ...enabled.map((k) => ({ id: "part_" + k, component: k, payload: { "@path": "/" + k } })),
-      ],
-      dataModel: Object.fromEntries(enabled.map((k) => [k, datasets[k]])),
-    },
-  };
+  return pageSurface(origin, "operations", enabled, datasets);
 }
 export async function liveData(ai, plan, signal) {
   if (plan.source === "onboarding") {

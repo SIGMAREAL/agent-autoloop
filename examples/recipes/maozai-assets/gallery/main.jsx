@@ -1,3 +1,7 @@
+import * as core from "@a2ui/web_core/v1_0";
+import { z } from "zod-v3";
+import { pageSurface } from "../../../../plugins/feishu-replies/design.mjs";
+import { installDesign, pageResolver } from "../../../../plugins/feishu-replies/web.mjs";
 import { brandIcon } from "./brand.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,26 +26,35 @@ import {
   LockSimpleIcon,
 } from "@phosphor-icons/react";
 import "@cloudflare/kumo/styles/standalone";
+import "../../../../plugins/feishu-replies/design.css";
 import "./styles.css";
 import { describe, browse, totalSize, bytes } from "./catalog.mjs";
 import { Gallery, Viewer } from "./cards.jsx";
 import { download } from "./download.mjs";
 
 const root = document.querySelector("#root");
+installDesign("assets");
 const files = Array.from(root.querySelectorAll("a[data-size]"), (link) =>
   describe(link.textContent, Number(link.dataset.size), link.pathname),
 );
 const expires = Number(root.querySelector("[data-expires]").dataset.expires);
-const until = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  month: "long",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-}).format(expires);
-const folders = new Map();
-for (const f of files) folders.set(f.folder, (folders.get(f.folder) || 0) + 1);
+const spec = pageSurface(location.origin, "assets", ["Library"], { Library: { files, expires } });
+const resolve = pageResolver(core, z, location.origin, "assets");
+const { Library: payload } = await resolve(spec);
+
+function libraryProps({ files, expires }) {
+  const until = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(expires);
+  const folders = new Map();
+  for (const f of files) folders.set(f.folder, (folders.get(f.folder) || 0) + 1);
+  return { files, expires, until, folders };
+}
 const types = { all: "全部", image: "图片", video: "视频", file: "文件" };
 
 function Brand() {
@@ -89,7 +102,7 @@ function CopyLink() {
   );
 }
 
-function Library() {
+function Library({ files, expires, until, folders }) {
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
@@ -370,4 +383,4 @@ function Library() {
     </>
   );
 }
-createRoot(root).render(<Library />);
+createRoot(root).render(<Library {...libraryProps(payload)} />);
