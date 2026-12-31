@@ -1,0 +1,22 @@
+{
+  "name": "@maozai/templates",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./document": "./document.jsx",
+    "./report": "./reports/report.jsx",
+    "./catalog": "./assets/catalog.mjs",
+    "./resource": "./assets/library.jsx"
+  },
+  "dependencies": {
+    "@cloudflare/kumo": "2.22.0",
+    "@phosphor-icons/react": "2.1.10",
+    "react": "19.3.1",
+    "echarts": "6.0.0",
+    "client-zip": "2.6.0",
+    "@maozai/a2ui": "*",
+    "@maozai/ui": "*",
+    "@maozai/api-client": "*"
+  }
+}

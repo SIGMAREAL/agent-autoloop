@@ -1,13 +1,12 @@
 import React, { useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Table } from "@cloudflare/kumo/components/table";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Select } from "@cloudflare/kumo/components/select";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Header, Share } from "../../../../plugins/feishu-replies/frame.jsx";
-import { templateFor } from "../../../../plugins/feishu-replies/design.mjs";
-import { splitText } from "../../../../plugins/feishu-replies/tables.mjs";
+import { Header, Share } from "@maozai/ui";
+import { templateFor } from "@maozai/a2ui";
+import { RichText } from "./messages/rich-text.jsx";
 import { ArticleIcon, GitBranchIcon, ClipboardTextIcon, ChartBarIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
 const families = {
   Message: ["助手回答", ArticleIcon],
@@ -15,48 +14,6 @@ const families = {
   Report: ["数据摘要", ChartBarIcon],
   Form: ["反馈确认", ClipboardTextIcon],
 };
-function RichText({ text }) {
-  const parts = [];
-  splitText(text, ({ lines, headers, rows }) => {
-    if (lines) {
-      parts.push(
-        <div key={parts.length}>
-          {lines.map((line, k) => {
-            const heading = /^#{1,4}\s+(.+)$/.exec(line);
-            const bold = (heading?.[1] ?? line)
-              .split(/(\*\*[^*\n]+\*\*)/g)
-              .map((s, i) => (i % 2 ? <strong key={i}>{s.slice(2, -2)}</strong> : s));
-            return heading ? <h2 key={k}>{bold}</h2> : <div key={k}>{line ? bold : <br />}</div>;
-          })}
-        </div>,
-      );
-      return;
-    }
-    parts.push(
-      <div key={parts.length} className="scroll">
-        <Table>
-          <Table.Header>
-            <Table.Row>
-              {headers.map((h, i) => (
-                <Table.Head key={i}>{h}</Table.Head>
-              ))}
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {rows.map((r, i) => (
-              <Table.Row key={i}>
-                {r.map((c, j) => (
-                  <Table.Cell key={j}>{c}</Table.Cell>
-                ))}
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table>
-      </div>,
-    );
-  });
-  return <div className="doc-text">{parts}</div>;
-}
 export function Document({ screen, theme, logout, busy, submit }) {
   const { blocks, title, surface, canAnswer } = screen;
   const type = templateFor(surface.createSurface.surfaceId).name;

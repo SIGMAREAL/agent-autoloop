@@ -13,7 +13,12 @@ export default {
     const url = new URL(req.url),
       path = url.pathname;
     if (url.origin !== origin || url.search) return deny(404);
-    if (req.method === "GET" && (/^\/v\/[a-f0-9]{64}$/.test(path) || ["/app.js", "/app.css"].includes(path))) {
+    if (
+      req.method === "GET" &&
+      (/^\/v\/[a-f0-9]{64}$/.test(path) ||
+        ["/app.js", "/app.css"].includes(path) ||
+        /^\/chunks\/[\w-]+\.js$/.test(path))
+    ) {
       const asset = await env.ASSETS.fetch(new URL(path.startsWith("/v/") ? "/" : path, origin));
       const headers = new Headers(asset.headers);
       for (const [k, v] of Object.entries(safe)) headers.set(k, v);

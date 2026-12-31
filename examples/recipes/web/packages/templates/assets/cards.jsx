@@ -13,7 +13,7 @@ import {
   PlayIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { durationLabel } from "./media.mjs";
+import { durationLabel } from "@maozai/a2ui";
 import { bytes } from "./catalog.mjs";
 
 function Placeholder({ file }) {

@@ -1,5 +1,6 @@
-import { brandIcon } from "../../../plugins/feishu-replies/brand.mjs";
-import { mediaType } from "./gallery/media.mjs";
+import { shell } from "../web/apps/assistant/shell.mjs";
+import { mediaType } from "../../../plugins/feishu-replies/media-types.mjs";
+
 // Only a hashed, expiring snapshot is stored. The link cannot list other objects or select arbitrary paths.
 const headers = {
   "cross-origin-resource-policy": "same-origin",
@@ -58,14 +59,12 @@ function page(items, expires, base, state = 200) {
   const links = items
     .map(({ path, size }, i) => `<li><a href="${base}/${i}" data-size="${size}">${esc(path)}</a></li>`)
     .join("");
-  return `<!doctype html><html lang="zh-CN" data-mode="light"><head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>猫在素材库 · ${items.length} 项</title>
-  <link rel="icon" href="${brandIcon}" type="image/svg+xml">
-  <link rel="stylesheet" href="/gallery.css"><script type="module" src="/gallery.js"></script>
-  </head><body><div id="root"><main class="fallback" data-expires="${expires}">
+  return shell({
+    count: items.length,
+    fallback: `<main class="fallback" data-expires="${expires}">
   <h1>猫在素材库</h1><p data-state="${state}">${state === 200 ? "有效至北京时间 " + deadline : state === 410 ? "分享已过期" : "此分享不可用"}</p>
-  <ul>${links}</ul></main></div></body></html>`;
+  <ul>${links}</ul></main>`,
+  });
 }
 
 // Browsers may request either the start or the tail of an MP4 when seeking.

@@ -3,20 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "npm --prefix ../web run build",
     "test": "node --test test/*.test.mjs",
-    "deploy": "wrangler deploy"
-  },
-  "dependencies": {
-    "@a2ui/web_core": "0.15.0",
-    "@cloudflare/kumo": "2.22.0",
-    "@phosphor-icons/react": "2.1.10",
-    "client-zip": "2.6.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "zod-v3": "npm:zod@3.25.76"
-  },
-  "devDependencies": {
-    "vite": "8.4.6"
+    "deploy": "npm run build && wrangler deploy --keep-vars"
   }
 }

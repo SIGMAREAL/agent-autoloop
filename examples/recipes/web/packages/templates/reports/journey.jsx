@@ -1,4 +1,4 @@
-import { Header, Share } from "../../../../plugins/feishu-replies/frame.jsx";
+import { Header, Share } from "@maozai/ui";
 import React, { useState, useRef } from "react";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";

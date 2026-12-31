@@ -3,21 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs",
+    "build": "npm --prefix ../web run build",
     "test": "node --test test/*.test.mjs",
-    "deploy": "wrangler deploy"
+    "deploy": "npm run build && wrangler deploy --keep-vars"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.15.0",
-    "@cloudflare/kumo": "2.22.0",
-    "@phosphor-icons/react": "2.1.10",
-    "echarts": "6.0.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "ws": "8.21.0",
     "zod": "3.25.76"
-  },
-  "devDependencies": {
-    "esbuild": "0.27.2"
   }
 }

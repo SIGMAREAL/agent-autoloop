@@ -1,9 +1,6 @@
-import React, { useEffect, useState, useMemo, useRef } from "react";
+import React, { useState, useMemo } from "react";
 import { Journey } from "./journey.jsx";
-import { createRoot } from "react-dom/client";
-import { Header, Share, PageState, useTheme } from "../../../../plugins/feishu-replies/frame.jsx";
-import { resolveDocument } from "./document.mjs";
-import { Document } from "./document.jsx";
+import { Header, Share } from "@maozai/ui";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Table } from "@cloudflare/kumo/components/table";
@@ -50,15 +47,10 @@ import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 echarts.use([GridComponent, TooltipComponent, LineChart, BarChart, CanvasRenderer]);
 
-import * as core from "@a2ui/web_core/v1_0";
-import { installDesign, pageResolver } from "../../../../plugins/feishu-replies/web.mjs";
-import { z } from "zod";
-import { reportSections as modules } from "../../../../plugins/feishu-replies/design.mjs";
-installDesign("operations");
-const resolve = pageResolver(core, z, location.origin, "operations");
+import { reportSections as modules, metrics, unit } from "@maozai/a2ui";
 export const labels = { school: "学校", day: "日期", system: "系统版本", channel: "下载渠道" };
 const channels = labels;
-import { metrics, unit } from "../../../../plugins/feishu-replies/design.mjs";
+
 const choices = ["高校推广", "用户激活", "下载渠道"],
   icons = [GraduationCapIcon, UsersIcon, DownloadSimpleIcon];
 const tabs = choices.map((label, i) => {
@@ -423,8 +415,7 @@ function Panel({ open, onClose, title, children }) {
   );
 }
 
-const id = location.pathname.split("/").pop(),
-  storageKey = "maozai-live-v1";
+const storageKey = "maozai-live-v1";
 const pick = () => {
   try {
     return JSON.parse(localStorage.getItem(storageKey) || "[]")
@@ -434,218 +425,20 @@ const pick = () => {
     return [];
   }
 };
-async function request(op, edits) {
-  const res = await fetch("/api", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id, op, edits }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw Object.assign(Error("request failed"), { status: res.status });
-  if (res.status === 202) return null;
-  return res.json();
-}
 const layoutFields = ({ metric, group, blocks, chart, where }) => ({ metric, group, blocks, chart, where });
 const titles = { school: "高校推广分析", channel: "下载渠道分析", system: "系统版本分析", day: "每日运营分析" };
 const invite = ["signups", "accounts", "uses", "at_creation", "unverified"],
   drag = ["newUsers", "withDrag", "withoutDrag"];
 const subset = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
-function App() {
-  const theme = useTheme(),
-    { dark } = theme;
-  const [screen, show] = useState(null),
-    [error, fail] = useState(null),
-    [login, setLogin] = useState(null),
-    [busy, setBusy] = useState(false),
-    [saved, setSaved] = useState(pick),
+export default function Report({ screen, theme, logout, busy, load, edits, saveView, problem }) {
+  const { dark } = theme;
+  const [saved, setSaved] = useState(pick),
     [panel, setPanel] = useState(""),
     [spec, setSpec] = useState(false);
-  const seq = useRef(0),
-    last = useRef({}),
-    timer = useRef(),
-    scroll = useRef(false);
   function close() {
     setPanel("");
     setSpec(false);
   }
-  function problem(err) {
-    fail(err.status || 503);
-    show(null);
-    setLogin(null);
-    close();
-    clearTimeout(timer.current);
-  }
-  async function load(edits = last.current, drill = false) {
-    const n = ++seq.current;
-    setBusy(true);
-    try {
-      const data = await request("view", edits);
-      if (seq.current !== n) return;
-      const blocks = data.document ? await resolveDocument(data) : await resolve(data.surface);
-      if (seq.current !== n) return;
-      installDesign(data.surface.createSurface.surfaceId);
-      document.title = data.document ? "猫在助手 · 会话详情" : "猫在运营 · 实时分析";
-      last.current = edits;
-      fail(null);
-      setLogin(null);
-      scroll.current = drill;
-      show({ ...data, blocks });
-    } catch (e) {
-      if (n === seq.current) problem(e);
-    } finally {
-      if (n === seq.current) setBusy(false);
-    }
-  }
-  useEffect(() => {
-    load();
-    const tick = () => {
-      if (!document.hidden && screenReady()) load();
-    };
-    const screenReady = () =>
-      document.querySelector("main.canvas:not(.document)") && !document.querySelector(".loading");
-    const iv = setInterval(tick, 120000);
-    const hide = () => {
-      if (document.hidden) return;
-      if (screenReady()) load();
-    };
-    document.addEventListener("visibilitychange", hide);
-    window.addEventListener("pageshow", (e) => {
-      if (e.persisted) load();
-    });
-    return () => {
-      clearInterval(iv);
-      clearTimeout(timer.current);
-      document.removeEventListener("visibilitychange", hide);
-    };
-  }, []);
-  useEffect(() => {
-    if (scroll.current) {
-      document.getElementById("records")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      scroll.current = false;
-    }
-  }, [screen]);
-  async function begin() {
-    setBusy(true);
-    try {
-      const x = await request("start");
-      setLogin(x);
-      const poll = async () => {
-        try {
-          const ok = await request("poll");
-          if (ok) await load();
-          else timer.current = setTimeout(poll, x.interval);
-        } catch (e) {
-          problem(e);
-        }
-      };
-      timer.current = setTimeout(poll, x.interval);
-    } catch (e) {
-      problem(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function logout() {
-    seq.current++;
-    show(null);
-    fail(460);
-    close();
-    setBusy(true);
-    try {
-      await request("logout");
-      fail(401);
-    } catch {
-      fail(461);
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (!screen) {
-    const sign = [401, 403, 410].includes(error);
-    const info = {
-      460: "正在退出飞书登录…",
-      461: "无法确认服务端已退出，请联网后重试。",
-      401: "首次查看请使用牧神午后的飞书账号确认身份。授权后回到此页即可。",
-      403: "当前身份无权查看。请确认你是原群成员，私聊视图仅限本人访问。",
-      410: "本次飞书验证已失效，请重新登录。",
-      404: "请从猫在助手的原消息重新打开。",
-      429: "查询较多，请稍后重试。",
-      400: "当前筛选不可用，请恢复原视图。",
-      413: "返回明细过多，请缩短查询范围。",
-    };
-    return (
-      <PageState
-        name="助手"
-        title={
-          !error
-            ? "正在读取最新数据"
-            : login
-              ? "请在飞书确认登录"
-              : error === 403
-                ? "没有查看权限"
-                : sign
-                  ? "登录后查看"
-                  : error === 404
-                    ? "未找到视图"
-                    : "暂时无法加载"
-        }
-        description={
-          login
-            ? "仅授权你本人发起的登录。请核对以下验证码，确认后回到此页。"
-            : info[error] || (error ? "数据源暂不可用，请稍后刷新。" : "正在核验飞书身份和访问权限。")
-        }
-      >
-        {login ? (
-          <>
-            <div className="pollCode">{login.code}</div>
-            <a href={login.url} target="_blank" rel="noopener noreferrer">
-              前往飞书验证 ↗
-            </a>
-            <p className="copy">正在等待确认 · 请保留本页面</p>
-          </>
-        ) : sign ? (
-          <Button variant="primary" disabled={busy} onClick={begin}>
-            {error === 403 ? "切换飞书账号" : "使用飞书登录"}
-          </Button>
-        ) : error ? (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => (error >= 460 && error <= 461 ? logout() : load({}))}
-          >
-            {error === 460 || error === 461 ? "重新退出" : "重新加载原视图"}
-          </Button>
-        ) : null}
-      </PageState>
-    );
-  }
-  if (screen.document)
-    return (
-      <Document
-        key={screen.title}
-        screen={screen}
-        theme={theme}
-        logout={logout}
-        busy={busy}
-        submit={async (edits) => {
-          const n = ++seq.current;
-          setBusy(true);
-          try {
-            await request("answer", edits);
-            if (n === seq.current) await load();
-          } catch (e) {
-            if (n === seq.current) {
-              if (e.status === 409) await load();
-              else if ([401, 403].includes(e.status)) problem(e);
-              else throw e;
-            }
-          } finally {
-            if (n === seq.current) setBusy(false);
-          }
-        }}
-      />
-    );
   const { layout: s, blocks: b, asOf, range } = screen;
   if (b.Journey && !b.Journey.flows) return <main className="canvas jr-empty">引导看板正在更新，请稍后刷新。</main>;
   if (b.Journey)
@@ -657,7 +450,7 @@ function App() {
         days={s.period.days}
         refresh={load}
         save={async (onboardingView) => {
-          const { id } = await request("save", { ...last.current, onboardingView });
+          const { id } = await saveView({ ...edits, onboardingView });
           const url = location.origin + "/v/" + id;
           return url;
         }}
@@ -678,7 +471,7 @@ function App() {
     : drag.concat("registrations", "registeredCreators", "activeUsers", "interactingUsers");
   const fields = subset(metrics, chosen);
   const opts = layoutFields(s);
-  const windowArgs = last.current.days ? { days: last.current.days } : {};
+  const windowArgs = edits.days ? { days: edits.days } : {};
   function change(patch, jump = false) {
     const v = { ...opts, ...patch, where: { ...opts.where, ...patch.where } };
     if (patch.where) v.where = patch.where;
@@ -726,7 +519,7 @@ function App() {
   }
   async function save() {
     try {
-      const { id: link } = await request("save", last.current);
+      const { id: link } = await saveView(edits);
       const url = location.origin + "/v/" + link;
       write(
         [{ id: link, label: labels[s.group] + " · " + metrics[s.metric] }, ...saved.filter((x) => x.id !== link)].slice(
@@ -1014,4 +807,3 @@ function App() {
     </>
   );
 }
-createRoot(document.querySelector("#app")).render(<App />);
