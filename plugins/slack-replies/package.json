@@ -1,0 +1,9 @@
+{
+  "name": "@agent-autoloop/slack-replies",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@agent-autoloop/feishu-a2ui": "file:../feishu-replies"
+  }
+}

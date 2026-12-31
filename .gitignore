@@ -8,6 +8,7 @@ node_modules
 *.sqlite-*
 *.db
 *.db-*
-examples/recipes/feishu-feedback/config.local.json
-examples/recipes/feishu-feedback/ai/config.local.json
-examples/recipes/feishu-feedback/.state/
+services/**/config.local.json
+services/**/.state/
+services/**/.env
+services/**/.dev.vars

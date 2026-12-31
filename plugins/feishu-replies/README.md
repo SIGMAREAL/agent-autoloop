@@ -1,6 +1,6 @@
 # 用卡片回答飞书群问题
 
-复用框架原生 `notice` FYI 回执，把答案作为卡片正文发回授权群。配套接收和 Codex 规则在 [飞书反馈场景](../../examples/recipes/feishu-feedback/ai/README.md)。用户在群里继续追问，现有规则续接 Codex 会话。
+复用框架原生 `notice` FYI 回执，把答案作为卡片正文发回授权群。配套接收和 Codex 规则在 [飞书反馈场景](../../services/feishu-feedback/ai/README.md)。用户在群里继续追问，现有规则续接 Codex 会话。
 
 这是只发送的通道，不创建事件监听。将本目录的固定版本复制或链接到 `~/.agent-autoloop/plugins/feishu-replies/`。中台保持零运行时依赖；本插件独立安装官方 `@a2ui/web_core@0.15.0`（Apache-2.0），不采用社区飞书渲染器。复制完整目录后执行 `npm ci --ignore-scripts`，不增加 AI 权限或额外队列。
 
