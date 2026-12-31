@@ -126,3 +126,36 @@ test("authenticated admin routes are exact and reject access parameters", async 
     );
   }
 });
+test("account portrait and pet photo keep distinct image keys and only the reference is previewable", async () => {
+  const calls = [];
+  const card = cardLayout("operations", "私聊");
+  for (const [id, name] of [
+    ["owner", "account-avatar"],
+    ["pet", "creation-reference"],
+  ])
+    card.children.push(card.node(id, "Image", { variant: "avatar", url: "urn:petwins:" + name, description: id }));
+  let uploads = 0;
+  const send = privateNotices(config, pin, async (endpoint, options) => {
+    if (!endpoint.endsWith("/im/v1/images")) return mock(calls)(endpoint, options);
+    uploads++;
+    const data = Buffer.from(await options.body.get("image").arrayBuffer());
+    return Response.json({ code: 0, data: { image_key: data.at(-1) === 1 ? "img_owner" : "img_pet" } });
+  });
+  const msg = {
+    ...post,
+    view: card.view(),
+    referenceId: "same",
+    avatarId: "same",
+    reference: async () => Buffer.from([255, 216, 255, 2]),
+    avatar: async () => new Response(Buffer.from([255, 216, 255, 1]), { headers: { "content-type": "image/jpeg" } }),
+  };
+  const ref = await send(msg);
+  await send({ ...msg, ref });
+  assert.equal(uploads, 2);
+  const [owner, pet] = JSON.parse(calls.at(-1).body.content).body.elements;
+  assert.deepEqual([owner.img_key, owner.preview, owner.corner_radius], ["img_owner", false, "50%"]);
+  assert.deepEqual([pet.img_key, pet.preview], ["img_pet", true]);
+  await send({ ...msg, ref, avatarId: "bad", avatar: async () => new Response("not an image") });
+  assert.match(calls.at(-1).body.content, /🐾/);
+  assert.match(calls.at(-1).body.content, /img_pet/);
+});

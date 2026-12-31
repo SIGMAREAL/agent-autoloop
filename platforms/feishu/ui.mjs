@@ -127,9 +127,10 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
         case "Image": {
           const url = p.url instanceof ResolvedBinding ? p.url.value : p.url;
           const reference = surface.surfaceId === "operations" && url === "urn:petwins:creation-reference";
-          if (!reference && !isAvatarUrl(url)) throw Error("unsupported_avatar_url");
+          const avatar = surface.surfaceId === "operations" && url === "urn:petwins:account-avatar";
+          if (!avatar && !reference && !isAvatarUrl(url)) throw Error("unsupported_avatar_url");
           const key = await image?.(url);
-          if (!key) return [];
+          if (!key) return avatar ? [{ tag: "div", text: plain("🐾") }] : [];
           if (!imageKey(key)) throw Error("invalid_image_key");
           const description = p.description instanceof ResolvedBinding ? p.description.value : p.description;
           return [

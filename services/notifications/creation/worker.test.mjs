@@ -114,3 +114,33 @@ test("the uploaded reference is bound to the session, including during creation"
     /urn:petwins/,
   );
 });
+test("private account row shows only the applicable login and keeps a full Apple relay address", () => {
+  const email = "a-long-address-for-private-relay-testing-1234567890@privaterelay.appleid.com";
+  const account = (provider, identifier) =>
+    JSON.stringify(creationView({ ...row, provider, login_identifier: identifier }).view);
+  assert.match(account("phone", "+8613800000000"), /🐾.*13800000000/);
+  for (const provider of ["email", "apple", "web_apple"]) {
+    assert.ok(account(provider, email).includes(email));
+    assert.match(account(provider, null), /邮箱未提供/);
+  }
+  for (const provider of ["wechat", "web_wechat"]) {
+    assert.match(account(provider, email), /微信/);
+    assert.doesNotMatch(account(provider, email), /privaterelay|手机号/);
+  }
+  assert.doesNotMatch(account("phone", email), /privaterelay/);
+  assert.doesNotMatch(account("apple", "+8613800000000"), /13800000000/);
+});
+test("only the official account avatar can be loaded, without exposing its URL in A2UI", () => {
+  const url = "https://thirdwx.qlogo.cn/mmopen/vi_32/opaque_account_id/132";
+  const card = creationView({ ...row, provider: "wechat", avatar_url: url });
+  assert.match(JSON.stringify(card.view), /urn:petwins:account-avatar/);
+  assert.doesNotMatch(JSON.stringify(card.view), /qlogo|opaque_account_id/);
+  assert.equal(typeof card.avatar, "function");
+  for (const invalid of [
+    url + "?redirect=other",
+    url.replace("qlogo.cn", "qlogo.cn.example"),
+    url.replace("https:", "http:"),
+    url.replace("vi_32", ".."),
+  ])
+    assert.equal(creationView({ ...row, avatar_url: invalid }).avatar, undefined);
+});

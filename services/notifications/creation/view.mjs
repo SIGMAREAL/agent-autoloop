@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { local, systemVersion, channelName, channelCode } from "../../feedback/ai/new-user-drag.mjs";
 import { referenceFor } from "./reference.mjs";
@@ -18,13 +19,30 @@ const display = (v) =>
 const provider = new Map([
   ["wechat", "微信"],
   ["web_wechat", "微信"],
-  ["phone", "手机号"],
-  ["email", "邮箱"],
-  ["apple", "Apple"],
-  ["web_apple", "Apple"],
   ["google", "Google"],
 ]);
 const join = (...items) => items.filter(Boolean).join("  ·  ");
+function accountLabel(row) {
+  const login = row.login_provider || row.provider;
+  const id = row.login_identifier?.trim() || "";
+  if (login === "phone") return /^[+]?[0-9]{6,15}$/.test(id) ? id : "手机号未提供";
+  if (["apple", "web_apple", "email"].includes(login)) {
+    const address = /^[^\s@]+@[^\s@]+$/.test(id) ? id : "邮箱未提供";
+    return login === "email" ? address : join("Apple", address);
+  }
+  return provider.get(login) || "登录方式未上报";
+}
+function accountAvatar(url) {
+  if (
+    typeof url !== "string" ||
+    !/^https:\/\/thirdwx\.qlogo\.cn\/mmopen\/[A-Za-z0-9_-]{1,32}\/[A-Za-z0-9_-]{1,512}\/132$/.test(url)
+  )
+    return {};
+  return {
+    avatarId: createHash("sha256").update(url).digest("hex"),
+    avatar: () => fetch(url, { redirect: "error", signal: AbortSignal.timeout(4000) }),
+  };
+}
 function duration(start, end) {
   const seconds = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000));
   return seconds >= 60 ? Math.floor(seconds / 60) + " 分 " + (seconds % 60) + " 秒" : seconds + " 秒";
@@ -78,10 +96,21 @@ export function creationView(row) {
   const line = (id, ...children) => c.children.push(c.node(id, "Row", { children: children.filter(Boolean) }));
   const reference = referenceFor(row);
   const age = registered ? (registered.slice(0, 10) === start.slice(0, 10) ? "新用户" : "老用户") : "注册时间未上报";
-  const login = provider.get(row.provider);
+  const account = accountAvatar(row.avatar_url);
   const source = channelName(channelCode(row.distribution));
+  const basis = row.basis === "account" ? "最近登录" : row.basis === "device" ? null : "主账号";
   line(
     "profile",
+    account.avatar &&
+      c.node("avatar", "Image", { variant: "avatar", url: "urn:petwins:account-avatar", description: "用户头像" }),
+    column(
+      "summary",
+      (account.avatar ? "" : "🐾  ") + accountLabel(row),
+      join(basis, age, registered && registered.slice(0, 16) + " 注册"),
+    ),
+  );
+  line(
+    "pet",
     reference &&
       c.node("photo", "Image", {
         variant: "avatar",
@@ -89,12 +118,9 @@ export function creationView(row) {
         description: "用户上传的参考图",
       }),
     column(
-      "summary",
-      join(display(row.breed), age, row.prior == null ? null : row.prior ? "再次创建" : "首次创建"),
-      join(
-        login ? (row.basis === "account" ? "最近登录：" : "登录：") + login : "登录方式未上报",
-        registered && registered.slice(0, 16) + " 注册",
-      ),
+      "petInfo",
+      join(display(row.breed), row.prior == null ? null : row.prior ? "再次创建" : "首次创建"),
+      progress(row),
     ),
   );
   const use =
@@ -118,7 +144,7 @@ export function creationView(row) {
       join(source === "未上报" ? "渠道未上报" : display(source) + "安装", "App " + display(row.app_version)),
     ),
   );
-  c.children.push(c.node("rule", "Divider"), c.text("progress", progress(row)));
+  c.children.push(c.node("rule", "Divider"));
   const end = row.completed_at ? local(row.completed_at) : null;
   line(
     "time",
@@ -152,5 +178,11 @@ export function creationView(row) {
   if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.user_id))
     buttons.push(c.link("user", "用户详情", "https://admin.petwins.site/admin/users/" + row.user_id));
   if (buttons.length) line("links", ...buttons);
-  return { view: c.view(), tone, reference, referenceId: reference ? row.reference_key.slice(-68, -4) : undefined };
+  return {
+    view: c.view(),
+    tone,
+    ...account,
+    reference,
+    referenceId: reference ? row.reference_key.slice(-68, -4) : undefined,
+  };
 }

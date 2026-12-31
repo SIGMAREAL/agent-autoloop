@@ -1,3 +1,4 @@
+import { avatarBytes } from "./avatars.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { destination } from "./live.mjs";
@@ -40,7 +41,7 @@ export function privateNotices(config, pin, request = fetch) {
     return result;
   }
   const images = new Map();
-  return async ({ view, tone, key, ref, reference, referenceId }) => {
+  return async ({ view, tone, key, ref, reference, referenceId, avatar, avatarId }) => {
     let posting = false;
     try {
       const { tenant_access_token: token } = await api("auth/v3/tenant_access_token/internal", "POST", {
@@ -51,22 +52,28 @@ export function privateNotices(config, pin, request = fetch) {
       const im = async (path, method = "GET", body) => (await api("im/v1/" + path, method, body, token)).data;
       if ((await im("chats/" + directChat)).chat_mode !== "p2p") throw Error("private_chat_required");
       const image = async (url) => {
-        if (url !== "urn:petwins:creation-reference" || !reference || !config.grants?.includes("media")) return;
-        if (referenceId && images.has(referenceId)) return images.get(referenceId);
+        if (!config.grants?.includes("media")) return;
+        const portrait = url === "urn:petwins:account-avatar";
+        if (portrait ? !avatar : url !== "urn:petwins:creation-reference" || !reference) return;
+        const id = portrait ? avatarId : referenceId;
+        const cacheKey = id && url + ":" + id;
+        if (cacheKey && images.has(cacheKey)) return images.get(cacheKey);
         try {
-          const bytes = await reference();
+          const { bytes, type } = portrait
+            ? await avatarBytes(await avatar())
+            : { bytes: await reference(), type: "image/jpeg" };
           const body = new FormData();
           body.set("image_type", "message");
-          body.set("image", new Blob([bytes], { type: "image/jpeg" }), "reference.jpg");
+          body.set("image", new Blob([bytes], { type }), type === "image/png" ? "avatar.png" : "photo.jpg");
           const result = await im("images", "POST", body);
           if (!result?.image_key) throw Error();
-          if (referenceId) {
+          if (cacheKey) {
             if (images.size >= 64) images.delete(images.keys().next().value);
-            images.set(referenceId, result.image_key);
+            images.set(cacheKey, result.image_key);
           }
           return result.image_key;
         } catch {
-          console.warn("private_reference_unavailable");
+          console.warn(portrait ? "private_avatar_unavailable" : "private_reference_unavailable");
           return;
         }
       };
