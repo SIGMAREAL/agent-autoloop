@@ -49,7 +49,11 @@ const single = members ? null : bind({ inbox, config });
 const confirmations = config.bugGovernance?.confirmation
   ? (await import("./bug-confirm.mjs")).confirmationConsumer(inbox, config, path, port.binding)
   : null;
-const server = createIngress({ inbox, config, token: config.token, respond: confirmations?.respond });
+const control =
+  config.access?.direct && config.viewStore
+    ? (await import("./controls.mjs")).callbackHandler(config, path)
+    : undefined;
+const server = createIngress({ inbox, config, control, token: config.token, respond: confirmations?.respond });
 let confirmBusy = false,
   nextConfirmation = 0;
 const confirmTimer =

@@ -30,7 +30,11 @@ export const metrics = {
   unverified: "待核验",
 };
 export const unit = (k) => (k === "uses" ? "次" : "人");
-export const cardModules = { reply: ["Steps"], assets: ["Gallery"], operations: ["MetricStrip", "Trend", "Ranking"] };
+export const cardModules = {
+  reply: ["Steps"],
+  assets: ["Gallery"],
+  operations: ["MetricStrip", "Trend", "Ranking", "Decision", "DataTable"],
+};
 export const cardCatalogId = "https://maozai-ops.zhuyuxiang2xpi.workers.dev/catalog/cards/v1";
 export const moduleDefinitions = (names, z, DynamicValueSchema) =>
   names.map((name) => ({ name, schema: z.object({ payload: DynamicValueSchema }).strict() }));
@@ -39,7 +43,11 @@ const templates = [
   { name: "Entity", ids: ["github", "pr_list"] },
   { name: "Report", ids: ["operations"], modules: [...Object.keys(reportSections), "Journey"] },
   { name: "Resource", ids: ["assets", "sheet"], modules: ["Library"] },
-  { name: "Form", ids: ["feedback"] },
+  {
+    name: "Form",
+    ids: ["feedback", "controls"],
+    modules: ["InvitationDraft", "InvitationBatch", "AccessMatrix", "ChangePreview", "Notice"],
+  },
 ];
 export function templateFor(id) {
   const template = templates.find((t) => t.ids.includes(id));

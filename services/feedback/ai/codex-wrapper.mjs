@@ -30,7 +30,12 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.tool_timeout_sec": config.assets?.history ? 780 : 180,
     "mcp_servers.feedback.enabled_tools": [
       ...(config.businessFile && config.access?.direct
-        ? ["business_catalog", "business_operation", "create_invitations"]
+        ? [
+            "business_catalog",
+            "business_operation",
+            "create_invitations",
+            ...(config.viewStore ? ["invitation_workspace"] : []),
+          ]
         : []),
       ...(config.access?.direct && config.access.directory ? ["manage_access"] : []),
       ...(config.access ? ["my_permissions", ...(config.access.direct ? ["assign_role"] : [])] : []),
@@ -56,6 +61,7 @@ if (args[0] === "exec") {
       ? {
           "mcp_servers.feedback.tools.business_operation.approval_mode": "approve",
           "mcp_servers.feedback.tools.create_invitations.approval_mode": "approve",
+          ...(config.viewStore ? { "mcp_servers.feedback.tools.invitation_workspace.approval_mode": "approve" } : {}),
         }
       : {}),
     ...(config.access?.direct && config.access.directory

@@ -5,6 +5,8 @@ import { resolveDocument } from "@maozai/a2ui/document";
 import { installDesign, pageResolver } from "@maozai/a2ui";
 import { Button } from "@cloudflare/kumo/components/button";
 
+const Controls = lazy(() => import("@maozai/templates/controls"));
+const resolveControls = pageResolver(location.origin, "controls");
 const Report = lazy(() => import("@maozai/templates/report"));
 const resolve = pageResolver(location.origin, "operations");
 export function View({ request }) {
@@ -29,10 +31,20 @@ export function View({ request }) {
     try {
       const data = await request("view", edits);
       if (seq.current !== n) return;
-      const blocks = data.document ? await resolveDocument(data) : await resolve(data.surface);
+      const blocks = data.control
+        ? await resolveControls(data.surface)
+        : data.document
+          ? await resolveDocument(data)
+          : await resolve(data.surface);
       if (seq.current !== n) return;
       installDesign(data.surface.createSurface.surfaceId);
-      document.title = data.document ? "猫在助手 · 会话详情" : "猫在运营 · 实时分析";
+      document.title = data.control
+        ? blocks.AccessMatrix
+          ? "猫在助手 · 权限管理"
+          : "猫在助手 · 邀请码"
+        : data.document
+          ? "猫在助手 · 会话详情"
+          : "猫在运营 · 实时分析";
       last.current = edits;
       fail(null);
       setLogin(null);
@@ -168,6 +180,31 @@ export function View({ request }) {
       </PageState>
     );
   }
+  if (screen.control)
+    return (
+      <Suspense fallback={<PageState name="助手" title="正在载入管理页" />}>
+        <Controls
+          {...{ screen, theme, logout, busy, load }}
+          answer={async (edits) => {
+            const n = ++seq.current;
+            setBusy(true);
+            try {
+              const data = await request("answer", edits);
+              const blocks = await resolveControls(data.surface);
+              if (n === seq.current) show({ ...data, blocks });
+            } catch (e) {
+              if (n === seq.current) {
+                if (e.status === 409) await load({});
+                else if ([401, 403].includes(e.status)) problem(e);
+                throw e;
+              }
+            } finally {
+              if (n === seq.current) setBusy(false);
+            }
+          }}
+        />
+      </Suspense>
+    );
   if (screen.document)
     return (
       <Document

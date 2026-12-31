@@ -37,6 +37,35 @@ const load = async (name: string) => {
   return module;
 };
 const repo = "example/pet-app";
+// Exercise the installed plugin with the same scheduled job authorization required in production.
+function prAuthority() {
+  const file = join(scratch, "pr-policy.json");
+  const creator = {
+    realm: "a".repeat(64),
+    actor: "b".repeat(64),
+    conversation: "b".repeat(64),
+    platform: "feishu",
+    route: "private",
+  };
+  writeFileSync(
+    file,
+    JSON.stringify({
+      owner: [creator.realm + ":" + creator.actor],
+      routes: {
+        private: {
+          realm: creator.realm,
+          platform: creator.platform,
+          direct: true,
+          only: creator.actor,
+          allow: ["jobs", "pulls"],
+        },
+      },
+      jobs: { pr: { creator, enabled: true, actions: ["pulls"] } },
+    }),
+    { mode: 0o600 },
+  );
+  return { file, job: "pr" };
+}
 const config = (name: string) => ({
   enabled: true,
   repositories: [repo],
@@ -401,7 +430,7 @@ test("CLI output preserves Chinese characters split between byte chunks", async 
 test("disabling the plugin never acknowledges queued PR work as successfully ignored", async () => {
   const cfg = join(scratch, "disabled.json");
   const ctx = join(scratch, "disabled-context.json");
-  const c = { ...config("disabled"), enabled: false };
+  const c = { ...config("disabled"), authority: prAuthority(), enabled: false };
   writeFileSync(cfg, JSON.stringify(c));
   writeFileSync(
     ctx,
@@ -471,6 +500,7 @@ test(
     );
     const c = {
       ...config("e2e-cursor"),
+      authority: prAuthority(),
       hubUrl: `http://127.0.0.1:${port}`,
       sourceKey: newKey("source", "github-pr"),
       ghCommand: [process.execPath, gh],

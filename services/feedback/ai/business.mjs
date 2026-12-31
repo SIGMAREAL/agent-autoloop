@@ -52,7 +52,7 @@ function writePermit(db, event, request, scope) {
     return { result: JSON.parse(old.receipt) };
   }
   const text = event.message.text.trim();
-  {
+  if (!(event.verifiedInvite === true && request.action === invite)) {
     const cmd = /^确认操作 ([a-f0-9]{16})$/.exec(text);
     if (!cmd) {
       const token = randomBytes(8).toString("hex");
@@ -131,12 +131,31 @@ export function invitationViews(codes) {
   }
   return views;
 }
-export function businessTools(register, z, c, inbox, scope) {
+export const invitationFields = (z) => ({
+  count: z.number().int().min(1).max(400),
+  prefix: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{0,32}$/)
+    .optional(),
+  batchLabel: z.string().max(128).optional(),
+  note: z.string().max(512).optional(),
+  maxUses: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
+});
+export async function issueConfirmed(db, c, actor, id, body) {
+  const service = load(c.businessFile),
+    request = { action: invite, body };
+  const result = await execute(db, service, { id, actor, message: { text: "" }, verifiedInvite: true }, request);
+  if (!Array.isArray(result.codes) || result.codes.length !== body.count) throw Error("missing_receipt");
+  return result.codes;
+}
+export function businessTools(register, z, c, inbox, scope, controls) {
   if (!c.businessFile || !c.access?.direct) return;
   const reply = (data) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
   const run = async (name, request) => {
     const events = scope(name);
     if (events.length !== 1) throw Error("single_delivery_required");
+    if (request.action === invite && controls && c.viewStore && !events[0].message.text.trim().startsWith("确认操作 "))
+      return reply(await controls(c, inbox, events[0], "invite", request.body));
     const service = load(c.businessFile);
     const result = await execute(inbox.db, service, events[0], request);
     if (request.action !== invite || result.confirm) return reply(result);
@@ -144,19 +163,22 @@ export function businessTools(register, z, c, inbox, scope) {
       uiCards: invitationViews(result.codes).map((view) => ({ title: view.title, text: saveView(inbox.dir, view) })),
     });
   };
+  if (controls && c.viewStore)
+    register(
+      "invitation_workspace",
+      "Open the private invitation manager to fill a new form. Return uiCards verbatim.",
+      {},
+      async () => {
+        const events = scope("invitation_workspace");
+        if (events.length !== 1) throw Error("single_delivery_required");
+        return reply(await controls(c, inbox, events[0], "invite", {}));
+      },
+      false,
+    );
   register(
     "create_invitations",
     "Only for the current sender's explicit invitation creation request. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
-    {
-      count: z.number().int().min(1).max(400),
-      prefix: z
-        .string()
-        .regex(/^[a-zA-Z0-9_-]{0,32}$/)
-        .optional(),
-      batchLabel: z.string().max(128).optional(),
-      note: z.string().max(512).optional(),
-      maxUses: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
-    },
+    invitationFields(z),
     (body) => run("create_invitations", { action: invite, body }),
     false,
   );

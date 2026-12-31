@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { hash } from "../access.mjs";
+import { savePlan } from "../../../packages/a2ui/pages.mjs";
 import { service } from "../service.mjs";
 import { digest } from "../../feedback/ai/governance.mjs";
 import { BugConfirmations, confirmationCard } from "../../feedback/ai/bug-confirm.mjs";
@@ -67,7 +68,7 @@ test("entity pages keep GitHub links and recheck group access on each visit", as
     user: { login: "tester" },
     created_at: "2026-12-10T00:00:00Z",
   });
-  const id = idOf(await renderA2ui(view, { page: { dir, chat: scope } }));
+  const id = savePlan(dir, { source: "document", scope, title: view.title, surface: view.messages[0] });
   const session = await login(id);
   const args = { id, op: "view", session };
   const { data } = await run(args);
@@ -120,4 +121,19 @@ test("web and Feishu share the same reporter, expiry and single decision", async
   insert(expired, 86400001);
   await assert.rejects(run({ ...answer, session, id: await link(expired) }), { status: 409 });
   db.close();
+});
+
+test("plain answers and single entities do not create shadow documents", async (t) => {
+  const { dir, actor } = setup(t);
+  for (const v of [
+    messageView("问答", "今天没有新增"),
+    issueCreatedView("owner/repo", {
+      title: "修复",
+      number: 7,
+      user: { login: "tester" },
+      created_at: "2026-12-10T00:00:00Z",
+    }),
+  ]) {
+    assert.equal(idOf(await renderA2ui(v, { page: { dir, user: actor } })), undefined);
+  }
 });

@@ -1,6 +1,6 @@
 import { normalize as setupMessage } from "./setup.mjs";
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { confirmAction } from "./bug-action.mjs";
+import { confirmAction, privateAction } from "./bug-action.mjs";
 import { join } from "node:path";
 import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { Relay, Store } from "./core.mjs";
@@ -144,8 +144,13 @@ export async function start(business) {
       existsSync(discoveredPath) ? JSON.parse(readFileSync(discoveredPath, "utf8")).chatIds : [],
     );
     const dispatcher = new Lark.EventDispatcher({}).register({
-      ...(forward && config.dedicatedGroups?.length
-        ? { "card.action.trigger": (event) => confirmAction(event, config, forward) }
+      ...(forward && (config.dedicatedGroups?.length || config.memberDirect)
+        ? {
+            "card.action.trigger": (event) =>
+              event.action?.value?.control
+                ? privateAction(event, config, direct?.directUser, forward)
+                : confirmAction(event, config, forward),
+          }
         : {}),
       "im.message.receive_v1": async (event) => {
         if (connectOnly) {

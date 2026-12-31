@@ -26,8 +26,10 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
       const p = getValue(node.props);
       if (modules.includes(node.type)) {
         if (!allowTables || inForm) throw Error("invalid_block_position");
+        if (node.type === "DataTable" && ++tables > 5) throw Error("invalid_table_count");
         const block = await renderBlock(node.type, value(p.payload), media, surface);
-        if (surface.surfaceId === "operations") for (const element of block) decorations.add(element);
+        if (surface.surfaceId === "operations" && !["Decision", "DataTable"].includes(node.type))
+          for (const element of block) decorations.add(element);
         return block;
       }
       switch (node.type) {
@@ -154,7 +156,7 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
       config: {
         wide_screen_mode: true,
         ...(update ? { update_multi: true } : {}),
-        ...(isForm || used.has("Gallery") ? { enable_forward: false } : {}),
+        ...(isForm || surface.dataModel?.control || used.has("Gallery") ? { enable_forward: false } : {}),
       },
       header: { template: tones[tone][0], title: { tag: "plain_text", content: view.title } },
       body: { elements: await render(root) },

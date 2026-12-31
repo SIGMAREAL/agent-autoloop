@@ -14,3 +14,13 @@ test("Kumo receives only the selected modules from the correct A2UI catalog", as
   assert.deepEqual((await resolve(page)).Library.files, files);
   await assert.rejects(resolve(pageSurface(origin, "operations", ["Records"], { Records: { private: true } })));
 });
+test("management modules resolve only through the Form catalog", async () => {
+  const host = "https://example.com";
+  const spec = pageSurface(host, "controls", ["Notice", "AccessMatrix"], {
+    Notice: { status: "idle" },
+    AccessMatrix: { groups: [] },
+  });
+  const b = await pageResolver(host, "controls")(spec);
+  assert.equal(b.Notice.status, "idle");
+  await assert.rejects(pageResolver(host, "operations")(spec));
+});

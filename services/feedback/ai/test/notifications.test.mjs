@@ -163,23 +163,25 @@ test("the CLI sender fixes bot identity and recipient, passing card JSON through
   await assert.rejects(send({ conversationId: "f".repeat(64), payload: "{}", key: "x" }), /unauthorized_conversation/);
   assert.equal(calls.length, 1);
 });
-test("an issue in a second group has the same web audience as the delivered notification", async (t) => {
+test("an issue routes to its own group and links directly to GitHub without a duplicate web page", async (t) => {
   const inbox = fixture(t);
   inbox.decide(id, "created", "A task", 301);
   const dir = mkdtempSync(join(tmpdir(), "issue-page-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
-  let audience;
+  let actions, destination;
   const sendCard = createCardSender(
     { program: "lark", profile: "test", chatIds: ["oc_first", chat], viewStore: dir },
     async (_, args, input) => {
-      const action = JSON.parse(input)
+      destination = args[args.indexOf("--chat-id") + 1];
+      actions = JSON.parse(input)
         .body.elements.flatMap((e) => e.behaviors || [])
-        .find((a) => a.type === "open_url" && a.default_url.includes("/v/"));
-      const { loadPlan } = await import("../../../../packages/a2ui/pages.mjs");
-      audience = action && loadPlan(dir, action.default_url.split("/").pop()).scope;
+        .map((a) => a.default_url);
       return { exitCode: 0, stdout: JSON.stringify({ ok: true, identity: "bot", data: { message_id: "om_second" } }) };
     },
   );
   await notifyOne(inbox, { repo: "example/repo", sendCard, getIssue: issue });
-  assert.equal(audience, chat);
+  assert.equal(sendCard.pageFor(conversation).chat, chat);
+  assert.equal(destination, chat);
+  assert.ok(actions.includes("https://github.com/example/repo/issues/301"));
+  assert.ok(!actions.some((url) => url?.includes("/v/")));
 });

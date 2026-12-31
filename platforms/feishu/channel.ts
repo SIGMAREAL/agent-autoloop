@@ -243,6 +243,19 @@ export default async function replies({ hub, options, signal, log }: Context) {
           ref = await publish(payload, null, key);
         }
         if (!card.ref && card.result) await publish(payload, ref, key);
+        if (ref && c.config.access?.direct && c.config.viewStore && card.text.startsWith("a2ui:")) {
+          const { loadView } = await import("./ui.mjs");
+          const id = loadView(c.stateDir, card.text).messages[0].createSurface.dataModel?.control;
+          if (typeof id === "string" && /^[a-f0-9]{64}$/.test(id)) {
+            const store = new DatabaseSync(join(c.config.viewStore, "controls.sqlite"), { open: true });
+            try {
+              store.exec("PRAGMA busy_timeout=2000");
+              store.prepare("UPDATE controls SET ref=? WHERE id=? AND ref IS NULL").run(ref, id);
+            } finally {
+              store.close();
+            }
+          }
+        }
         await hub.delivered(card.id, card.version, ref);
       } catch (error) {
         const message = String(error).slice(-500);
