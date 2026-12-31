@@ -46,33 +46,38 @@ export class Avatars {
     } catch {}
     const signal = AbortSignal.any([this.signal, AbortSignal.timeout(15_000)]);
     const response = await this.fetch(url, { signal, redirect: "error" });
-    const type = response.headers.get("content-type")?.split(";")[0];
-    if (
-      !response.ok ||
-      !["image/png", "image/jpeg"].includes(type) ||
-      Number(response.headers.get("content-length")) > LIMIT
-    ) {
-      await response.body?.cancel();
-      throw Error("invalid_avatar_response");
-    }
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      if (size > LIMIT) throw Error("avatar_too_large");
-      chunks.push(chunk);
-    }
-    const bytes = Buffer.concat(chunks);
-    if (
-      !(type === "image/png"
-        ? bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
-        : bytes[0] === 255 && bytes[1] === 216)
-    )
-      throw Error("invalid_avatar_image");
+    const { bytes } = await avatarBytes(response);
     const key = await uploadImage(this, bytes);
     const stage = join(dir, `${hash}.${randomUUID()}.tmp`);
     writeFileSync(stage, JSON.stringify({ key, savedAt: this.now() }), { mode: 0o600 });
     renameSync(stage, file);
     return key;
   }
+}
+
+export async function avatarBytes(response) {
+  const type = response.headers.get("content-type")?.split(";")[0];
+  if (
+    !response.ok ||
+    !["image/png", "image/jpeg"].includes(type) ||
+    Number(response.headers.get("content-length")) > LIMIT
+  ) {
+    await response.body?.cancel();
+    throw Error("invalid_avatar_response");
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > LIMIT) throw Error("avatar_too_large");
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks);
+  if (
+    !(type === "image/png"
+      ? bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+      : bytes[0] === 255 && bytes[1] === 216)
+  )
+    throw Error("invalid_avatar_image");
+  return { bytes, type };
 }

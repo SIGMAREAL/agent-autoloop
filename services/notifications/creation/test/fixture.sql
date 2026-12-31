@@ -24,3 +24,5 @@ CREATE TABLE auth.audit_log_entries(payload jsonb,created_at timestamptz);
 CREATE SCHEMA petwins_invitation_reports;
 CREATE TABLE petwins_invitation_reports.registration(redemption_id uuid,signup boolean);
 CREATE TABLE public.petwins_creation_image_tasks(session_id text,status text,error_code text,updated_at timestamptz);
+ALTER TABLE public.petwins_users ADD primary_provider text, ADD email text, ADD phone text, ADD avatar_url text, ADD account_state text default 'active', ADD deleted_at timestamptz;
+CREATE TABLE public.petwins_user_identities(user_id uuid,provider text,phone text,email text,released_at timestamptz);
