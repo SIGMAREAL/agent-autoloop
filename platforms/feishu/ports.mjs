@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
+import { readRelay } from "./private-notices.mjs";
+export { privateNotices } from "./private-notices.mjs";
 import { run } from "./cli.mjs";
 import { renderA2ui } from "./ui.mjs";
 import { Avatars } from "./avatars.mjs";
@@ -21,9 +22,7 @@ export async function target(program, g) {
 export function cards(config) {
   let sendCard, renderView;
   if (config.cardNotifications?.enabled && !config.cardNotifications.viewRules) {
-    const relayPath = config.cardNotifications.relayConfig;
-    if (!relayPath || statSync(relayPath).mode & 0o077) throw new Error("private_relay_config_required");
-    const relay = JSON.parse(readFileSync(relayPath, "utf8"));
+    const relay = readRelay(config.cardNotifications.relayConfig);
     sendCard = createCardSender({
       program: config.cardNotifications.program,
       profile: config.cardNotifications.profile,
