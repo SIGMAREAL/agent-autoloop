@@ -65,7 +65,7 @@ export class FeedbackTools {
         type: "text",
         text: JSON.stringify({
           ...row.envelope,
-          source: { ...row.envelope.source, reporterKey: undefined },
+          source: { ...row.envelope.source, reporterKey: undefined, actorKey: undefined },
           ...(this.bugsOnly
             ? {
                 bugContext: {

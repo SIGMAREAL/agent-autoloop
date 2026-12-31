@@ -1,3 +1,4 @@
+import { jobFile } from "@agent-autoloop/platform-core/rbac";
 import { setTimeout as wait } from "node:timers/promises";
 import { poll, readConfig, state } from "./core.ts";
 
@@ -9,6 +10,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 if (mode === "status") console.log(JSON.stringify(state(readConfig(file)), null, 2));
 else {
   do {
+    jobFile(file, "ithaca", "notify");
     const c = readConfig(file);
     try {
       const result = await poll(c, { signal: controller.signal });

@@ -5,12 +5,18 @@
   "version": "0.1.0",
   "files": [
     "grants.mjs",
-    "grants.d.mts"
+    "grants.d.mts",
+    "rbac.mjs",
+    "rbac.d.mts"
   ],
   "exports": {
     ".": {
       "types": "./grants.d.mts",
       "default": "./grants.mjs"
+    },
+    "./rbac": {
+      "types": "./rbac.d.mts",
+      "default": "./rbac.mjs"
     }
   }
 }

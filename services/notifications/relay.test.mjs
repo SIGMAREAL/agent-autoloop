@@ -1,7 +1,7 @@
 // Receipt loss, concurrent requests, or restart must not duplicate a group send.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { request } from "node:http";
 import { createHash } from "node:crypto";
@@ -31,10 +31,21 @@ function fixture(t) {
   const dir = mkdtempSync("/tmp/notify-"),
     socket = join(dir, "notify.sock"),
     db = join(dir, "ledger");
+  const actor = "a".repeat(64),
+    realm = "b".repeat(64),
+    file = join(dir, "policy");
+  const creator = { platform: "feishu", route: "dm", realm, actor, conversation: actor };
+  const policy = {
+    owner: [realm + ":" + actor],
+    jobs: { wecom: { enabled: true, creator, actions: ["notify"] } },
+    routes: { dm: { platform: "feishu", realm, direct: true, allow: ["jobs", "notify"] } },
+  };
+  const save = () => writeFileSync(file, JSON.stringify(policy), { mode: 0o600 });
+  save();
   let server;
   const start = async (send) => {
     if (server) await server.close();
-    server = await listen(config, socket, db, send);
+    server = await listen({ ...config, authority: { file, job: "wecom" } }, socket, db, send);
   };
   const post = (body = event, ready = false) =>
     new Promise((resolve, reject) => {
@@ -59,7 +70,15 @@ function fixture(t) {
     await server?.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { post, start, socket };
+  return {
+    post,
+    start,
+    socket,
+    revoke: () => {
+      policy.jobs.wecom.enabled = false;
+      save();
+    },
+  };
 }
 test("a replay confirms one delivery per backend channel even after restart and a fresh magic link", async (t) => {
   const { post, start, socket } = fixture(t);
@@ -146,4 +165,15 @@ test("readiness verifies both destinations and admin origin without sending or d
     },
   ]);
   assert.equal(attempts, 0);
+});
+
+test("revocation blocks later sends on a running relay", async (t) => {
+  const { post, start, revoke } = fixture(t);
+  let n = 0;
+  await start(() => {
+    n++;
+  });
+  revoke();
+  assert.notEqual((await post())[0], 200);
+  assert.equal(n, 0);
 });

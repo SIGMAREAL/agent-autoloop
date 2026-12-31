@@ -1,6 +1,7 @@
+import { jobFile } from "../../../platforms/core/rbac.mjs";
 import pg from "pg";
 import { readFileSync, statSync } from "node:fs";
-import { listen } from "./worker.mjs";
+import { listen, guardedPost } from "./worker.mjs";
 import { output } from "../../../platforms/core/policy.mjs";
 
 function stop() {
@@ -12,7 +13,9 @@ async function main() {
   if (statSync(file).mode & 0o077) throw Error("private_config_required");
   const { database, recipient, pin } = JSON.parse(readFileSync(file, "utf8"));
   const adapter = await output(recipient);
-  const send = adapter.privateNotices(recipient, pin);
+  jobFile(file, "creation", "notify");
+  const post = adapter.privateNotices(recipient, pin);
+  const send = guardedPost(() => jobFile(file, "creation", "notify"), post);
   const db = new pg.Client({
     ...database,
     user: "petwins_creation_delivery",

@@ -1,3 +1,4 @@
+import { jobFile } from "../../../platforms/core/rbac.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { bindConfig } from "../../../platforms/core/policy.mjs";
 import { createHash } from "node:crypto";
@@ -11,6 +12,7 @@ import { systemic } from "./governance.mjs";
 process.umask(0o077);
 const [command, path, number, version, channel] = process.argv.slice(2);
 if (!path || statSync(path).mode & 0o077) throw Error("private_config_required");
+jobFile(path, "bugs", "bugs");
 const c = bindConfig(JSON.parse(readFileSync(path, "utf8"))),
   g = c.bugGovernance;
 if (

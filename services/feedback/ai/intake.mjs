@@ -1,3 +1,4 @@
+import { check } from "./authorization.mjs";
 import { source } from "../../../platforms/core/policy.mjs";
 import { statusRequest } from "./bug-question.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -244,6 +245,9 @@ export class Inbox {
       source: {
         ...(this.platform.capabilities.includes("actor")
           ? { platform: this.platform.id, actorId: String(e.source.actorId || "").slice(0, 100) }
+          : {}),
+        ...(isId(e.source.actorKey) && !this.platform.capabilities.includes("actor")
+          ? { actorKey: e.source.actorKey }
           : {}),
         messageId: String(e.source.messageId || "").slice(0, 500),
         conversationId: e.source.conversationId,
@@ -617,6 +621,7 @@ export async function dispatchOne(inbox, config, fetchImpl = fetch) {
   if (source(config.eventType).eventType !== inbox.eventType) throw Error("feedback_route_mismatch");
   const row = inbox.pending();
   if (!row) return false;
+  check(config, row.envelope.source, "chat");
   // Only a standalone liveness check can bypass dispatch. Preserve requests with other content.
   const { message, attachments } = row.envelope;
   if (
@@ -685,7 +690,7 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
   return { resumed, held: inbox.heldRouting().length };
 }
 
-export function createIngress({ inbox, token, respond, maxBody = MAX_BODY }) {
+export function createIngress({ inbox, token, respond, config, maxBody = MAX_BODY }) {
   if (!token) throw new Error("ingress_token_required");
   const expected = Buffer.from(`Bearer ${token}`);
   return createServer(async (req, res) => {
@@ -717,6 +722,7 @@ export function createIngress({ inbox, token, respond, maxBody = MAX_BODY }) {
       }
       const e = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (req.headers["idempotency-key"] !== e.deliveryId) throw new Error("idempotency_key_mismatch");
+      if (config && e.schema !== "ops.confirm.v1") check(config, e.source, "chat");
       reply(200, respond && e.schema === "ops.confirm.v1" ? respond(e) : inbox.accept(e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);

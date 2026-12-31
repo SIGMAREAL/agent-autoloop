@@ -1,3 +1,4 @@
+import { serviceCapabilities } from "./operations.mjs";
 import { readFileSync } from "node:fs";
 import { granted } from "./grants.mjs";
 const adapters = new Map();
@@ -15,6 +16,7 @@ export function platform(id) {
       p.id !== id ||
       !Array.isArray(p.capabilities) ||
       !p.capabilities.includes("send") ||
+      p.capabilities.some((k) => !serviceCapabilities.has(k)) ||
       new Set(p.capabilities).size !== p.capabilities.length
     )
       throw Error("invalid_platform");

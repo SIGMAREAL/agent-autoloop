@@ -395,3 +395,17 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 `desktopContract(root)` 加载桌面端已有的视觉契约。场景提供 `capture(active)`，返回完整环境 `context`、按相同时间采样的解码图像数组 `frames` 和独立测量的症状 `defect`。正常值为 `ok`。在可信正常版本上独立采集两遍，以 `enroll(contract, first, second)` 登记摘要并审核。验收用 `verifyVisual(contract, factors, capture, digest)`，固定摘要、环境、视口和业务预期。环境不同、空白参考、两次采集不稳定、仅像素变化或仅症状异常时均不能确认因果。不要用待测输出更新预期。
 
 通用 `isolate(factors, execute)` 对同一症状执行正常对照、重复复现、逐项移除、单项加入和恢复。每次必须重置环境。结论仅适用于已测试的变量和场景。离线 `blind(cases, drivers, record)` 在试验前登记随机化答案摘要，判定器只看匿名开关和症状，先保存预测再揭晓。加入正常及多故障对照，分别报告模拟、历史回溯、用户现场的结果。
+
+## 企业权限、后台操作与复盘
+
+私聊问“我有哪些权限”可查看本人权限和授权编号。平台、企业、应用和发送者共同确定身份。普通成员只继承原会话已经开放的能力。运营可申请发码，开发负责研发工具，管理员可分配下级角色。唯一超级管理员的跨平台身份由部署时的可信配置绑定。群内的明细授权不随成员带到别的会话。
+
+在私聊发送“授权 授权编号 运营”，将中间一项替换成对方提供的 64 位编号。不能给自己授权。机器上的管理入口是 `node access-cli.mjs <access.json> list|audit`。新增业务权限还要由部署人员审核后台公钥策略。降权立即生效。平台配置、策略、签名密钥、审计和工作目录仅限对应服务账号访问。
+
+部署人员用 `migrate-access.mjs <home> <private-stage>` 预演首次迁移，逐份复核 plan.json，保留既有角色和任务开关。用 `provision-business.mjs <access.json> <backend-catalog.json> <private-client.json> <public-policy.json>` 对照获批后端目录生成独立签名身份。只有最后一个文件可交给 API。撤回公钥策略会停止服务请求，不影响人工管理后台。不得将私钥、配置和真实聊天放入仓库。
+
+私聊可要求“生成 3 个邀请码，前缀 CAMP，每个最多用 2 次”。每次最多 400 个，所有写入都先显示预览，10 分钟内由同一发起人回复确认。归档当前素材版本可能会移除当前发布版本。回执不明时核对审计，禁止重复提交。
+
+`schedule-review.mjs <home> <stage> <release> <owner-chat>` 生成待审核的两条规则。按北京时间每天 03 点复盘前一日、09 点向绑定的负责人私聊发报告。仅分析获批的企业群和本人私聊。原文仅在本地计算时读取，不另存原文、参数、工具返回或联系方式。复盘数据库保留 30 天的哈希引用、计数和耗时。只有明确确认的分类和脱敏跟踪结果长期保存。工具表为每次调用追加一行。
+
+`node review-cli.mjs <review.json> preview` 只渲染。用 `evidence` 查看私有引用，`preference <类别> <引用>` 或 `problem <类别> <引用> <场景>` 人工确认后，只有问题会在复盘时查重和建单。场景可选 reply、statistics、assets、invitations、issues、documents、access，对应不同的脱敏回归问题。用 `changed <返回编号>` 标记改进生效日，对照前后发生率。趋势本身不能证明因果。停用对应任务可立即阻止下次执行。复盘不会修改提示词、权限或代码。

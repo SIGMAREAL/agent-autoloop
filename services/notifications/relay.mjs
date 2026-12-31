@@ -1,3 +1,4 @@
+import { jobRight } from "../../platforms/core/rbac.mjs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
@@ -29,6 +30,7 @@ export function destinationKey(config) {
   return key(main, config.destinations.ops);
 }
 async function validate(config) {
+  jobRight(config.authority, "wecom", "notify");
   const port = await output(config);
   const { ops, review } = config.destinations;
   if (
@@ -122,6 +124,7 @@ export async function listen(config, socket, filename, send = fetch) {
       let claimed = false;
       try {
         await deliver(config, event, id, (target, options) => {
+          jobRight(config.authority, "wecom", "notify");
           if (!claim.run(...args).changes) throw Error("in_progress");
           claimed = true;
           return send(target, options);

@@ -31,3 +31,7 @@
 明确拒绝会释放记录，交由 API 重试。网络中断、响应不完整或发送中崩溃可能已经送达。相同任务、渠道和类型再投时返回 409，避免重复发群。已成功的重放直接返回原成功回执。
 
 如持续返回 409，停止服务并备份 /var/lib/petwins-notifications/receipts.sqlite。使用 sqlite3 查看 SELECT id,channel,kind,created FROM receipts WHERE status='pending'; 对照后台任务、对应群及时间核实。仅对已核实的单行按 id、channel、kind 和 status='pending' 四项限定操作。已送达改为 delivered，确认未送达才删除该行。无法确认的保留。核对变更行数，重启服务后由原 API 重试。保留状态目录跨版本使用。
+
+## 推送权限
+
+受管任务必须配置 `authority`，其中 `file` 指向仅服务账号可读的策略文件，`job` 为企微的 `wecom` 或创建私聊的 `creation`。服务器仅接收任务所需的创建者身份、私聊路由和这一个任务的权限投影。授权文件只读挂载，单独挂载仅服务账号可追加的 `<file>.audit`。启动及每次发送都重新核对创建者、任务启用状态和发送权。撤权时更新服务所在主机的策略，目录挂载可原子替换文件。原有目标绑定和发送范围仍须通过检查。
