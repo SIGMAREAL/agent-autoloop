@@ -1,6 +1,6 @@
 # 猫在助手前端
 
-在这个私有 npm workspace 内维护助手网页。仓库根目录用 Node 24 或更新版执行以下命令。
+仓库根目录的 `web/` 是独立的前端 Monorepo。中台和命令行可以在未安装前端依赖时运行。仓库根目录用 Node 24 或更新版执行以下命令。
 
 ```sh
 npm run web:install
@@ -34,6 +34,6 @@ npm run web:test
 
 一次构建生成两个可独立部署的静态目录。两个域名的入口文件沿用原名，内容相同。报表按需加载。不要把配置、凭据或私有文件复制进任一静态目录。
 
-- [会话和报表](../maozai-ops/README.md) 的 `/v/<id>` 仍向本站 `/api` 请求，服务端每次核验原会话权限。
-- [素材库](../maozai-assets/README.md) 的 `/s/<token>` 从服务端已授权的清单渲染。有效期、预览和原文件下载仍由素材 Worker 校验，禁用脚本也可以下载。
+- [会话和报表](../examples/recipes/maozai-ops/README.md) 的 `/v/<id>` 仍向本站 `/api` 请求，服务端每次核验原会话权限。
+- [素材库](../examples/recipes/maozai-assets/README.md) 的 `/s/<token>` 从服务端已授权的清单渲染。有效期、预览和原文件下载仍由素材 Worker 校验，禁用脚本也可以下载。
 - 同一提交构建成功后，在两个 Worker 目录各执行一次 `wrangler deploy --keep-vars`。单独执行任一 Worker 的 `npm run deploy` 会先调用同一构建，再发布该 Worker。

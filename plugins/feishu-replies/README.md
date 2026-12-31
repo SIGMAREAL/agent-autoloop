@@ -87,7 +87,7 @@ npm test
 | Resource | 素材入库、分享、下载、在线表格 | assets、sheet |
 | Form | Bug 确认、补充、撤销、过期 | feedback |
 
-在 [design.mjs](design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。[助手前端](../../examples/recipes/web/README.md) 通过 [A2UI 解析器](../../examples/recipes/web/packages/a2ui/index.mjs) 绑定页面模块，共用 Kumo 和 [design.css](../../examples/recipes/web/packages/ui/design.css)。报表按需加载，素材分享保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
+在 [design.mjs](design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。[助手前端](../../web/README.md) 通过 [A2UI 解析器](../../web/packages/a2ui/index.mjs) 绑定页面模块，共用 Kumo 和 [design.css](../../web/packages/ui/design.css)。报表按需加载，素材分享保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
 
 修改模板后运行仓库根目录的 `npm run feedback:install` 更新各插件的本地依赖副本，再运行 `npm run test:feedback`。在仓库根目录执行 `npm run web:install && npm run web:build && npm run web:test`。发布时保持通道、任务程序和网页使用同一版本，旧卡片和固定链接不需要重新生成。
 

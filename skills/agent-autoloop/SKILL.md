@@ -13,7 +13,7 @@ description: 配置 Agent 自动化中台：加规则、接新的事件插件、
 
 续接会话也只算这次新增的用量。`~/.agent-autoloop/worker/usage/` 存着相减要用的累计值，没有记录的续接（比如删了这个目录）这次不报 Codex 的 Token 和 Claude Code 的费用，下一次恢复正常。本人打开链接在同一个会话里接着聊用掉的量，会算进下一次续接。旧回执不重算。
 
-这里没有网页。用户想要一个页面看全局，就替他写一个：读 `GET /v1/state`，密钥是 `config.json` 的 `owner`，要跟着变化就从状态里的 `seq` 接 `GET /v1/stream?after=<seq>`，请求见 `docs/protocol.md` 的「本人」一节。
+中台默认通过命令行和通道展示进展。网页客户端在仓库的 `web/` 工作区独立开发和部署。用户需要全局进展页面时，由服务端用 `config.json` 的 `owner` 读取 `GET /v1/state`，再从状态里的 `seq` 接 `GET /v1/stream?after=<seq>`。密钥只留在服务端。请求见 `docs/protocol.md` 的「本人」一节。
 
 ## 改规则
 
