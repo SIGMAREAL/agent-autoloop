@@ -1,3 +1,4 @@
+export { renderSlackA2ui } from "./slack-ui.mjs";
 export { mediaType, previewLimit } from "./media-types.mjs";
 import { renderBlock } from "./blocks.mjs";
 export { compose, metrics, unit } from "./design.mjs";

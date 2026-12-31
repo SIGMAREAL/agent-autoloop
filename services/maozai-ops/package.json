@@ -1,0 +1,14 @@
+{
+  "name": "maozai-ops-views",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm --prefix ../../web run build",
+    "test": "node --test test/*.test.mjs",
+    "deploy": "npm run build && wrangler deploy --keep-vars"
+  },
+  "dependencies": {
+    "ws": "8.21.0",
+    "zod": "3.25.76"
+  }
+}

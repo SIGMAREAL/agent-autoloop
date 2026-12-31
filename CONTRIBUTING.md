@@ -12,7 +12,7 @@
 
 ## 贡献范围
 
-新 Agent、事件插件和通道接在插件层；完整业务流程可以做成场景模板。先看 [插件开发说明](docs/plugins.md) 和 [现有场景](README.md#拿来即用的场景模板)，避免重复实现。
+新 Agent、事件插件和通道接在插件层；独立部署的业务放在 [services/](services/README.md)，示例只展示通用用法。提交前执行 `npm run lint`。先看 [插件开发说明](docs/plugins.md) 和 [现有场景](README.md#拿来即用的场景模板)，避免重复实现。
 
 内核保持零运行时依赖，不连接外部产品。网页应用放在 [web/apps/](web/README.md)，共用组件放在 `web/packages/`。前端依赖和构建独立于中台。改协议或核心流程前，先说明具体场景和兼容影响；维护约定见 [AGENTS.md](AGENTS.md)，协议见 [docs/protocol.md](docs/protocol.md)。
 

@@ -1,0 +1,4 @@
+apps*.json
+cache/
+*.local.*
+credentials.json

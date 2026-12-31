@@ -5,8 +5,8 @@ import { shell } from "./apps/assistant/shell.mjs";
 
 // Both hosts serve the same entry and lazy chunks. Keep their original filenames and isolated static roots.
 process.chdir(import.meta.dirname);
-const ops = "../examples/recipes/maozai-ops/dist";
-const assets = "../examples/recipes/maozai-assets/dist";
+const ops = "../services/maozai-ops/dist";
+const assets = "../services/maozai-assets/dist";
 const bundle = await build({
   entryPoints: ["apps/assistant/main.jsx"],
   format: "esm",
@@ -36,6 +36,6 @@ function publish(dir, entry, css) {
 publish(ops, "app", styles("packages/templates/layout.css", "packages/templates/reports/journey.css"));
 writeFileSync(ops + "/index.html", shell());
 publish(assets, "gallery", styles("packages/templates/assets/styles.css"));
-const skill = "../examples/recipes/maozai-assets/skill/maozai-assets";
+const skill = "../services/maozai-assets/skill/maozai-assets";
 for (const file of [".assetsignore", "SKILL.md", "scripts/cli.mjs", "agents/openai.yaml"])
   cpSync(skill + "/" + file, assets + "/" + file);

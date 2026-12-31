@@ -1,6 +1,6 @@
 # Agent Autoloop
 
-> This Fork adds [Feishu messages and meeting documents, Codex card replies, and multi-task Issue triage](examples/recipes/feishu-feedback/README.md), maintained here separately from the upstream kernel.
+> [Production services](services/README.md) include Feishu, Slack, the asset library and operations.
 
 **Let your command-line agents pick up work and follow it through in the background — staying quiet when they can handle it, and sending you a card only when a decision is yours to make.**
 

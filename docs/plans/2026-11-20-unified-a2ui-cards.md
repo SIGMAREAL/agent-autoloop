@@ -19,7 +19,7 @@
 ### Task 2: Existing consumers (test first)
 
 - Extend `tests/github-pr-notify.test.ts` to verify the production notice renderer outputs the same PR body as the query renderer. Preserve source/allowlist validation, cursor, native FYI and idempotency tests, including copied-plugin tests.
-- Extend `examples/recipes/feishu-feedback/ai/test/notifications.test.mjs` to verify the production Issue outbox renders A2UI and retains author/avatar/time data while freezing the payload and preserving sent/uncertain/rejected behavior.
+- Extend `services/feishu-feedback/ai/test/notifications.test.mjs` to verify the production Issue outbox renders A2UI and retains author/avatar/time data while freezing the payload and preserving sent/uncertain/rejected behavior.
 - Install the shared local package into both consumers; add its exports/types. New PR payloads retain avatar, update time and actual closed/merged state; old queued payloads still work with missing optional fields.
 - Replace the two manual Feishu JSON templates with the shared view + official renderer. Pass bot-bound avatar resolution from the current channel/AI service; do not change destination or send keys.
 
