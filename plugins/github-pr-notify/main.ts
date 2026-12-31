@@ -1,9 +1,11 @@
+import { jobFile } from "../../platforms/core/rbac.mjs";
 import { readFileSync } from "node:fs";
 import { notices, poll, readConfig } from "./core.ts";
 
 try {
   const [mode, file] = process.argv.slice(2);
   if (!file || !["poll", "notify"].includes(mode)) throw new Error("用法：main.ts <poll|notify> /绝对路径/config.json");
+  jobFile(file, "pr", "pulls");
   const config = readConfig(file);
   if (mode === "poll") {
     const result = await poll(config);

@@ -1,0 +1,204 @@
+import { createHash } from "node:crypto";
+import {
+  readFileSync,
+  lstatSync,
+  writeFileSync,
+  appendFileSync,
+  renameSync,
+  unlinkSync,
+  openSync,
+  closeSync,
+} from "node:fs";
+export const hash = (v) => createHash("sha256").update(v).digest("hex");
+export const realm = (platform, tenant, app) => hash(JSON.stringify([platform, tenant, app]));
+const valid = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+function deny() {
+  throw Error("access_denied");
+}
+export const roles = {
+  member: "普通成员",
+  operations: "运营",
+  developer: "开发",
+  admin: "管理员",
+  superadmin: "超级管理员",
+};
+const member = ["chat", "self"];
+const ops = ["statistics", "invite", "labels", "pages"];
+const dev = ["issues", "pulls", "bugs"];
+const admin = ["business", "roles", "audit", "jobs", "configuration"];
+const restricted = [
+  "raw",
+  "detail",
+  "review",
+  "assets",
+  "provision",
+  "documents",
+  "history",
+  "sheets",
+  "media",
+  "notify",
+  "receive",
+];
+const all = [...member, ...ops, ...dev, ...admin, ...restricted];
+const rights = {
+  member,
+  operations: [...member, ...ops],
+  developer: [...member, ...dev],
+  admin: [...member, ...ops, ...dev, ...admin],
+  superadmin: all,
+};
+export const tools = {
+  read_context: "chat",
+  read_request: "chat",
+  read_feedback: "chat",
+  record_decision: "chat",
+  plan_actions: "chat",
+  search_assets: "assets",
+  read_asset: "assets",
+  save_asset: "assets",
+  save_history_assets: "assets",
+  search_chat_history: "history",
+  read_history_image: "history",
+  import_chat_sheet: "sheets",
+  read_video_frames: "media",
+  find_issues: "issues",
+  read_issue: "issues",
+  inspect_bug: "bugs",
+  prepare_bug: "bugs",
+  create_issue: "issues",
+  read_shared_document: "documents",
+  read_shared_document_image: "documents",
+  list_pull_requests: "pulls",
+  bind_invitation_labels: "labels",
+  get_operations_stats: "statistics",
+  get_new_user_drag_report: "detail",
+  query_production_data: "raw",
+  my_permissions: "self",
+  assign_role: "roles",
+  create_invitations: "invite",
+};
+export function principal(c, s) {
+  const { route, realm, direct } = c.access;
+  const actor = direct ? s.conversationId : s.actorKey || (c.slack && s.actorId ? hash(s.actorId) : null);
+  if (!valid(actor) || !valid(s.conversationId) || !valid(realm)) deny();
+  return { platform: c.platform, route, realm, actor, conversation: s.conversationId };
+}
+function roleOf(p, id) {
+  if (p.owner.includes(id)) return "superadmin";
+  const role = p.roles[id] ?? "member";
+  if (role === "superadmin" || !Object.hasOwn(roles, role)) deny();
+  return role;
+}
+export function decide(p, r, operation) {
+  const scope = p.routes[r.route];
+  if (
+    !Object.hasOwn(p.routes, r.route) ||
+    !scope ||
+    !valid(r.actor) ||
+    !valid(r.realm) ||
+    !valid(r.conversation) ||
+    r.realm !== scope.realm ||
+    scope.platform !== r.platform ||
+    (scope.direct ? r.conversation !== r.actor : scope.conversation !== r.conversation) ||
+    (scope.only && scope.only !== r.actor) ||
+    scope.exclude === r.actor ||
+    !all.includes(operation) ||
+    !scope.allow.includes(operation)
+  )
+    deny();
+  const id = r.realm + ":" + r.actor,
+    role = roleOf(p, id);
+  if (
+    !rights[role].includes(operation) &&
+    !scope.shared?.includes(operation) &&
+    !scope.grants?.[r.actor]?.includes(operation)
+  )
+    deny();
+  return { role, id };
+}
+export function changeRole(p, r, target, role) {
+  const by = decide(p, r, "roles"),
+    id = r.realm + ":" + target,
+    old = roleOf(p, id);
+  if (
+    !p.routes[r.route].direct ||
+    !valid(target) ||
+    target === r.actor ||
+    !Object.hasOwn(roles, role) ||
+    role === "superadmin" ||
+    old === "superadmin" ||
+    (by.role !== "superadmin" && (role === "admin" || old === "admin"))
+  )
+    deny();
+  p.roles[id] = role;
+  return { old, role, target };
+}
+export function policy(path) {
+  const s = lstatSync(path);
+  if (!s.isFile() || s.mode & 0o077 || s.uid !== process.getuid()) deny();
+  const p = JSON.parse(readFileSync(path, "utf8"));
+  if (
+    !Array.isArray(p.owner) ||
+    !p.owner.length ||
+    new Set(p.owner.map((v) => v.split(":")[0])).size !== p.owner.length ||
+    !p.owner.every((v) => /^[a-f0-9]{64}:[a-f0-9]{64}$/.test(v))
+  )
+    deny();
+  return p;
+}
+function audit(file, r, action, result) {
+  appendFileSync(
+    file + ".audit",
+    JSON.stringify({
+      at: new Date().toISOString(),
+      actor: r.actor,
+      realm: r.realm,
+      route: r.route,
+      scope: r.conversation,
+      action,
+      result,
+    }) + "\n",
+    { mode: 0o600 },
+  );
+}
+export function requireRight(file, r, action) {
+  try {
+    const v = decide(policy(file), r, action);
+    audit(file, r, action, "allow");
+    return v;
+  } catch {
+    audit(file, r, action, "deny");
+    deny();
+  }
+}
+export function assign(file, r, target, role) {
+  requireRight(file, r, "roles");
+  const lock = file + ".lock",
+    fd = openSync(lock, "wx", 0o600);
+  try {
+    const p = policy(file),
+      change = changeRole(p, r, target, role);
+    audit(file, r, "role_change", change);
+    writeFileSync(file + ".new", JSON.stringify(p, null, 2), { mode: 0o600, flag: "wx" });
+    renameSync(file + ".new", file);
+    return change;
+  } finally {
+    closeSync(fd);
+    unlinkSync(lock);
+  }
+}
+
+// The creator and job are pinned in operator-owned files, never parameters of AI calls.
+export function jobRight(binding, job, operation) {
+  if (!binding || binding.job !== job) deny();
+  const { file } = binding,
+    p = policy(file);
+  const task = Object.hasOwn(p.jobs, job) && p.jobs[job];
+  if (!task?.enabled || !task.actions.includes(operation)) deny();
+  requireRight(file, task.creator, "jobs");
+  return requireRight(file, task.creator, operation);
+}
+export function jobFile(path, name, action) {
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  if (config.authority) jobRight(config.authority, name, action);
+}

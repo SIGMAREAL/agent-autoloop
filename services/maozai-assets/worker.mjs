@@ -1,3 +1,4 @@
+import { assetPermission } from "../../platforms/core/operations.mjs";
 import { issueShare, openShare } from "./share.mjs";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const reply = (body, status = 200) => Response.json(body, { status, headers });
@@ -13,7 +14,12 @@ async function handle(request, env) {
   const { pathname, searchParams: q } = new URL(request.url);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   if (pathname === "/v1/devices") {
-    if (request.method !== "PUT" || !token.startsWith("mb_") || hex(digest) !== env.BINDER_HASH) return unauthorized();
+    if (
+      !assetPermission(request.method, pathname, "binder") ||
+      !token.startsWith("mb_") ||
+      hex(digest) !== env.BINDER_HASH
+    )
+      return unauthorized();
     const { devices } = await request.json();
     if (
       !Array.isArray(devices) ||
@@ -38,7 +44,10 @@ async function handle(request, env) {
     if (grants?.expires > Date.now() && grants.devices.includes(id)) actor = "device:" + hex(digest).slice(0, 16);
   } else if (token.startsWith("ma_") && env.KEYS) actor = JSON.parse(env.KEYS)[hex(digest)];
   if (!actor) return unauthorized();
-  if (pathname === "/v1/shares") return actor === "bot" ? issueShare(request, env) : unauthorized();
+  if (pathname === "/v1/asset" && !["GET", "HEAD", "PUT"].includes(request.method))
+    return reply({ error: "method_not_allowed" }, 405);
+  if (!assetPermission(request.method, pathname, actor === "bot" ? "bot" : "key")) return unauthorized();
+  if (pathname === "/v1/shares") return issueShare(request, env);
   if (pathname === "/v1/status" && request.method === "GET") return reply({ configured: true });
   if (pathname === "/v1/assets" && request.method === "GET") {
     const page = await env.ASSETS.list({

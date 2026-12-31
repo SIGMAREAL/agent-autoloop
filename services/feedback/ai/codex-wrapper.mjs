@@ -29,6 +29,7 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.startup_timeout_sec": 30,
     "mcp_servers.feedback.tool_timeout_sec": config.assets?.history ? 780 : 180,
     "mcp_servers.feedback.enabled_tools": [
+      ...(config.access ? ["my_permissions", ...(config.access.direct ? ["assign_role"] : [])] : []),
       ...(config.assets?.history && config.sheetImport ? ["import_chat_sheet"] : []),
       "read_context",
       ...(config.assets ? ["read_request", "search_assets", "read_asset", "save_asset"] : []),
@@ -47,6 +48,7 @@ if (args[0] === "exec") {
       ...(drafting ? ["inspect_bug", "prepare_bug"] : granted(config, "issues") ? ["create_issue"] : []),
       "record_decision",
     ],
+    ...(config.access?.direct ? { "mcp_servers.feedback.tools.assign_role.approval_mode": "approve" } : {}),
     // Issue writes and optional local task planning have explicit operator authorization.
     ...(config.assets ? { "mcp_servers.feedback.tools.save_asset.approval_mode": "approve" } : {}),
     ...(config.assets ? { "mcp_servers.feedback.tools.search_assets.approval_mode": "approve" } : {}),

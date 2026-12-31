@@ -130,13 +130,23 @@ export class Relay {
       return this.store.receive({ ...m, chat_id: user, memberScope: owner ? undefined : this.memberScope });
     }
     if (m.chat_type !== "group" || !this.acceptsGroup(m)) return false;
-    // Retain an authenticated sender only while processing a device command. It never enters an AI envelope.
+    const tenant = this.memberTenant;
+    if (
+      tenant &&
+      ((event.app_id && event.app_id !== tenant.appId) ||
+        (event.tenant_key && event.tenant_key !== tenant.key) ||
+        (event.sender.tenant_key && event.sender.tenant_key !== tenant.key))
+    )
+      return false;
+    // Keep only a one-way actor key in the transport. Never reuse message-provided identity fields.
     if (this.io.setup?.command(m))
       return this.store.receive({ ...m, deviceSender: event.sender.sender_id?.open_id || null });
     const actor = event.sender.sender_id?.open_id;
+    const actorKey =
+      tenant && event.sender.tenant_key === tenant.key && /^ou_[\w-]+$/.test(actor || "") ? hash(actor) : undefined;
     if (this.dedicated.has(m.chat_id) && /^ou_[\w-]+$/.test(actor || ""))
-      return this.store.receive({ ...m, reporterKey: hash(JSON.stringify([hash(m.chat_id), actor])) });
-    return this.store.receive(m);
+      return this.store.receive({ ...m, actorKey, reporterKey: hash(JSON.stringify([hash(m.chat_id), actor])) });
+    return this.store.receive({ ...m, actorKey });
   }
   acceptsMember(user, scope) {
     return Boolean(
@@ -189,6 +199,7 @@ export class Relay {
           deliveryId: pending.id,
           source: {
             messageId: m.message_id,
+            ...(m.actorKey && m.chat_type === "group" ? { actorKey: m.actorKey } : {}),
             ...(this.dedicated.has(m.chat_id) && m.reporterKey
               ? { reporterKey: m.reporterKey, parentId: m.parent_id || null }
               : {}),

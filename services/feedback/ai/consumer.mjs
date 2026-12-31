@@ -1,3 +1,4 @@
+import { check } from "./authorization.mjs";
 import { dispatchOne } from "./intake.mjs";
 import { notifyOne } from "./notifications.mjs";
 export function consumer({ inbox, config }, { sendCard, renderView }) {
@@ -19,7 +20,12 @@ export function consumer({ inbox, config }, { sendCard, renderView }) {
           inbox.retryUnknownCards();
           inbox.retryRejectedCards();
         }
-        const result = await notifyOne(inbox, { repo: config.repo, sendCard, renderView });
+        const result = await notifyOne(inbox, {
+          repo: config.repo,
+          sendCard,
+          renderView,
+          guard: (source) => check(config, source, "notify"),
+        });
         if (result) {
           console.log(JSON.stringify(result));
           if (result.status !== "issue_card_sent") cardRetryAt = Date.now() + 30000;

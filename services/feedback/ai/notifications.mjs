@@ -3,13 +3,15 @@ import { issueCreatedView } from "@agent-autoloop/a2ui";
 import { driver } from "../../../platforms/core/policy.mjs";
 export async function notifyOne(
   inbox,
-  { repo, sendCard, getIssue = (number) => ghRequest("GET", `repos/${repo}/issues/${number}`), renderView },
+  { repo, guard, sendCard, getIssue = (number) => ghRequest("GET", `repos/${repo}/issues/${number}`), renderView },
 ) {
   if (!sendCard) return false;
   const row = inbox.nextCard();
   if (!row) return false;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("invalid_repository");
-  const conversationId = inbox.get(row.feedback_id).envelope.source.conversationId;
+  const source = inbox.get(row.feedback_id).envelope.source;
+  guard?.(source);
+  const conversationId = source.conversationId;
   let payload = row.payload;
   if (!payload) {
     const issue = await getIssue(row.issue);

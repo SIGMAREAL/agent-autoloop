@@ -1,3 +1,4 @@
+import { requestScope, accountTools } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { activationReply, attachView, onboardingView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -51,6 +52,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
     },
     async (args, extra) => {
       try {
+        requestScope(config, inbox, config.access ? readContext() : null, name, args);
         if (config.progress) {
           try {
             inbox.db.exec("CREATE TABLE IF NOT EXISTS feedback_activity(id TEXT PRIMARY KEY,tool TEXT)");
@@ -710,6 +712,7 @@ if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
     true,
   );
 }
+accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());
 process.once("SIGTERM", async () => {
   await server.close();
