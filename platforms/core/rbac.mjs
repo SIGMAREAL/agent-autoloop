@@ -75,6 +75,7 @@ export const tools = {
   query_production_data: "raw",
   my_permissions: "self",
   assign_role: "roles",
+  manage_access: "configuration",
   create_invitations: "invite",
   business_catalog: "business",
   business_operation: "business",
@@ -105,7 +106,9 @@ export function decide(p, r, operation) {
     (scope.only && scope.only !== r.actor) ||
     scope.exclude === r.actor ||
     !all.includes(operation) ||
-    !scope.allow.includes(operation)
+    !scope.allow.includes(operation) ||
+    scope.disabled?.includes(operation) ||
+    scope.denies?.[r.actor]?.includes(operation)
   )
     deny();
   const id = r.realm + ":" + r.actor,
@@ -173,21 +176,35 @@ export function requireRight(file, r, action) {
     deny();
   }
 }
-export function assign(file, r, target, role) {
-  requireRight(file, r, "roles");
+export function updatePolicy(file, r, action, mutate, publish) {
+  requireRight(file, r, action);
   const lock = file + ".lock",
     fd = openSync(lock, "wx", 0o600);
+  let staged = false;
   try {
-    const p = policy(file),
-      change = changeRole(p, r, target, role);
-    audit(file, r, "role_change", change);
-    writeFileSync(file + ".new", JSON.stringify(p, null, 2), { mode: 0o600, flag: "wx" });
+    const before = policy(file),
+      after = structuredClone(before);
+    decide(before, r, action);
+    const change = mutate(after);
+    writeFileSync(file + ".new", JSON.stringify(after, null, 2), { mode: 0o600, flag: "wx" });
+    staged = true;
+    audit(file, r, action + "_pending", change);
+    publish?.(before, after);
     renameSync(file + ".new", file);
+    staged = false;
+    audit(file, r, action === "roles" ? "role_change" : action + "_change", change);
     return change;
+  } catch (e) {
+    audit(file, r, action + "_failed", "denied_or_failed");
+    throw e;
   } finally {
     closeSync(fd);
     unlinkSync(lock);
+    if (staged) unlinkSync(file + ".new");
   }
+}
+export function assign(file, r, target, role, publish) {
+  return updatePolicy(file, r, "roles", (p) => changeRole(p, r, target, role), publish);
 }
 
 // The creator and job are pinned in operator-owned files, never parameters of AI calls.

@@ -32,6 +32,7 @@ if (args[0] === "exec") {
       ...(config.businessFile && config.access?.direct
         ? ["business_catalog", "business_operation", "create_invitations"]
         : []),
+      ...(config.access?.direct && config.access.directory ? ["manage_access"] : []),
       ...(config.access ? ["my_permissions", ...(config.access.direct ? ["assign_role"] : [])] : []),
       ...(config.assets?.history && config.sheetImport ? ["import_chat_sheet"] : []),
       "read_context",
@@ -56,6 +57,9 @@ if (args[0] === "exec") {
           "mcp_servers.feedback.tools.business_operation.approval_mode": "approve",
           "mcp_servers.feedback.tools.create_invitations.approval_mode": "approve",
         }
+      : {}),
+    ...(config.access?.direct && config.access.directory
+      ? { "mcp_servers.feedback.tools.manage_access.approval_mode": "approve" }
       : {}),
     ...(config.access?.direct ? { "mcp_servers.feedback.tools.assign_role.approval_mode": "approve" } : {}),
     // Issue writes and optional local task planning have explicit operator authorization.

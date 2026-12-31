@@ -1,3 +1,5 @@
+import { managementTool } from "./manage-access.mjs";
+import { decide, policy } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
 import { businessTools } from "./business.mjs";
 import { requestScope, accountTools } from "./authorization.mjs";
@@ -68,9 +70,9 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
           }
         }
         outcome = "denied";
-        requestScope(config, inbox, context, name, args);
+        const scoped = requestScope(config, inbox, context, name, args);
         outcome = "failed";
-        const value = await handler(args, extra);
+        const value = await handler(args, extra, scoped);
         if (!value?.isError) outcome = "ok";
         return value?.content
           ? value
@@ -608,7 +610,14 @@ if (config.operationsStats) {
           text: inbox.get(deliveryId).envelope.message.text,
           pairs,
         });
-        return attachView(config, { invitationCodes }, stats, dir);
+        return attachView(
+          config.access && policy(config.access.file).routes[config.access.route].disabled?.includes("pages")
+            ? { ...config, viewStore: undefined }
+            : config,
+          { invitationCodes },
+          stats,
+          dir,
+        );
       },
       false,
       false,
@@ -659,13 +668,24 @@ if (config.operationsStats) {
           }
         : {}),
     },
-    async (args, extra) => {
-      const dir = detailDestination(config, readContext, inbox);
+    async (args, extra, scoped) => {
+      const p = config.access ? policy(config.access.file) : null;
+      const allowed = (action) =>
+        scoped.every(({ actor }) => {
+          try {
+            decide(p, actor, action);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+      const dir = allowed("detail") ? detailDestination(config, readContext, inbox) : undefined;
+      const viewConfig = allowed("pages") ? config : { ...config, viewStore: undefined };
       if (args.onboardingView && !args.onboarding) throw Error("invalid_onboarding_view");
       if (args.onboarding && config.viewStore && config.onboardingKeyFile) {
         const { onboardingData, journeyReply } = await import("../../maozai-ops/onboarding.mjs");
         const page = await onboardingData(config, viewPlan(args, "", false), extra?.signal);
-        return attachView(config, args, journeyReply(page), dir);
+        return attachView(viewConfig, args, journeyReply(page), dir);
       }
       if (
         config.viewStore &&
@@ -676,10 +696,10 @@ if (config.operationsStats) {
         const { liveData } = await import("../../maozai-ops/data.mjs");
         const plan = viewPlan(args, config.operationsDetailChatId, true);
         const data = await liveData(config, { ...plan, blocks: ["MetricStrip", "Records"] }, extra?.signal);
-        return attachView(config, args, activationReply(dir, data), dir);
+        return attachView(viewConfig, args, activationReply(dir, data), dir);
       }
       if (args.invitationCodes !== undefined)
-        return attachView(config, args, await queryInvitations(dir, invitationConfig(), args, extra?.signal), dir);
+        return attachView(viewConfig, args, await queryInvitations(dir, invitationConfig(), args, extra?.signal), dir);
       if (["activeUsers", "interactingUsers"].includes(args.view?.metric)) args.includeActivity = true;
       const { details, ...stats } = await queryOperationsStats(
         config.operationsStats,
@@ -694,7 +714,7 @@ if (config.operationsStats) {
           if (!config.viewStore || e.message !== "operations_detail_range_too_large") throw e;
         }
       }
-      return attachView(config, args, stats, dir);
+      return attachView(viewConfig, args, stats, dir);
     },
     true,
   );
@@ -727,6 +747,7 @@ if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
   );
 }
 businessTools(register, z, config, inbox, (name) => requestScope(config, inbox, readContext(), name, {}));
+managementTool(register, z, config, inbox, () => requestScope(config, inbox, readContext(), "manage_access", {}));
 accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());
 process.once("SIGTERM", async () => {

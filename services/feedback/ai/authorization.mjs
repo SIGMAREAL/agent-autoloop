@@ -1,3 +1,4 @@
+import { publishActors } from "./service-actors.mjs";
 import { principal, requireRight, tools, assign, roles, decide, policy } from "../../../platforms/core/rbac.mjs";
 export function check(c, source, operation) {
   if (!c.access && !c.platform) return;
@@ -9,7 +10,14 @@ export function requestScope(c, inbox, context, name, args) {
   if (!c.access) {
     if (c.platform) throw Error("access_denied");
     if (
-      ["business_operation", "business_catalog", "create_invitations", "my_permissions", "assign_role"].includes(name)
+      [
+        "business_operation",
+        "business_catalog",
+        "create_invitations",
+        "my_permissions",
+        "assign_role",
+        "manage_access",
+      ].includes(name)
     )
       throw Error("access_denied");
     return [];
@@ -27,8 +35,14 @@ export function requestScope(c, inbox, context, name, args) {
   const ids = events.map((e) => JSON.parse(e.detail).deliveryId);
   if (args.deliveryId && !ids.includes(args.deliveryId)) throw Error("wrong_request");
   const actions = [tools[name]];
-  if (name === "get_operations_stats" && c.operationsDetailChatId) actions.push("detail");
-  if (name === "get_operations_stats" && (args.view || args.onboardingView)) actions.push("pages");
+  if (name === "bind_invitation_labels") actions.push("detail", "statistics");
+  if (
+    name === "get_operations_stats" &&
+    c.operationsDetailChatId &&
+    (args.invitationCodes || !policy(c.access.file).routes[c.access.route].disabled?.includes("detail"))
+  )
+    actions.push("detail");
+  if (name === "get_operations_stats" && (args.view || args.onboardingView || args.onboarding)) actions.push("pages");
   if (name === "save_history_assets" || name === "import_chat_sheet") actions.push("history");
   return events.map((event, n) => {
     const { source, message } = inbox.get(ids[n]).envelope;
@@ -76,7 +90,9 @@ export function accountTools(register, z, c, scope) {
         const events = scope();
         if (events.length !== 1 || events[0].message.text.trim() !== "授权 " + subject + " " + roles[role])
           throw Error("explicit_role_request_required");
-        return response(assign(c.access.file, events[0].actor, subject, role));
+        return response(
+          assign(c.access.file, events[0].actor, subject, role, (before, after) => publishActors(c, before, after)),
+        );
       },
       false,
     );
