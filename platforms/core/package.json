@@ -1,0 +1,16 @@
+{
+  "name": "@agent-autoloop/platform-core",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "files": [
+    "grants.mjs",
+    "grants.d.mts"
+  ],
+  "exports": {
+    ".": {
+      "types": "./grants.d.mts",
+      "default": "./grants.mjs"
+    }
+  }
+}

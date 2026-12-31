@@ -2,8 +2,9 @@
 
 | 服务 | 入口 | 运行边界 |
 | --- | --- | --- |
-| [飞书](feishu-feedback/README.md) | src/main.mjs、ai/main.mjs、ai/bug-worker.mjs | 企业群、私聊、运营、Bug 的授权和状态分别配置 |
-| [Slack](slack-feedback/README.md) | main.mjs | 固定工作区和频道，沿用独立的状态目录与回执 |
+| [反馈服务 · 飞书](feedback/README.md) | receiver.mjs、ai/main.mjs、ai/bug-worker.mjs | 企业群、私聊、运营、Bug 的授权和状态分别配置 |
+| [反馈服务 · Slack](../platforms/slack/README.md) | feedback/socket.mjs | 固定工作区和频道，沿用独立的状态目录与回执 |
+| [通知](../platforms/README.md) | notifications/index.mjs | 按后端投递记录逐条发出，企微待切换 |
 | [运营](maozai-ops/README.md) | edge.mjs、service.mjs | 原域名、飞书登录、原会话权限和实时查询 |
 | [素材](maozai-assets/README.md) | worker.mjs、cli.mjs | 私库、设备授权、限时分享和下载 |
 

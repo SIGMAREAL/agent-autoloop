@@ -1,0 +1,21 @@
+{
+  "name": "@agent-autoloop/slack-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agent-autoloop/platform-core": "file:../core",
+    "@slack/bolt": "5.2.0",
+    "@agent-autoloop/a2ui": "file:../../packages/a2ui"
+  },
+  "devDependencies": {
+    "@slack/cli-hooks": "2.0.0"
+  },
+  "main": "main.mjs"
+}

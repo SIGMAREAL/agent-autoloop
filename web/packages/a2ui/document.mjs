@@ -1,5 +1,5 @@
-import { resolveCard, value, destinationOf, getValue } from "../../../plugins/feishu-replies/resolve.mjs";
-import { feedbackForm, templateFor } from "../../../plugins/feishu-replies/design.mjs";
+import { resolveCard, value, destinationOf, getValue } from "../../../packages/a2ui/resolve.mjs";
+import { feedbackForm, templateFor } from "../../../packages/a2ui/design.mjs";
 
 export function resolveDocument({ surface, title }) {
   const form = templateFor(surface.createSurface.surfaceId).name === "Form" ? feedbackForm : undefined;

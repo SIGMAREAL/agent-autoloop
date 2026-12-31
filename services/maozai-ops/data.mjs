@@ -1,25 +1,13 @@
-import { pageSurface } from "../../plugins/feishu-replies/design.mjs";
+import { pageSurface } from "../../packages/a2ui/design.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
 import { z } from "zod";
-import { queryProductionData } from "../feishu-feedback/ai/production-data.mjs";
-import {
-  channelCode,
-  channelName,
-  local,
-  queryOperationsStats,
-  systemVersion,
-} from "../feishu-feedback/ai/new-user-drag.mjs";
-import { invitationQuery } from "../feishu-feedback/ai/invitation-stats.mjs";
-import {
-  activityMetrics,
-  invitationMetrics,
-  viewInput,
-  onboardingView,
-  origin,
-} from "../feishu-feedback/ai/view-link.mjs";
-import { schoolLabels } from "../feishu-feedback/ai/school-labels.mjs";
+import { queryProductionData } from "../feedback/ai/production-data.mjs";
+import { channelCode, channelName, local, queryOperationsStats, systemVersion } from "../feedback/ai/new-user-drag.mjs";
+import { invitationQuery } from "../feedback/ai/invitation-stats.mjs";
+import { activityMetrics, invitationMetrics, viewInput, onboardingView, origin } from "../feedback/ai/view-link.mjs";
+import { schoolLabels } from "../feedback/ai/school-labels.mjs";
 
 const dragFields = ["newUsers", "withDrag", "withoutDrag"];
 const validEdit = viewInput.extend({

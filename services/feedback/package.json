@@ -1,0 +1,10 @@
+{
+  "name": "@agent-autoloop/feedback",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node receiver.mjs",
+    "socket": "node socket.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

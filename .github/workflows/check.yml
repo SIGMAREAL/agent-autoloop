@@ -39,6 +39,7 @@ jobs:
         run: npm run lint
       - if: runner.os == 'Linux' && steps.scope.outputs.scope != 'docs'
         run: |
+          npm --prefix packages/a2ui ci --ignore-scripts
           npm run web:install
           npm run web:build
           npm run web:test

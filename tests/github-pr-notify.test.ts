@@ -236,7 +236,7 @@ test("notify accepts only its source and allowlist; payload text cannot change U
 
 test("new PR delivery uses the query's A2UI item and retains author avatar and update time", async () => {
   const { notices, renderCard } = await load("core");
-  const { pullRequestViews, renderA2ui } = await import("../plugins/feishu-replies/ui.mjs");
+  const { pullRequestViews, renderA2ui } = await import("../platforms/feishu/ui.mjs");
   const c = config("shared-ui");
   const detail = {
     repo,
@@ -347,7 +347,9 @@ test("standard installed adapter runs outside the engine checkout without interp
   const installed = join(scratch, "installed");
   cpSync(entry, installed, { recursive: true });
   assert.ok(
-    realpathSync(join(installed, "node_modules/@agent-autoloop/feishu-a2ui")).startsWith(realpathSync(installed) + sep),
+    realpathSync(join(installed, "node_modules/@agent-autoloop/feishu-adapter")).startsWith(
+      realpathSync(installed) + sep,
+    ),
     "the shared presentation package must travel inside the installed plugin",
   );
   const { default: copy } = await import(pathToFileURL(join(installed, "agent.ts")).href);

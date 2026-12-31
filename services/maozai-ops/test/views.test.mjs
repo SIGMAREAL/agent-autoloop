@@ -63,7 +63,7 @@ test("aggregate views never send the detail rows, and exclude users with later d
   assert.equal(activityData(payload, { ...p, detail: true, blocks: ["Records"] }).records.length, 0);
 });
 import { editPlan } from "../data.mjs";
-import { viewPlan } from "../../feishu-feedback/ai/view-link.mjs";
+import { viewPlan } from "../../feedback/ai/view-link.mjs";
 test("an unsupported grouping never changes the modeled metric to creators", () => {
   for (const metric of ["activeUsers", "registrations", "interactingUsers"]) {
     const v = viewPlan({ view: { metric, group: "system" } }, "oc_ops", true);

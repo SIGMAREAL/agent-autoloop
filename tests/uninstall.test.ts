@@ -39,8 +39,20 @@ function install() {
   const person = join(dir, `person-${++people}`);
   const hub = join(person, ".agent-autoloop");
   const app = join(hub, "app");
-  for (const part of ["bin", "cli", "host", "kernel", "plugins", "protocol", "skills", "worker", "package.json"]) {
-    cpSync(join(repo, part), join(app, part), { recursive: true });
+  for (const part of [
+    "bin",
+    "cli",
+    "host",
+    "kernel",
+    "plugins",
+    "platforms",
+    "packages",
+    "protocol",
+    "skills",
+    "worker",
+    "package.json",
+  ]) {
+    cpSync(join(repo, part), join(app, part), { recursive: true, filter: (src) => !src.endsWith("/node_modules") });
   }
   const standIns = join(person, "stand-ins");
   const called = join(person, "service-calls");

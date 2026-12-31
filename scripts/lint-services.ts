@@ -1,4 +1,5 @@
 // Run without installing any service dependencies. Test fixtures and historical plans may refer to examples.
+import { checkImports, checkAdapters } from "./lint-platforms.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +9,7 @@ const ignore = new Set(["node_modules", ".git", ".wrangler", "dist", "coverage",
 const deployment =
   /(?:^|\/)(?:package(?:-lock)?\.json|wrangler\.(?:toml|jsonc?)|Dockerfile(?:\..*)?|\.slack\/hooks\.json|(?:docker-)?compose\.ya?ml|Procfile|[^/]+\.(?:service|plist))$/;
 const production =
-  /^(?:package\.json$|\.github\/workflows\/|(?:web|services|plugins|kernel|host|protocol|worker|bin|cli|scripts)\/)/;
+  /^(?:package\.json$|\.github\/workflows\/|(?:web|services|platforms|packages|plugins|kernel|host|protocol|worker|bin|cli|scripts)\/)/;
 export function files(base: string, dir = "", found = new Map<string, string>()) {
   for (const item of readdirSync(join(base, dir), { withFileTypes: true })) {
     if (ignore.has(item.name)) continue;
@@ -30,7 +31,9 @@ export function lint(input: ReadonlyMap<string, string> = files(root)) {
   for (const [path, source] of input) {
     if (
       deployment.test(path) &&
-      !/^(?:services\/|(?:web|plugins)\/.*\bpackage(?:-lock)?\.json$|package(?:-lock)?\.json$)/.test(path)
+      !/^(?:platforms\/[^/]+\/\.slack\/hooks\.json$|services\/|(?:web|plugins|platforms|packages)\/.*\bpackage(?:-lock)?\.json$|package(?:-lock)?\.json$)/.test(
+        path,
+      )
     )
       errors.push(path + "：独立安装或部署的业务应放在 services/。");
     const service = /^services\/([^/]+)\//.exec(path)?.[1];
@@ -38,6 +41,7 @@ export function lint(input: ReadonlyMap<string, string> = files(root)) {
     if (path.startsWith("services/") && !service && /\.(?:[cm]?[jt]sx?|json|toml)$/.test(path))
       errors.push(path + "：服务实现应有独立子目录。");
     if (!production.test(path) || /(?:^|\/)(?:tests?|fixtures)\/|\.test\./.test(path)) continue;
+    checkImports(path, source, errors);
     if (/\bexamples(?:[\\/]+|["'\x60]\s*,\s*["'\x60])recipes\b/.test(source))
       errors.push(path + "：生产代码、构建和发布入口不能依赖示例目录。");
     if (path.startsWith("services/") && path.endsWith("/package.json")) {
@@ -50,6 +54,7 @@ export function lint(input: ReadonlyMap<string, string> = files(root)) {
   }
   for (const name of services)
     if (!input.has("services/" + name + "/package.json")) errors.push("services/" + name + "：服务缺少 package.json。");
+  checkAdapters(input, errors);
   return errors;
 }
 

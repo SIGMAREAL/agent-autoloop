@@ -1,12 +1,13 @@
+import { permissions, source } from "../../platforms/core/policy.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
-import { authorize, deny, deviceLogin, hash, members, token } from "./access.mjs";
+import { configure, sessionUser, authorize, deny, deviceLogin, hash, members, token } from "./access.mjs";
 import { openConfirmation } from "./confirmation.mjs";
 import { editPlan, liveData } from "./data.mjs";
-import { origin, loadPlan, savePlan } from "../feishu-feedback/ai/view-link.mjs";
+import { origin, loadPlan, savePlan } from "../feedback/ai/view-link.mjs";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 export function sessions(dir) {
@@ -18,7 +19,7 @@ export function sessions(dir) {
       const secret = token();
       db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(
         hash(secret),
-        JSON.stringify({ open_id: user.open_id, tenant_key: user.tenant_key }),
+        JSON.stringify(sessionUser(user)),
         Date.now() + 30 * 86400000,
       );
       return secret;
@@ -36,26 +37,11 @@ export function sessions(dir) {
     },
   };
 }
-export function configFrom(dir, pages = {}) {
-  const relay = read(join(dir, "enterprise.json"));
-  const ai = read(join(dir, "enterprise-ops-ai.json"));
-  const { appId, appSecret, chatIds, mentionGroups, memberDirect } = relay;
-  const chats = [...chatIds, ...mentionGroups.groups.map((g) => g.chatId)];
-  if (!chats.includes(ai.operationsDetailChatId) || !memberDirect.tenantKey) throw Error("invalid_enterprise");
-  const bugs = pages.confirmations ? read(pages.confirmations) : undefined;
-  const project = pages.notifications ? read(pages.notifications) : undefined;
-  const pageChats = [bugs?.bugGovernance.target, project?.chatId].filter(Boolean);
-  if (bugs && bugs.bugGovernance.tenantApp !== appId) throw Error("unexpected_form_tenant");
-  return {
-    bugs,
-    pageChats,
-    appId,
-    appSecret,
-    chats,
-    tenant: memberDirect.tenantKey,
-    detail: ai.operationsDetailChatId,
-    ai,
-  };
+export function configFrom(dir, pages) {
+  const c = configure(dir, pages, read);
+  const p = permissions(c.ai);
+  if (p.eventType !== source().eventType) deny();
+  return c;
 }
 export function service(c, store, { login = deviceLogin(c), member = members(c), query = liveData } = {}) {
   const auth = sessions(store);
@@ -90,8 +76,8 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     if (inFlight >= 6) deny(429);
     inFlight++;
     try {
-      await authorize(user, plan, policy, member);
-      if (confirmation) return openConfirmation(c.bugs, plan, user.open_id, op, edits);
+      const actor = await authorize(user, plan, policy, member);
+      if (confirmation) return openConfirmation(c.bugs, plan, actor, op, edits);
       if (document) {
         if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);
         return { status: 200, data: { title: plan.title, surface: plan.surface, document: true } };

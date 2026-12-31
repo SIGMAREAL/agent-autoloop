@@ -1,0 +1,137 @@
+import { parse } from "@babel/parser";
+import { posix } from "node:path";
+import { isBuiltin } from "node:module";
+
+const shared =
+  /^(?:@agent-autoloop\/(?:a2ui|platform-core)|@modelcontextprotocol\/sdk|@a2ui\/web_core|esbuild|zod|ws)(?:\/|$)/;
+export function checkImports(path: string, source: string, errors: string[]) {
+  const [layer, owner] = path.split("/");
+  if (!["services", "packages", "platforms", "web", "plugins"].includes(layer)) return;
+  if (layer === "web" && !/\.[cm]?[jt]sx?$/.test(path)) return;
+  const fail = (s: string) => errors.push(path + "：依赖超出分层边界 " + s);
+  function check(s: string) {
+    if (isBuiltin(s)) return;
+    if (layer === "plugins") {
+      if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
+      return;
+    }
+    if (layer === "web") {
+      if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
+      if (s.includes("platforms/") || (s.startsWith("@agent-autoloop/") && !shared.test(s))) fail(s);
+      return;
+    }
+    if (!s.startsWith(".")) {
+      if (
+        !shared.test(s) &&
+        (layer !== "platforms" || owner === "core" || s.startsWith("@agent-autoloop/") || /^[#\/]|:/.test(s))
+      )
+        fail(s);
+      return;
+    }
+    const [target, name] = posix
+      .normalize(posix.join(posix.dirname(path), s.replaceAll("\\", "/").split(/[?#]/)[0]))
+      .split("/");
+    if (
+      layer === "services" &&
+      (target === "services" ||
+        (target === "web" && name === "apps") ||
+        (target === "worker" && name === "contract.ts"))
+    )
+      return;
+    if (layer === "platforms" && target === "host" && ["channels.ts", "lines.ts", "command.ts"].includes(name)) return;
+    if (
+      target === "packages" ||
+      (target === layer && name === owner) ||
+      (target === "platforms" && name === "core" && layer !== "packages")
+    )
+      return;
+    fail(s);
+  }
+  if (path.endsWith("/package.json")) {
+    const pkg = JSON.parse(source);
+    for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"])
+      for (const [name, version] of Object.entries(pkg[group] ?? {})) {
+        check(name);
+        if (typeof version === "string" && version.startsWith("file:")) check(version.slice(5));
+      }
+    return;
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(path)) return;
+  const tree = parse(source, {
+    sourceType: "unambiguous",
+    plugins: ["typescript", "jsx"],
+    createImportExpressions: true,
+  });
+  function visit(n: any): void {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) {
+      n.forEach(visit);
+      return;
+    }
+    let arg;
+    if (["ImportDeclaration", "ExportAllDeclaration", "ExportNamedDeclaration"].includes(n.type)) arg = n.source;
+    if (n.type === "ImportExpression") arg = n.source;
+    if (
+      n.type === "CallExpression" &&
+      (n.callee.name === "require" ||
+        n.callee.property?.name === "require" ||
+        (n.callee.object?.name === "require" && n.callee.property?.name === "resolve"))
+    )
+      arg = n.arguments[0];
+    if (n.type === "NewExpression" && n.callee.name === "URL" && n.arguments[1]?.object?.type === "MetaProperty")
+      arg = n.arguments[0];
+    if (layer !== "platforms" && n.type === "StringLiteral" && n.value === "+messages-send") fail("平台发送命令");
+    if (layer === "services" || layer === "packages" || layer === "plugins" || layer === "web") {
+      if (
+        n.type === "ObjectExpression" &&
+        n.properties.some((p: any) => (p.key?.name ?? p.key?.value) === "schema" && p.value?.value === "2.0") &&
+        n.properties.some((p: any) => (p.key?.name ?? p.key?.value) === "body")
+      )
+        fail("平台卡片");
+
+      if (
+        n.type === "ObjectProperty" &&
+        ["msgtype", "template_card", "open_id", "chat_id", "tenant_key", "receive_id_type", "channel_id"].includes(
+          n.key.name ?? n.key.value,
+        )
+      )
+        fail("原生消息字段");
+      if (
+        ["StringLiteral", "TemplateElement"].includes(n.type) &&
+        /(?:\/open-apis\/|slack\.com\/api\/|qyapi\.weixin\.qq\.com\/)/i.test(n.value.cooked ?? n.value)
+      )
+        fail("平台接口");
+    }
+    if (arg) {
+      if (arg.type === "StringLiteral") check(arg.value);
+      else if (arg.type === "TemplateLiteral" && !arg.expressions.length) check(arg.quasis[0].value.cooked);
+      else if (
+        layer !== "plugins" &&
+        path !== "platforms/core/policy.mjs" &&
+        !(
+          path === "services/feedback/ai/diagnostics/visual.mjs" &&
+          source.slice(arg.start, arg.end).includes('"scripts/testing/interactions/visual-contracts.mjs"')
+        )
+      )
+        fail("动态模块");
+    }
+    for (const [key, v] of Object.entries(n)) if (!["loc", "extra", "comments", "tokens"].includes(key)) visit(v);
+  }
+  visit(tree.program);
+}
+export function checkAdapters(input: ReadonlyMap<string, string>, errors: string[]) {
+  const names = new Set(
+    [...input.keys()].map((p) => /^platforms\/([^/]+)\//.exec(p)?.[1]).filter((n) => n && n !== "core"),
+  );
+  for (const id of names) {
+    const base = "platforms/" + id + "/";
+    const manifest = JSON.parse(input.get(base + "platform.json") || "{}");
+    if (
+      manifest.id !== id ||
+      !Array.isArray(manifest.capabilities) ||
+      !manifest.capabilities.includes("send") ||
+      !input.has(base + "ports.mjs")
+    )
+      errors.push(base + "platform.json：平台须提供能力清单和 ports.mjs。");
+  }
+}

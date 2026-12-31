@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
 import { deny } from "./access.mjs";
-import { confirmationView, BugConfirmations, isReporter } from "../feishu-feedback/ai/bug-confirm.mjs";
+import { confirmationView, BugConfirmations, isReporter } from "../feedback/ai/bug-confirm.mjs";
 const submission = z
   .object({
     choice: z.enum(["confirm", "cancel"]),

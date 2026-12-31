@@ -7,16 +7,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { hash } from "../access.mjs";
 import { service } from "../service.mjs";
-import { digest } from "../../feishu-feedback/ai/governance.mjs";
-import { BugConfirmations, confirmationCard } from "../../feishu-feedback/ai/bug-confirm.mjs";
-import {
-  messageView,
-  issueCreatedView,
-  renderA2ui,
-  resourceView,
-  reportView,
-} from "../../../plugins/feishu-replies/ui.mjs";
-import { templateFor } from "../../../plugins/feishu-replies/design.mjs";
+import { digest } from "../../feedback/ai/governance.mjs";
+import { BugConfirmations, confirmationCard } from "../../feedback/ai/bug-confirm.mjs";
+import { messageView, issueCreatedView, renderA2ui, resourceView, reportView } from "../../../platforms/feishu/ui.mjs";
+import { templateFor } from "../../../packages/a2ui/design.mjs";
 import { resolveDocument } from "../../../web/packages/a2ui/document.mjs";
 const idOf = (card) =>
   card.body.elements

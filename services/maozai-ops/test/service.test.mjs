@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
-import { viewPlan, savePlan } from "../../feishu-feedback/ai/view-link.mjs";
+import { viewPlan, savePlan } from "../../feedback/ai/view-link.mjs";
 import { service } from "../service.mjs";
 test("each authenticated load queries again, checks membership, and constrains saved plans", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "views-"));

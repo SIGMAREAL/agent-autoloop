@@ -1,0 +1,5 @@
+{
+  "id": "wecom",
+  "label": "企业微信",
+  "capabilities": ["send"]
+}

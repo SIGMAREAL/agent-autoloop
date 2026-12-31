@@ -2,7 +2,7 @@
 
 **Goal:** 群里提出问题后，Codex 把答案放进回复卡片发回原群；继续保留反馈建单和 PR 通知。
 
-**Architecture:** 复用现有群消息接收、Codex 会话和原生 `notice` FYI 回执。增加一个只发送的标准通道 `plugins/feishu-replies/channel.ts`，复用现有机器人配置。中台负责持久队列、送达和重试；AI 决定是否回答及是否建单。
+**Architecture:** 复用现有群消息接收、Codex 会话和原生 `notice` FYI 回执。增加一个只发送的标准通道 `platforms/feishu/channel.ts`，复用现有机器人配置。中台负责持久队列、送达和重试；AI 决定是否回答及是否建单。
 
 ## 本批约定
 

@@ -1,0 +1,8 @@
+{
+  "name": "@agent-autoloop/notifications",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test ../../tests/notifications.test.ts"
+  }
+}

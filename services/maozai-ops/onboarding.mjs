@@ -1,9 +1,9 @@
-import { pageSurface } from "../../plugins/feishu-replies/design.mjs";
+import { pageSurface } from "../../packages/a2ui/design.mjs";
 import { splitJourneys } from "./journey-flows.mjs";
-import { queryProductionData } from "../feishu-feedback/ai/production-data.mjs";
-import { origin, onboardingNames } from "../feishu-feedback/ai/view-link.mjs";
+import { queryProductionData } from "../feedback/ai/production-data.mjs";
+import { origin, onboardingNames } from "../feedback/ai/view-link.mjs";
 import { readFileSync } from "node:fs";
-import { local, statsWindow } from "../feishu-feedback/ai/new-user-drag.mjs";
+import { local, statsWindow } from "../feedback/ai/new-user-drag.mjs";
 
 // The only source of page visits is a visible commit. A controller transition may never paint.
 const labels = {
