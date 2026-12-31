@@ -13,13 +13,37 @@ export async function publish(row, send, save, snapshot = creationView(row)) {
   return ref;
 }
 
-async function drain(db, send) {
+// Leave intermediate revisions unacknowledged. At the deadline read the latest row,
+// so a delayed progress update can never overwrite a terminal state.
+async function nextCard(db, cooling) {
+  const waitingForDrag = [];
+  let next = Infinity;
+  const now = performance.now();
+  for (const [id, { until, dragged }] of cooling) {
+    if (until <= now) cooling.delete(id);
+    else {
+      next = Math.min(next, until);
+      if (!dragged) waitingForDrag.push(id);
+    }
+  }
+  const {
+    rows: [row],
+  } = await db.query(
+    `SELECT * FROM creation_push.cards
+     WHERE id <> ALL($1::uuid[]) OR status IS DISTINCT FROM delivered
+       OR (first_drag IS NOT NULL AND id = ANY($2::uuid[]))
+     ORDER BY delay,id LIMIT 1`,
+    [[...cooling.keys()], waitingForDrag],
+  );
+  if (row && Number(row.delay) <= 0) return { row };
+  const delay = Math.min(row ? Number(row.delay) : Infinity, next - performance.now());
+  return { delay: Number.isFinite(delay) ? Math.max(1, Math.ceil(delay)) : undefined };
+}
+
+async function drain(db, send, cooling) {
   for (;;) {
-    const {
-      rows: [row],
-    } = await db.query("SELECT * FROM creation_push.cards ORDER BY delay,id LIMIT 1");
-    if (!row) return;
-    if (Number(row.delay) > 0) return Number(row.delay);
+    const { row, delay } = await nextCard(db, cooling);
+    if (!row) return delay;
     const write = (sql, ...values) =>
       db.query("UPDATE creation_push.queue SET " + sql + " WHERE id=$1", [row.id, ...values]);
     if (!row.ref && row.expired) {
@@ -44,6 +68,9 @@ async function drain(db, send) {
       console.error("creation_delivery_retry");
       continue;
     }
+    if (snapshot.tone === "info")
+      cooling.set(row.id, { until: performance.now() + 10_000, dragged: Boolean(row.first_drag) });
+    else cooling.delete(row.id);
     // A concurrent change increments revision. Never acknowledge it with the previous response.
     await write(
       "acknowledged=$2,ref=$3,delivered=$4,attempted=null,rendered=$5",
@@ -59,6 +86,7 @@ async function drain(db, send) {
 export async function listen(db, pin, send) {
   const result = await db.query("SELECT pin,pg_try_advisory_lock(604724172) AS owner FROM creation_push.binding");
   if (result.rowCount !== 1 || result.rows[0].pin !== pin || !result.rows[0].owner) throw Error("invalid_owner");
+  const cooling = new Map();
   let busy = false,
     again = false,
     timer,
@@ -74,7 +102,7 @@ export async function listen(db, pin, send) {
     try {
       do {
         again = false;
-        const delay = await drain(db, send);
+        const delay = await drain(db, send, cooling);
         if (delay && !again && !closed) timer = setTimeout(wake, delay);
       } while (again && !closed);
     } catch (error) {
