@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { canonicalAvatarUrl } from "@agent-autoloop/feishu-a2ui/avatar-url";
 
 export type Config = {
+  viewStore?: string;
   enabled: boolean;
   privateBranches?: Record<string, string>;
   repositories: string[];
@@ -287,5 +288,5 @@ export async function renderCard(
   if (payload.schema !== SCHEMA) throw new Error("通道拒绝非 PR 通知");
   const pr = validatePR(c, payload);
   const { pullRequestNotice, renderA2ui } = await import("@agent-autoloop/feishu-a2ui");
-  return renderA2ui(pullRequestNotice(pr), options);
+  return renderA2ui(pullRequestNotice(pr), { ...options, page: { dir: c.viewStore, chat: c.chatId } });
 }

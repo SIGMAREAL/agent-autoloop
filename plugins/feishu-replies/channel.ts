@@ -37,6 +37,7 @@ export async function renderReply(
   form?: import("./ui.mjs").FormOptions,
   tone?: "info" | "muted" | "success",
   media?: import("./ui.mjs").MediaResolver,
+  page?: import("./ui.mjs").PageTarget,
 ) {
   if (card.rule !== rule || card.kind !== "notice" || !["open", "closed"].includes(card.state))
     throw new Error("reply_fyi_required");
@@ -50,6 +51,7 @@ export async function renderReply(
   return renderA2ui(view, {
     image,
     media,
+    page,
     form,
     update: true,
     tone: tone ?? (card.state === "open" ? "warning" : card.result ? "success" : "info"),
@@ -264,6 +266,7 @@ export default async function replies({ hub, options, signal, log }: Context) {
           undefined,
           undefined,
           media,
+          { dir: c.config.viewStore, ...(c.target[0] === "--user-id" ? { user: c.target[1] } : { chat: c.target[1] }) },
         );
         const key = "feedback-reply-" + card.id;
         let placeholder = null;

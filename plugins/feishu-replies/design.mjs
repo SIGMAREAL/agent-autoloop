@@ -146,3 +146,9 @@ export function pageSurface(origin, id, blocks, data) {
     Object.fromEntries(blocks.map((k) => [k, data[k]])),
   );
 }
+
+export const feedbackForm = {
+  name: "ops_bug",
+  fields: ["impact", "relation", "note"],
+  actions: ["ops_bug_confirm", "ops_bug_cancel"],
+};

@@ -162,3 +162,23 @@ test("the CLI sender fixes bot identity and recipient, passing card JSON through
   await assert.rejects(send({ conversationId: "f".repeat(64), payload: "{}", key: "x" }), /unauthorized_conversation/);
   assert.equal(calls.length, 1);
 });
+test("an issue in a second group has the same web audience as the delivered notification", async (t) => {
+  const inbox = fixture(t);
+  inbox.decide(id, "created", "A task", 301);
+  const dir = mkdtempSync(join(tmpdir(), "issue-page-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  let audience;
+  const sendCard = createCardSender(
+    { program: "lark", profile: "test", chatIds: ["oc_first", chat], viewStore: dir },
+    async (_, args, input) => {
+      const action = JSON.parse(input)
+        .body.elements.flatMap((e) => e.behaviors || [])
+        .find((a) => a.type === "open_url" && a.default_url.includes("/v/"));
+      const { loadPlan } = await import("../../../../../plugins/feishu-replies/pages.mjs");
+      audience = action && loadPlan(dir, action.default_url.split("/").pop()).scope;
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, identity: "bot", data: { message_id: "om_second" } }) };
+    },
+  );
+  await notifyOne(inbox, { repo: "example/repo", sendCard, getIssue: issue });
+  assert.equal(audience, chat);
+});

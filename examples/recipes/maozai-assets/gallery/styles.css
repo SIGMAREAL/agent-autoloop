@@ -26,9 +26,7 @@ i {
   color: var(--blue);
   padding: 9px 0;
 }
-.mast,
-.brand,
-.actions,
+
 .security,
 .heading,
 .toolbar,
@@ -40,18 +38,17 @@ i {
 .batch,
 .pager,
 .previewHeader,
-.previewFooter,
-.manual {
+.previewFooter {
   display: flex;
   align-items: center;
 }
 .mast {
-  background: var(--paper);
   position: sticky;
   top: 0;
   z-index: 15;
+}
+.bar {
   height: var(--header);
-  border-bottom: 1px solid var(--border);
   padding: 0 34px 0 24px;
   gap: 18px;
 }
@@ -65,24 +62,6 @@ i {
   font-size: 13px;
   color: var(--quiet);
 }
-.actions {
-  margin-left: auto;
-  gap: 10px;
-}
-.copy {
-  position: relative;
-}
-.manual {
-  position: absolute;
-  top: 45px;
-  right: 0;
-  background: var(--paper);
-  padding: 8px;
-  box-shadow: 0 2px 22px #0002;
-  border-radius: 10px;
-  width: 280px;
-  z-index: 20;
-}
 .workspace {
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
@@ -90,7 +69,7 @@ i {
 }
 aside {
   border-right: 1px solid var(--border);
-  background: #fafafb;
+  background: var(--color-kumo-canvas);
 }
 nav {
   position: sticky;
@@ -111,7 +90,7 @@ nav h2 {
   width: 100%;
   text-align: left;
   padding: 10px 12px;
-  color: #3c414a;
+  color: var(--ink);
   border-radius: 9px;
   margin-bottom: 3px;
 }
@@ -121,7 +100,7 @@ nav h2 {
 }
 .folder svg {
   flex-shrink: 0;
-  color: #7d8792;
+  color: var(--sub);
 }
 .folder small {
   margin-left: auto;
@@ -132,12 +111,12 @@ nav h2 {
   background: var(--color-kumo-tint);
 }
 .folder[aria-current] {
-  background: #e8f0ff;
-  color: #1252c0;
+  background: color-mix(in srgb, var(--brand) 10%, var(--paper));
+  color: var(--brand);
   font-weight: 590;
 }
 .folder[aria-current] :is(svg, small) {
-  color: #185ad4;
+  color: var(--brand);
 }
 .library {
   width: 100%;
@@ -271,7 +250,7 @@ nav h2 {
 }
 .thumbnail {
   width: 100%;
-  background: #f2f3f5;
+  background: var(--color-kumo-canvas);
   position: relative;
   display: grid;
   place-items: center;
@@ -304,14 +283,14 @@ nav h2 {
   object-fit: cover;
 }
 .thumbnail.file {
-  background: #f3f6fa;
+  background: var(--color-kumo-canvas);
 }
 .placeholder,
 .notSupported {
   display: grid;
   place-items: center;
   gap: var(--ui-gap, 8px);
-  color: #6f7d93;
+  color: var(--sub);
   font-size: 12px;
 }
 .notSupported,
@@ -412,7 +391,7 @@ nav h2 {
 }
 .list .asset:hover,
 .list .chosen {
-  background: #f7f9fe;
+  background: var(--color-kumo-canvas);
 }
 .list :is(.quick, .pick) {
   position: static;
@@ -534,7 +513,7 @@ nav h2 {
   body {
     --rail: 210px;
   }
-  .mast {
+  .bar {
     padding: 0 20px;
   }
   .library {
@@ -576,7 +555,7 @@ nav h2 {
     padding-left: 8px;
     border: none;
   }
-  .mast {
+  .bar {
     gap: 10px;
   }
 }
@@ -584,7 +563,7 @@ nav h2 {
   body {
     --header: 92px;
   }
-  .mast {
+  .bar {
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-rows: 36px 22px;
@@ -609,22 +588,8 @@ nav h2 {
   .tz {
     display: inline;
   }
-  .copyLabel {
-    display: none;
-  }
-  .copy > button {
-    padding: 0;
-    width: 35px;
-  }
-  .copy > button svg {
-    display: block;
-    margin: auto;
-  }
   .actions {
     gap: 6px;
-  }
-  .manual {
-    right: -95px;
   }
   .library {
     padding: 16px 15px 92px;
@@ -744,7 +709,7 @@ nav h2 {
 }
 
 @media (max-width: 360px) {
-  .mast {
+  .bar {
     padding-inline: 10px;
   }
   .brand {

@@ -1,3 +1,4 @@
+import { Header, Share } from "../../../../plugins/feishu-replies/frame.jsx";
 import React, { useState, useRef } from "react";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
@@ -10,9 +11,6 @@ import {
   CaretRightIcon,
   ArrowRightIcon,
   CheckIcon,
-  MoonIcon,
-  SunIcon,
-  LinkIcon,
   SignOutIcon,
   PathIcon,
   UsersIcon,
@@ -164,7 +162,7 @@ function Issues({ incidents }) {
   );
 }
 
-export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, range, days, busy, refresh, save }) {
+export function Journey({ data, initialTab, theme, logout, asOf, range, days, busy, refresh, save }) {
   const [tab, setTab] = useState(initialTab || "new");
   const { incidents, unassigned } = data;
   const selectedFlow = data.flows[tab] || data.flows.new;
@@ -172,7 +170,6 @@ export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, 
   const [focus, choose] = useState(""),
     [selected, pick] = useState(""),
     [mode, select] = useState("stopped"),
-    [note, setNote] = useState(""),
     [limit, more] = useState(6);
   const pathSection = useRef(null),
     detail = useRef(null);
@@ -215,21 +212,10 @@ export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, 
     pick("");
     choose("");
     go("stopped");
-    setNote("");
   };
   const period = { 1: "今天", 7: "近 7 天", 14: "近 14 天", 30: "近 30 天", 90: "近 90 天" };
   if (!days) period.fixed = "指定时段";
   else period[days] ??= "近 " + days + " 天";
-  const copy = async () => {
-    try {
-      const url = await save(tab);
-      await navigator.clipboard.writeText(url);
-      setNote("链接已复制");
-    } catch {
-      setNote("复制失败，请重试");
-    }
-    setTimeout(() => setNote(""), 3000);
-  };
   const kpis =
     tab === "issues"
       ? [
@@ -256,25 +242,13 @@ export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, 
 
   return (
     <div className="journey">
-      <header className="mast">
-        <div className="canvas bar">
-          {brand}
-          <span className="jr-crumb">
-            <CaretRightIcon size={14} />
-            新手引导
-          </span>
-          <div className="actions">
-            <Button variant="ghost" shape="square" aria-label="切换明暗主题" onClick={() => setDark(!dark)}>
-              {dark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
-            </Button>
-            <span className="split" />
-            <Button variant="ghost" onClick={logout}>
-              <SignOutIcon size={16} />
-              退出登录
-            </Button>
-          </div>
-        </div>
-      </header>
+      <Header theme={theme} name="运营" logout={logout}>
+        {" "}
+        <span className="jr-crumb">
+          <CaretRightIcon size={14} />
+          新手引导
+        </span>
+      </Header>
       <main className="canvas">
         <div className="spread intro">
           <div>
@@ -313,10 +287,7 @@ export function Journey({ data, initialTab, brand, dark, setDark, logout, asOf, 
                 refresh(v === "fixed" ? {} : { days: Number(v) });
               }}
             />
-            <Button variant="primary" disabled={busy} onClick={copy}>
-              {note === "链接已复制" ? <CheckIcon /> : <LinkIcon />}
-              {note || "复制固定链接"}
-            </Button>
+            <Share label="复制固定链接" busy={busy} getLink={() => save(tab)} />
           </div>
         </div>
         <div className="stack">

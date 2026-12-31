@@ -4,6 +4,8 @@ mkdirSync("dist", { recursive: true });
 await build({
   entryPoints: ["web/app.jsx"],
   bundle: true,
+  alias: { "@a2ui/web_core": "@a2ui/web_core", zod: "zod" },
+  nodePaths: [process.cwd() + "/node_modules"],
   format: "iife",
   target: "es2022",
   jsx: "automatic",
@@ -24,5 +26,5 @@ writeFileSync(
 );
 writeFileSync(
   "dist/index.html",
-  '<!doctype html><html lang="zh-CN" data-mode="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>猫在运营 · 实时分析</title><link rel="stylesheet" href="/app.css"><body><div id="app"></div><script src="/app.js"></script></body></html>',
+  '<!doctype html><html lang="zh-CN" data-mode="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>猫在助手</title><link rel="stylesheet" href="/app.css"><body><div id="app"></div><script src="/app.js"></script></body></html>',
 );

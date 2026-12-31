@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import { Journey } from "./journey.jsx";
 import { createRoot } from "react-dom/client";
-import { brandIcon } from "../../maozai-assets/gallery/brand.mjs";
+import { Header, Share, PageState, useTheme } from "../../../../plugins/feishu-replies/frame.jsx";
+import { resolveDocument } from "./document.mjs";
+import { Document } from "./document.jsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Table } from "@cloudflare/kumo/components/table";
@@ -20,19 +22,15 @@ import {
   GraduationCapIcon,
   UsersIcon,
   DownloadSimpleIcon,
-  BookmarkSimpleIcon,
   ChartBarIcon,
   ChartLineIcon,
   CodeIcon,
   XIcon,
-  CheckIcon,
   ArrowDownIcon,
   CaretRightIcon,
   CaretLeftIcon,
   MagnifyingGlassIcon,
   SlidersHorizontalIcon,
-  SunIcon,
-  MoonIcon,
   SparkleIcon,
   InfoIcon,
   ArrowUpRightIcon,
@@ -454,14 +452,14 @@ const invite = ["signups", "accounts", "uses", "at_creation", "unverified"],
   drag = ["newUsers", "withDrag", "withoutDrag"];
 const subset = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
 function App() {
+  const theme = useTheme(),
+    { dark } = theme;
   const [screen, show] = useState(null),
     [error, fail] = useState(null),
     [login, setLogin] = useState(null),
     [busy, setBusy] = useState(false),
-    [dark, setDark] = useState(false),
     [saved, setSaved] = useState(pick),
     [panel, setPanel] = useState(""),
-    [toast, notify] = useState(""),
     [spec, setSpec] = useState(false);
   const seq = useRef(0),
     last = useRef({}),
@@ -484,8 +482,10 @@ function App() {
     try {
       const data = await request("view", edits);
       if (seq.current !== n) return;
-      const blocks = await resolve(data.surface);
+      const blocks = data.document ? await resolveDocument(data) : await resolve(data.surface);
       if (seq.current !== n) return;
+      installDesign(data.surface.createSurface.surfaceId);
+      document.title = data.document ? "猫在助手 · 会话详情" : "猫在运营 · 实时分析";
       last.current = edits;
       fail(null);
       setLogin(null);
@@ -502,7 +502,8 @@ function App() {
     const tick = () => {
       if (!document.hidden && screenReady()) load();
     };
-    const screenReady = () => document.querySelector("main.canvas") && !document.querySelector(".loading");
+    const screenReady = () =>
+      document.querySelector("main.canvas:not(.document)") && !document.querySelector(".loading");
     const iv = setInterval(tick, 120000);
     const hide = () => {
       if (document.hidden) return;
@@ -524,15 +525,6 @@ function App() {
       scroll.current = false;
     }
   }, [screen]);
-  useEffect(() => {
-    document.documentElement.dataset.mode = dark ? "dark" : "light";
-  }, [dark]);
-  useEffect(() => {
-    if (toast) {
-      const t = setTimeout(() => notify(""), 3000);
-      return () => clearTimeout(t);
-    }
-  }, [toast]);
   async function begin() {
     setBusy(true);
     try {
@@ -569,12 +561,6 @@ function App() {
       setBusy(false);
     }
   }
-  const brand = (
-    <div className="brand">
-      <img src={brandIcon} width="31" height="31" alt="" />
-      猫在运营
-    </div>
-  );
   if (!screen) {
     const sign = [401, 403, 410].includes(error);
     const info = {
@@ -589,54 +575,77 @@ function App() {
       413: "返回明细过多，请缩短查询范围。",
     };
     return (
-      <div className="login-wrap">
-        <LayerCard className="login">
-          {brand}
-          <div>
-            <h1>
-              {!error
-                ? "正在读取最新数据"
-                : login
-                  ? "请在飞书确认登录"
-                  : error === 403
-                    ? "没有查看权限"
-                    : sign
-                      ? "登录后查看"
-                      : error === 404
-                        ? "未找到视图"
-                        : "暂时无法加载"}
-            </h1>
-            <p>
-              {login
-                ? "仅授权你本人发起的登录。请核对以下验证码，确认后回到此页。"
-                : info[error] || (error ? "数据源暂不可用，请稍后刷新。" : "正在核验飞书身份和访问权限。")}
-            </p>
-          </div>
-          {login ? (
-            <>
-              <div className="pollCode">{login.code}</div>
-              <a href={login.url} target="_blank" rel="noopener noreferrer">
-                前往飞书验证 ↗
-              </a>
-              <p className="copy">正在等待确认 · 请保留本页面</p>
-            </>
-          ) : sign ? (
-            <Button variant="primary" disabled={busy} onClick={begin}>
-              {error === 403 ? "切换飞书账号" : "使用飞书登录"}
-            </Button>
-          ) : error ? (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => (error >= 460 && error <= 461 ? logout() : load({}))}
-            >
-              {error === 460 || error === 461 ? "重新退出" : "重新加载原视图"}
-            </Button>
-          ) : null}
-        </LayerCard>
-      </div>
+      <PageState
+        name="助手"
+        title={
+          !error
+            ? "正在读取最新数据"
+            : login
+              ? "请在飞书确认登录"
+              : error === 403
+                ? "没有查看权限"
+                : sign
+                  ? "登录后查看"
+                  : error === 404
+                    ? "未找到视图"
+                    : "暂时无法加载"
+        }
+        description={
+          login
+            ? "仅授权你本人发起的登录。请核对以下验证码，确认后回到此页。"
+            : info[error] || (error ? "数据源暂不可用，请稍后刷新。" : "正在核验飞书身份和访问权限。")
+        }
+      >
+        {login ? (
+          <>
+            <div className="pollCode">{login.code}</div>
+            <a href={login.url} target="_blank" rel="noopener noreferrer">
+              前往飞书验证 ↗
+            </a>
+            <p className="copy">正在等待确认 · 请保留本页面</p>
+          </>
+        ) : sign ? (
+          <Button variant="primary" disabled={busy} onClick={begin}>
+            {error === 403 ? "切换飞书账号" : "使用飞书登录"}
+          </Button>
+        ) : error ? (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => (error >= 460 && error <= 461 ? logout() : load({}))}
+          >
+            {error === 460 || error === 461 ? "重新退出" : "重新加载原视图"}
+          </Button>
+        ) : null}
+      </PageState>
     );
   }
+  if (screen.document)
+    return (
+      <Document
+        key={screen.title}
+        screen={screen}
+        theme={theme}
+        logout={logout}
+        busy={busy}
+        submit={async (edits) => {
+          const n = ++seq.current;
+          setBusy(true);
+          try {
+            await request("answer", edits);
+            if (n === seq.current) await load();
+          } catch (e) {
+            if (n === seq.current) {
+              if (e.status === 409) await load();
+              else if ([401, 403].includes(e.status)) problem(e);
+              else throw e;
+            }
+          } finally {
+            if (n === seq.current) setBusy(false);
+          }
+        }}
+      />
+    );
   const { layout: s, blocks: b, asOf, range } = screen;
   if (b.Journey && !b.Journey.flows) return <main className="canvas jr-empty">引导看板正在更新，请稍后刷新。</main>;
   if (b.Journey)
@@ -644,7 +653,7 @@ function App() {
       <Journey
         data={b.Journey}
         initialTab={s.onboardingView}
-        {...{ brand, dark, setDark, logout, asOf, range, busy }}
+        {...{ theme, logout, asOf, range, busy }}
         days={s.period.days}
         refresh={load}
         save={async (onboardingView) => {
@@ -725,12 +734,7 @@ function App() {
           30,
         ),
       );
-      try {
-        await navigator.clipboard.writeText(url);
-        notify("已保存并复制固定链接");
-      } catch {
-        setPanel("saved");
-      }
+      return url;
     } catch (e) {
       problem(e);
     }
@@ -769,30 +773,27 @@ function App() {
   return (
     <>
       {busy && <div role="progressbar" className="loading" />}
-      <header className="mast">
-        <div className="canvas bar">
-          {brand}
-          <nav>
-            <Tabs
-              tabs={school ? tabs : tabs.slice(1)}
-              variant="underline"
-              value={active}
-              onValueChange={tab}
-              aria-label="切换分析维度"
-            />
-          </nav>
-          <div className="actions">
-            <Button variant="ghost" id="bookmarks" onClick={() => setPanel("saved")}>
-              <BookmarksSimpleIcon size={17} />
-              我的视图{saved.length > 0 && <Badge variant="secondary">{saved.length}</Badge>}
-            </Button>
-            <span className="split" />
-            <Button aria-label="切换明暗主题" variant="ghost" shape="square" onClick={() => setDark(!dark)}>
-              {dark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
-            </Button>
-          </div>
-        </div>
-      </header>
+      <Header
+        theme={theme}
+        name="运营"
+        logout={logout}
+        actions={
+          <Button variant="ghost" id="bookmarks" onClick={() => setPanel("saved")}>
+            <BookmarksSimpleIcon size={17} />
+            我的视图{saved.length > 0 && <Badge variant="secondary">{saved.length}</Badge>}
+          </Button>
+        }
+      >
+        <nav>
+          <Tabs
+            tabs={school ? tabs : tabs.slice(1)}
+            variant="underline"
+            value={active}
+            onValueChange={tab}
+            aria-label="切换分析维度"
+          />
+        </nav>
+      </Header>
       <main className="canvas">
         <div className="spread intro">
           <div>
@@ -833,10 +834,7 @@ function App() {
               <SlidersHorizontalIcon size={16} />
               调整视图
             </Button>
-            <Button id="save" variant="primary" disabled={busy} onClick={save}>
-              <BookmarkSimpleIcon size={16} />
-              保存视图
-            </Button>
+            <Share label="保存视图" success="已保存并复制" id="save" busy={busy} getLink={save} />
           </div>
         </div>
         {filtered.length > 0 && (
@@ -916,9 +914,6 @@ function App() {
             <Button variant="ghost" size="sm" onClick={() => setPanel("spec")}>
               <CodeIcon size={15} />
               查看 A2UI 配置
-            </Button>
-            <Button variant="ghost" size="sm" onClick={logout}>
-              退出
             </Button>
           </div>
         </footer>
@@ -1016,12 +1011,6 @@ function App() {
           </pre>
         </div>
       </Panel>
-      {toast && (
-        <div className="notice" role="status">
-          <CheckIcon size={17} />
-          {toast}
-        </div>
-      )}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { brandIcon } from "./gallery/brand.mjs";
+import { brandIcon } from "../../../plugins/feishu-replies/brand.mjs";
 import { mediaType } from "./gallery/media.mjs";
 // Only a hashed, expiring snapshot is stored. The link cannot list other objects or select arbitrary paths.
 const headers = {
@@ -52,7 +52,7 @@ const esc = (s) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-function page(items, expires, base) {
+function page(items, expires, base, state = 200) {
   const deadline = new Date(expires + 28800000).toISOString().slice(0, 16).replace("T", " ");
   // The same escaped links form the no-JS download list and the gallery's data source.
   const links = items
@@ -64,7 +64,7 @@ function page(items, expires, base) {
   <link rel="icon" href="${brandIcon}" type="image/svg+xml">
   <link rel="stylesheet" href="/gallery.css"><script type="module" src="/gallery.js"></script>
   </head><body><div id="root"><main class="fallback" data-expires="${expires}">
-  <h1>猫在素材库 · ${items.length} 项</h1><p>有效至北京时间 ${deadline}</p>
+  <h1>猫在素材库</h1><p data-state="${state}">${state === 200 ? "有效至北京时间 " + deadline : state === 410 ? "分享已过期" : "此分享不可用"}</p>
   <ul>${links}</ul></main></div></body></html>`;
 }
 
@@ -83,13 +83,14 @@ export async function openShare(request, env) {
   if (!match) return fail(404);
   if (!["GET", "HEAD"].includes(request.method)) return fail(405);
   const snapshot = await (await env.ACCESS.get(await key(match[1])))?.json();
-  if (!snapshot) return fail(404);
-  if (!(snapshot.expires > Date.now())) return fail(410);
+  const state = !snapshot ? 404 : snapshot.expires > Date.now() ? 200 : 410;
+  if (state !== 200 && match[2] !== undefined) return fail(state);
   const head = request.method === "HEAD";
   if (match[2] === undefined)
-    return new Response(head ? null : page(snapshot.items, snapshot.expires, path), {
-      headers: { ...headers, "content-type": "text/html;charset=utf-8" },
-    });
+    return new Response(
+      head ? null : state === 200 ? page(snapshot.items, snapshot.expires, path) : page([], 0, path, state),
+      { status: state, headers: { ...headers, "content-type": "text/html;charset=utf-8" } },
+    );
   const item = snapshot.items[Number(match[2])];
   if (!item) return fail(404);
   const mode = searchParams.get("preview");

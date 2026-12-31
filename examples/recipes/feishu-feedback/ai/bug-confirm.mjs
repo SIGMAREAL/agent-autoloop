@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { cardLayout } from "../../../../plugins/feishu-replies/design.mjs";
+import { cardLayout, feedbackForm as form } from "../../../../plugins/feishu-replies/design.mjs";
 import { saveView } from "../../../../plugins/feishu-replies/ui.mjs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -223,8 +223,7 @@ export class BugConfirmations {
   }
   answer(ref, actor, choice, info = {}) {
     const r = this.db.prepare("SELECT * FROM bug_drafts WHERE ref=? AND outcome IS NULL").get(ref);
-    if (!r || !/^ou_[\w-]+$/.test(actor) || digest([this.cfg.allowedConversations[0], actor]) !== r.reporter)
-      return false;
+    if (!r || !isReporter(this.cfg, r, actor)) return false;
     if (!["confirm", "cancel"].includes(choice) || Date.now() - r.created > 86400000) return false;
     const note = info.note?.trim();
     if (note && !safe.safeParse(note).success) return false;
@@ -240,12 +239,9 @@ export class BugConfirmations {
     );
   }
 }
-const form = {
-  name: "ops_bug",
-  fields: ["impact", "relation", "note"],
-  actions: ["ops_bug_confirm", "ops_bug_cancel"],
-};
-
+export function isReporter(config, row, actor) {
+  return /^ou_[\w-]+$/.test(actor) && digest([config.allowedConversations[0], actor]) === row.reporter;
+}
 export function confirmationView(d, result) {
   const device = d.device;
   const canceled = result?.choice === "cancel" || result?.choice === "expired";
@@ -398,7 +394,7 @@ export function confirmationView(d, result) {
   return view();
 }
 
-export async function confirmationCard(d, result, dir) {
+export async function confirmationCard(d, result, dir, page) {
   const view = confirmationView(d, result);
   return renderReply(
     { kind: "notice", rule: "intake", state: "open", text: saveView(dir, view), title: view.title },
@@ -407,6 +403,8 @@ export async function confirmationCard(d, result, dir) {
     undefined,
     form,
     result?.choice === "cancel" || result?.choice === "expired" ? "muted" : result ? "success" : "info",
+    undefined,
+    page,
   );
 }
 
@@ -426,7 +424,11 @@ export function confirmationConsumer(inbox, c, file) {
     if (!r.ref || r.outcome) {
       await checkTarget(c);
       const ref = await reply.publish(
-        await confirmationCard(d, r.outcome && JSON.parse(r.outcome), inbox.dir),
+        await confirmationCard(d, r.outcome && JSON.parse(r.outcome), inbox.dir, {
+          dir: c.viewStore,
+          chat: g.target,
+          draft: r.id,
+        }),
         r.ref,
         "opsbug-" + r.id.slice(0, 36),
       );

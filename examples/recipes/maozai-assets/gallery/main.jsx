@@ -2,7 +2,7 @@ import * as core from "@a2ui/web_core/v1_0";
 import { z } from "zod-v3";
 import { pageSurface } from "../../../../plugins/feishu-replies/design.mjs";
 import { installDesign, pageResolver } from "../../../../plugins/feishu-replies/web.mjs";
-import { brandIcon } from "./brand.mjs";
+import { Header, Share, PageState, useTheme } from "../../../../plugins/feishu-replies/frame.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -13,12 +13,10 @@ import { Tabs } from "@cloudflare/kumo/components/tabs";
 import { Select } from "@cloudflare/kumo/components/select";
 import {
   ClockIcon,
-  CheckIcon,
   DownloadSimpleIcon,
   FolderSimpleIcon,
   FolderOpenIcon,
   ImagesSquareIcon,
-  LinkIcon,
   ListIcon,
   MagnifyingGlassIcon,
   SquaresFourIcon,
@@ -37,6 +35,7 @@ installDesign("assets");
 const files = Array.from(root.querySelectorAll("a[data-size]"), (link) =>
   describe(link.textContent, Number(link.dataset.size), link.pathname),
 );
+const missing = root.querySelector("[data-state]")?.dataset.state === "404";
 const expires = Number(root.querySelector("[data-expires]").dataset.expires);
 const spec = pageSurface(location.origin, "assets", ["Library"], { Library: { files, expires } });
 const resolve = pageResolver(core, z, location.origin, "assets");
@@ -57,52 +56,8 @@ function libraryProps({ files, expires }) {
 }
 const types = { all: "全部", image: "图片", video: "视频", file: "文件" };
 
-function Brand() {
-  return (
-    <div className="brand">
-      <img width="35" height="35" alt="" src={brandIcon} />
-      猫在素材库
-    </div>
-  );
-}
-
-function CopyLink() {
-  const [copied, setCopied] = useState(false);
-  const [manual, setManual] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(location.origin + location.pathname);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2400);
-    } catch {
-      setManual(true);
-    }
-  }
-  return (
-    <div className="copy">
-      <Button variant="outline" aria-label="复制分享链接" onClick={copy}>
-        {copied ? <CheckIcon size={16} /> : <LinkIcon size={16} />}
-        <span className="copyLabel">{copied ? "已复制" : "复制链接"}</span>
-      </Button>
-      {manual && (
-        <div className="manual">
-          <Input
-            readOnly
-            aria-label="长按复制链接"
-            onFocus={(e) => e.target.select()}
-            autoFocus
-            value={location.origin + location.pathname}
-          />
-          <Button variant="ghost" aria-label="关闭" shape="square" onClick={() => setManual(false)}>
-            <XIcon />
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function Library({ files, expires, until, folders }) {
+  const theme = useTheme();
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("all");
@@ -112,7 +67,7 @@ function Library({ files, expires, until, folders }) {
   const [opened, open] = useState(null);
   const [job, setJob] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [expired, setExpired] = useState(false);
+  const [expired, setExpired] = useState(() => expires <= Date.now());
   const input = useRef(null);
   const abort = useRef(null);
   useEffect(() => {
@@ -138,11 +93,11 @@ function Library({ files, expires, until, folders }) {
 
   if (expired)
     return (
-      <div className="nothing">
-        <ClockIcon size={40} />
-        <h2>分享已过期</h2>
-        <p>请在飞书中向猫在助手重新获取链接。</p>
-      </div>
+      <PageState
+        name="素材库"
+        title={missing ? "未找到分享" : "分享已过期"}
+        description="请在飞书中向猫在助手重新获取链接。"
+      />
     );
   const scope = browse(files, folder, search, "all", order);
   const visible = scope.filter((f) => kind === "all" || f.kind === kind);
@@ -195,8 +150,25 @@ function Library({ files, expires, until, folders }) {
   );
   return (
     <>
-      <header className="mast">
-        <Brand />
+      <Header
+        theme={theme}
+        name="素材库"
+        actions={
+          <>
+            {" "}
+            <Share />
+            <Button
+              variant="primary"
+              icon={DownloadSimpleIcon}
+              disabled={!!job || (!visible.length && !selected.length)}
+              onClick={() => save(selection.size ? selected : visible)}
+            >
+              {selection.size ? "下载选中" : filtered ? "下载当前" : "下载全部"}
+            </Button>
+          </>
+        }
+      >
+        {" "}
         <div className="security">
           <Badge variant="outline">
             <LockSimpleIcon size={13} />
@@ -204,18 +176,7 @@ function Library({ files, expires, until, folders }) {
           </Badge>
           {deadline}
         </div>
-        <div className="actions">
-          <CopyLink />
-          <Button
-            variant="primary"
-            icon={DownloadSimpleIcon}
-            disabled={!!job || (!visible.length && !selected.length)}
-            onClick={() => save(selection.size ? selected : visible)}
-          >
-            {selection.size ? "下载选中" : filtered ? "下载当前" : "下载全部"}
-          </Button>
-        </div>
-      </header>
+      </Header>
       <div className="workspace">
         <aside>
           <nav aria-label="素材分类">

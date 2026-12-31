@@ -34,3 +34,90 @@ button:focus-visible,
   white-space: nowrap;
   gap: var(--ui-gap, 8px);
 }
+.page-state {
+  min-height: 92svh;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.page-status {
+  padding: 28px;
+  max-width: 420px;
+  width: 100%;
+  display: grid;
+  gap: 20px;
+}
+.page-status h1 {
+  font-size: 21px;
+  margin-bottom: 6px;
+}
+.page-status p {
+  color: var(--sub);
+  line-height: 1.8;
+}
+.page-status a {
+  color: var(--brand);
+  font-weight: 550;
+}
+
+.mast {
+  background: var(--sheet);
+  border-bottom: 1px solid var(--edge);
+}
+.brand,
+.bar,
+.bar .actions,
+.page-manual {
+  display: flex;
+  align-items: center;
+}
+.bar {
+  height: 64px;
+  gap: 38px;
+}
+.bar .actions {
+  margin-left: auto;
+  gap: var(--ui-gap);
+}
+.page-share {
+  position: relative;
+}
+.page-manual {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  background: var(--sheet);
+  gap: 4px;
+  padding: 8px;
+  box-shadow: 0 2px 22px #0002;
+  border-radius: 10px;
+  width: min(280px, 84vw);
+  z-index: 20;
+}
+.page-manual input {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .bar .actions {
+    gap: 4px;
+  }
+  .bar .page-share [aria-live] {
+    display: none;
+  }
+  .bar .page-share button {
+    padding-inline: 0;
+    width: 32px;
+    gap: 0;
+    justify-content: center;
+  }
+
+  .bar .page-share button svg {
+    margin: auto;
+  }
+  .page-manual {
+    position: fixed;
+    top: 60px;
+    right: 5%;
+    width: 90%;
+  }
+}

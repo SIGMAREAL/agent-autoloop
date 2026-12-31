@@ -1,121 +1,31 @@
 export { mediaType, previewLimit } from "./media-types.mjs";
-import { Catalog, DynamicValueSchema } from "@a2ui/web_core/v1_0";
-import { z } from "zod";
-import { templateFor, tones, gap, cardModules, cardCatalogId, moduleDefinitions } from "./design.mjs";
 import { renderBlock } from "./blocks.mjs";
 export { compose, metrics, unit } from "./design.mjs";
 import { imageKey } from "./upload.mjs";
 export { reportSections, messageView, resourceView, reportView, withReportLink } from "./design.mjs";
-import { MessageProcessor, NodeResolver, ResolvedBinding, getValue } from "@a2ui/web_core";
-import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
+import { ResolvedBinding, getValue } from "@a2ui/web_core";
 import { isAvatarUrl } from "./avatar-url.mjs";
 import { renderReportText } from "./tables.mjs";
 export { pullRequestViews } from "./pr-view.mjs";
 export { pullRequestNotice, issueCreatedView, issueResultView } from "./github-view.mjs";
 export { saveView, loadView } from "./artifacts.mjs";
 
-const extended = new Catalog(
-  cardCatalogId,
-  "1.0",
-  [...basicCatalog.components.values(), ...moduleDefinitions(Object.values(cardModules).flat(), z, DynamicValueSchema)],
-  [...basicCatalog.functions.values()],
-);
-const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image", "Modal"]);
-function navigation(url) {
-  if (typeof url === "string" && /^https:\/\/maozai-ops\.zhuyuxiang2xpi\.workers\.dev\/v\/[a-f0-9]{64}$/.test(url))
-    return url;
-  if (
-    typeof url === "string" &&
-    /^https:\/\/(?:[a-z0-9-]+\.)*(?:feishu\.cn|larksuite\.com)\/sheets\/[A-Za-z0-9]{10,128}$/.test(url)
-  )
-    return url;
-  if (
-    typeof url === "string" &&
-    /^https:\/\/maozai-assets-api\.zhuyuxiang2xpi\.workers\.dev\/s\/[A-Za-z0-9_-]{43}(?:\/[0-9]{1,5})?$/.test(url)
-  )
-    return url;
-  if (
-    typeof url !== "string" ||
-    !/^https:\/\/github\.com\/(?:apps\/[A-Za-z0-9-]{1,100}|[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]{1,100}\/(?:(?:pull|issues)\/[1-9]\d*(?:#issuecomment-[1-9]\d*)?|pulls))?)$/.test(
-      url,
-    )
-  )
-    throw new Error("unsupported_url");
-  return url;
-}
-function literalOrPath(value) {
-  return (
-    typeof value === "string" ||
-    (value && typeof value === "object" && Object.keys(value).length === 1 && typeof value["@path"] === "string")
-  );
-}
-
-// This is a snapshot adapter, not a second A2UI interpreter. Official Core owns protocol validation and binding scopes.
-export async function renderA2ui(view, { media, image, form, tone = "info", update = false } = {}) {
-  const message = view?.messages?.[0],
-    surface = message?.createSurface;
-  if (
-    typeof view?.title !== "string" ||
-    view.title.length > 200 ||
-    view.messages.length !== 1 ||
-    message.version !== "1.0" ||
-    !surface ||
-    ![basicCatalog.id, cardCatalogId].includes(surface.catalogId) ||
-    !Array.isArray(surface.components) ||
-    surface.components.length > 500
-  )
-    throw new Error("unsupported_a2ui_surface");
-  const isForm = templateFor(surface.surfaceId).name === "Form";
-  if (form && !isForm) throw Error("unsupported_a2ui_form");
-  const modules = surface.catalogId === cardCatalogId ? cardModules[surface.surfaceId] || [] : [];
-  const used = new Set();
-  for (const c of surface.components) {
-    if (modules.includes(c.component)) {
-      if (used.has(c.component) || c.payload?.["@path"] !== "/" + c.component) throw Error("invalid_card_block");
-      used.add(c.component);
-      continue;
-    }
-    if (form && c.component === "Card" && c.id === form.name) continue;
-    if (
-      form &&
-      ["TextField", "ChoicePicker"].includes(c.component) &&
-      form.fields.includes(c.id) &&
-      c.value?.["@path"] === "/" + form.name + "/" + c.id
-    )
-      continue;
-    if (!supported.has(c.component)) throw new Error("unsupported_a2ui_component");
-    if (c.component === "Text" && !literalOrPath(c.text)) throw new Error("unsupported_a2ui_binding");
-    if (c.component === "Image" && (c.variant !== "avatar" || !literalOrPath(c.url)))
-      throw new Error("unsupported_a2ui_image");
-    if (c.component === "Button") {
-      if (
-        form &&
-        c.action?.event &&
-        form.actions.includes(c.action.event.name) &&
-        Object.keys(c.action.event).length === 1
-      )
-        continue;
-      const call = c.action?.functionCall;
-      if (
-        Object.keys(c.action).length !== 1 ||
-        call?.["@call"] !== "openUrl" ||
-        Object.keys(call).some((k) => !["@call", "args"].includes(k)) ||
-        Object.keys(call.args || {}).length !== 1 ||
-        !literalOrPath(call.args?.url)
-      )
-        throw new Error("unsupported_a2ui_action");
-    }
-  }
-  const processor = new MessageProcessor([basicCatalog, extended], undefined, { version: "v1.0" });
-  let resolver;
-  try {
-    await processor.processMessages(view.messages);
-    resolver = new NodeResolver(processor.model.getSurface(surface.surfaceId));
+import { resolveCard, navigation, value, destinationOf } from "./resolve.mjs";
+import { documentLink } from "./pages.mjs";
+import { tones, gap } from "./design.mjs";
+export async function renderA2ui(view, { media, image, form, tone = "info", update = false, page } = {}) {
+  return resolveCard(view, form, async ({ root, surface, modules, isForm, used }) => {
     const decorations = new Set();
     const definitions = new Map(surface.components.map((c) => [c.id, c]));
     let tables = 0;
     const plain = (content) => ({ tag: "plain_text", content });
-    const value = (v) => (v instanceof ResolvedBinding ? v.value : v);
+
+    const linkButton = (label, url, type = "default") => ({
+      tag: "button",
+      type,
+      text: plain(label),
+      behaviors: [{ type: "open_url", default_url: url }],
+    });
     const render = async (node, allowTables = true, inForm = false) => {
       if (!node || node.state !== "resolved") throw new Error("unresolved_a2ui_component");
       const p = getValue(node.props);
@@ -216,16 +126,8 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
               },
             ];
           }
-          const raw = definitions.get(node.componentId).action.functionCall.args.url;
-          const url = navigation(node.context.dataContext.resolveDynamicValue(raw));
-          return [
-            {
-              tag: "button",
-              type: p.variant === "primary" ? "primary" : "default",
-              text: { tag: "plain_text", content: label[0].text.content },
-              behaviors: [{ type: "open_url", default_url: url }],
-            },
-          ];
+          const url = destinationOf(node, definitions.get(node.componentId));
+          return [linkButton(label[0].text.content, url, p.variant === "primary" ? "primary" : "default")];
         }
         case "Image": {
           const url = p.url instanceof ResolvedBinding ? p.url.value : p.url;
@@ -258,14 +160,13 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
         ...(isForm || used.has("Gallery") ? { enable_forward: false } : {}),
       },
       header: { template: tones[tone][0], title: { tag: "plain_text", content: view.title } },
-      body: { elements: await render(getValue(resolver.rootNode)) },
+      body: { elements: await render(root) },
     };
+    const link = documentLink(view, page);
+    if (link) card.body.elements.push(linkButton(link.label, navigation(link.url)));
     // Keep the full paginated details and destination when a chart would exceed the Feishu patch budget.
     if (decorations.size && Buffer.byteLength(JSON.stringify(card)) > 30000)
       card.body.elements = card.body.elements.filter((e) => !decorations.has(e));
     return card;
-  } finally {
-    resolver?.dispose();
-    processor.dispose();
-  }
+  });
 }

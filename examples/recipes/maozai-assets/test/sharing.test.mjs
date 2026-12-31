@@ -50,6 +50,9 @@ test("exact snapshot with escaped filenames, expiry, no write or index substitut
   assert.equal((await request(url + "/0")).ok, false);
   for (const v of store.values()) v.expires = 0;
   assert.equal((await request(url)).status, 410);
+  const expired = await (await request(url)).text();
+  assert.match(expired, /gallery.js/);
+  assert.doesNotMatch(expired, /data-size|&lt;img&gt;/);
 });
 test("only bot can issue shares and every selection must exist", async () => {
   const { objects, grant, env } = setup();

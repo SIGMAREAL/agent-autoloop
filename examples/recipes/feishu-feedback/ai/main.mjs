@@ -52,8 +52,9 @@ function consumer({ inbox, config }) {
       profile: config.cardNotifications.profile,
       chatIds: relay.chatIds,
       directUser: relay.directUser,
+      viewStore: config.viewStore,
     });
-    renderView = (view) => {
+    renderView = (view, { page }) => {
       const avatars = new Avatars({
         stateDir: config.stateDir,
         profile: config.cardNotifications.profile,
@@ -62,7 +63,10 @@ function consumer({ inbox, config }) {
         signal: AbortSignal.timeout(45_000),
         log: (detail) => console.log(JSON.stringify({ status: "issue_avatar_unavailable", detail })),
       });
-      return renderA2ui(view, { image: (url) => avatars.resolve(url) });
+      return renderA2ui(view, {
+        page,
+        image: (url) => avatars.resolve(url),
+      });
     };
   }
   let retryAt = 0,
