@@ -24,3 +24,25 @@ test("the same primary action keeps report and resource destinations validated",
     /unsupported_url/,
   );
 });
+test("a saved pr_list reference from before the shared GitHub layout still renders", async () => {
+  const snapshot = {
+    title: "未合并 PR · 0 个",
+    messages: [
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "pr_list",
+          catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          components: [
+            { id: "root", component: "Column", children: ["summary", "empty"] },
+            { id: "summary", component: "Text", variant: "caption", text: { "@path": "/summary" } },
+            { id: "empty", component: "Text", variant: "body", text: "没有未合并的 PR。" },
+          ],
+          dataModel: { summary: "已核实 1 个仓库", items: [] },
+        },
+      },
+    ],
+  };
+  const card = await renderA2ui(snapshot);
+  assert.equal(card.body.elements[0].text.content, "已核实 1 个仓库");
+});

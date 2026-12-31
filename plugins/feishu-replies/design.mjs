@@ -17,7 +17,7 @@ export const reportSections = {
 };
 const templates = [
   { name: "Message", ids: ["reply"] },
-  { name: "Entity", ids: ["github"] },
+  { name: "Entity", ids: ["github", "pr_list"] },
   { name: "Report", ids: ["operations"], modules: [...Object.keys(reportSections), "Journey"] },
   { name: "Resource", ids: ["assets", "sheet"], modules: ["Library"] },
   { name: "Form", ids: ["feedback"] },

@@ -44,7 +44,7 @@ Codex 最后输出：
 
 使用 [A2UI 1.0](https://a2ui.org/concepts/sdks/) 的官方 Basic Catalog；`ui.mjs` 通过官方 MessageProcessor 校验协议和组件，再通过 NodeResolver 解析数据绑定，最后自行生成飞书 JSON 2.0。协议与绑定没有自行重写。
 
-目前支持 Column、Row、Text、Divider、Button 和头像 Image；Button 仅支持官方 openUrl，目标限 GitHub Issue、PR、对应评论、仓库 PR 列表及作者资料。拒绝其他组件和动作，不执行 HTML、脚本或回调，不增加监听。此为单次快照适配，尚未实现 A2UI 协议增量更新、表单或双向交互；结果通知通过飞书 API 用新的完整快照更新同一消息。
+基础组件支持列、行、文本、分隔线、按钮、头像和折叠详情。导航只允许指定的 GitHub 页面、飞书表格、运营看板和素材分享链接。只有确认表单可以使用受信任配置列出的输入项、选项和提交动作，禁止转发。结果通知通过飞书 API 用新的完整快照更新同一消息。
 
 ## 三个场景共用一套展示
 
@@ -82,11 +82,11 @@ npm test
 | 模板 | 场景 | 保留的 surfaceId |
 | --- | --- | --- |
 | Message | 回答、授权提示、排队、进度、失败、完成 | reply |
-| Entity | Issue、单条或多条 PR、Bug 详情、开发结果 | github |
+| Entity | Issue、单条或多条 PR、Bug 详情、开发结果 | github、旧版 pr_list |
 | Report | 运营统计、邀请码、激活、引导路径、Bug 清单 | operations |
 | Resource | 素材入库、分享、下载、在线表格 | assets、sheet |
 | Form | Bug 确认、补充、撤销、过期 | feedback |
 
 在 [design.mjs](design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。运营看板和素材库通过 [web.mjs](web.mjs) 按各自的目录解析模块，使用 Kumo 和 [design.css](design.css)。网页只加载对应的 Report 或 Resource 模块，保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
 
-修改模板后运行仓库根目录的 `npm run feedback:install` 更新各插件的本地依赖副本，再运行 `npm run test:feedback`。两个网页在各自目录执行 `npm ci`、`npm test` 和 `npm run build`。发布时保持通道、任务程序和网页使用同一版本，旧卡片和固定链接不需要重新生成。
+修改模板后运行仓库根目录的 `npm run feedback:install` 更新各插件的本地依赖副本，再运行 `npm run test:feedback`。运营看板使用 `npm ci --legacy-peer-deps`，素材库使用 `npm ci`。两者分别执行 `npm test` 和 `npm run build`。发布时保持通道、任务程序和网页使用同一版本，旧卡片和固定链接不需要重新生成。
