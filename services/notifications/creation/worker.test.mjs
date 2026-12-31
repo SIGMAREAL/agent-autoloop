@@ -1,4 +1,5 @@
 // Retrying an unconfirmed send can recover the original message without changing its contents.
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { publish } from "./worker.mjs";
@@ -33,4 +34,83 @@ test("A2UI shows Beijing time and no raw identifiers or invented telemetry", () 
   assert.match(text, /未上报/);
   assert.doesNotMatch(text, /private-data/);
   assert.equal(tone, "error");
+});
+test("progress, account age, attribution, both admin links and post-creation drag stay distinct", () => {
+  const data = {
+    ...row,
+    session_id: "onboarding:example",
+    user_id: "12345678-1234-4123-a123-123456789abc",
+    status: "completed",
+    registered_at: "2026-01-01T16:00:00Z",
+    prior: false,
+    provider: "phone",
+    distribution: "website",
+    code: "SAMPLE",
+    batch: "校园渠道",
+    signup: true,
+    image_total: 11,
+    image_completed: 11,
+    drag_count: 17,
+    first_drag: "2026-01-01T16:01:00Z",
+  };
+  const text = JSON.stringify(creationView(data));
+  for (const value of [
+    "新用户",
+    "首次创建",
+    "官网",
+    "手机号",
+    "校园渠道",
+    "注册用码",
+    "SAMPLE",
+    "11/11",
+    "17 次",
+    "00:01",
+    "/admin/users/",
+    "/admin/pet-creations/onboarding%3Aexample",
+  ])
+    assert.ok(text.includes(value), value);
+  const old = JSON.stringify(
+    creationView({
+      ...data,
+      registered_at: "2026-01-01T15:59:59Z",
+      prior: true,
+      signup: false,
+      context: "first_pet_bootstrap",
+    }),
+  );
+  assert.match(old, /老用户/);
+  assert.match(old, /再次创建/);
+  assert.match(old, /创建时补填/);
+});
+test("failure shows a safe stage and reason, never raw diagnostics or untrusted photo hosts", () => {
+  const text = JSON.stringify(
+    creationView({
+      ...row,
+      step: "runtime",
+      error_code: "completion_runtime_timeout",
+      error_message: "private-token",
+      reference_key: "https://internal.example/secret",
+      session_id: "../admin?q=secret",
+    }),
+  );
+  assert.match(text, /超时/);
+  assert.doesNotMatch(text, /private-token|secret/);
+});
+test("the uploaded reference is bound to the session, including during creation", () => {
+  const session_id = "onboarding:example";
+  const path =
+    "creation-orchestrator/" +
+    createHash("sha256").update(session_id).digest("hex") +
+    "/0000-" +
+    "a".repeat(64) +
+    "-" +
+    "b".repeat(64) +
+    ".jpg";
+  const view = creationView({ ...row, session_id, status: "running", reference_key: path }).view;
+  assert.match(JSON.stringify(view), /urn:petwins:creation-reference/);
+  assert.doesNotMatch(JSON.stringify(view), /creation-orchestrator/);
+  assert.doesNotMatch(
+    JSON.stringify(creationView({ ...row, session_id: "different", reference_key: path }).view),
+    /urn:petwins/,
+  );
 });

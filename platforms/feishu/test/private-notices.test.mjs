@@ -6,6 +6,7 @@ import { cardLayout } from "@agent-autoloop/a2ui/design";
 import { privateNotices } from "../ports.mjs";
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const config = {
+  grants: ["send", "media"],
   appId: "app",
   appSecret: "secret",
   chatIds: [],
@@ -63,4 +64,65 @@ test("never patches a message in another conversation", async () => {
   const calls = [];
   await assert.rejects(privateNotices(config, pin, mock(calls, "oc_wrong"))({ ...post, ref: "om_once" }));
   assert.ok(!calls.some((c) => c.method === "PATCH"));
+});
+test("only the reference reader can supply photo bytes and no storage location reaches chat", async () => {
+  const calls = [];
+  const card = cardLayout("operations", "创建中");
+  card.children.push(
+    card.node("pic", "Image", { url: "urn:petwins:creation-reference", variant: "avatar", description: "用户参考图" }),
+  );
+  const send = privateNotices(config, pin, async (endpoint, options) => {
+    if (endpoint.endsWith("/im/v1/images")) {
+      assert.ok(options.body instanceof FormData);
+      assert.equal(options.body.get("image_type"), "message");
+      return Response.json({ code: 0, data: { image_key: "img_ready" } });
+    }
+    return mock(calls)(endpoint, options);
+  });
+  await send({ ...post, view: card.view(), reference: async () => Buffer.from([255, 216, 255, 217]) });
+  const content = calls.at(-1).body.content;
+  assert.match(content, /img_ready/);
+  assert.doesNotMatch(content, /urn:petwins|creation-orchestrator/);
+  await send({
+    ...post,
+    view: card.view(),
+    reference: async () => {
+      throw Error("offline");
+    },
+  });
+  assert.doesNotMatch(calls.at(-1).body.content, /img_ready/);
+});
+test("no media grant keeps the text card and never reads a photo", async () => {
+  const calls = [];
+  const c = cardLayout("operations", "创建中");
+  c.children.push(
+    c.node("pic", "Image", { url: "urn:petwins:creation-reference", variant: "avatar", description: "参考图" }),
+    c.text("name", "小猫"),
+  );
+  let reads = 0;
+  await privateNotices(
+    { ...config, grants: ["send"] },
+    pin,
+    mock(calls),
+  )({
+    ...post,
+    view: c.view(),
+    reference: async () => {
+      reads++;
+    },
+  });
+  assert.equal(reads, 0);
+  assert.match(calls.at(-1).body.content, /小猫/);
+});
+test("authenticated admin routes are exact and reject access parameters", async () => {
+  for (const path of ["users/123?token=x", "pet-creations/a%2F..", "pet-creations/onboarding%3Ax?token=y"]) {
+    const c = cardLayout("operations", "创建中");
+    c.children.push(c.link("link", "详情", "https://admin.petwins.site/admin/" + path));
+    const calls = [];
+    await assert.rejects(privateNotices(config, pin, mock(calls))({ ...post, view: c.view() }));
+    assert.equal(
+      calls.some((c) => c.body?.msg_type),
+      false,
+    );
+  }
 });

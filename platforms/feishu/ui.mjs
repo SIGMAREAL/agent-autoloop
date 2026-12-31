@@ -121,12 +121,13 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
               },
             ];
           }
-          const url = destinationOf(node, definitions.get(node.componentId));
+          const url = destinationOf(node, definitions.get(node.componentId), surface.surfaceId);
           return [linkButton(label[0].text.content, url, p.variant === "primary" ? "primary" : "default")];
         }
         case "Image": {
           const url = p.url instanceof ResolvedBinding ? p.url.value : p.url;
-          if (!isAvatarUrl(url)) throw Error("unsupported_avatar_url");
+          const reference = surface.surfaceId === "operations" && url === "urn:petwins:creation-reference";
+          if (!reference && !isAvatarUrl(url)) throw Error("unsupported_avatar_url");
           const key = await image?.(url);
           if (!key) return [];
           if (!imageKey(key)) throw Error("invalid_image_key");
@@ -138,8 +139,8 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
               alt: { tag: "plain_text", content: description || "作者头像" },
               size: "small",
               scale_type: "crop_center",
-              corner_radius: "50%",
-              preview: false,
+              corner_radius: reference ? "8px" : "50%",
+              preview: reference,
             },
           ];
         }

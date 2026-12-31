@@ -22,7 +22,9 @@ async function start() {
   await listen(client, pin, async (msg) => {
     calls.push(msg);
     if (calls.length === 1)
-      await db.query("UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='onboarding:new'");
+      await db.query(
+        "INSERT INTO public.petwins_creation_image_tasks VALUES('onboarding:new','failed','reference_asset_missing',now()); UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='onboarding:new'",
+      );
     return msg.ref || (calls.length === 1 ? "om_first" : "om_second");
   });
   return client;
@@ -45,6 +47,7 @@ assert.deepEqual(
   ],
 );
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+assert.match(JSON.stringify(calls[1].view), /参考图缺失/);
 await worker.end();
 await db.query(
   "UPDATE public.petwins_creation_sessions SET status='completed',completed_at=now() WHERE session_id='onboarding:new'",
@@ -53,9 +56,28 @@ worker = await start();
 await until(() => calls.length >= 3);
 assert.equal(calls[2].tone, "success");
 assert.equal(calls[2].ref, "om_first");
-await db.query("INSERT INTO public.petwins_creation_workflow_runs VALUES('other')");
+await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+await db.query("UPDATE creation_push.queue SET rendered=null WHERE session_id='onboarding:new'");
+await db.query(
+  "UPDATE public.petwins_creation_sessions SET image_completed=4,image_total=8 WHERE session_id='onboarding:new'",
+);
 await until(() => calls.length === 4);
-assert.notEqual(calls[3].key, calls[0].key);
+assert.match(JSON.stringify(calls.at(-1).view), /4\/8/);
+const drag =
+  "insert into public.petwins_app_analytics_events(device_id,event_type,received_at,user_id) values ('dev','desktop_pet.drag_released',now(),";
+await db.query(drag + "gen_random_uuid())");
+await wait(100);
+assert.equal(calls.length, 4);
+await db.query(drag + "null)");
+await until(() => calls.length === 5);
+assert.equal(calls.at(-1).ref, "om_first");
+assert.match(JSON.stringify(calls.at(-1).view), /1 次/);
+await db.query(drag + "null)");
+await wait(150);
+assert.equal(calls.length, 5);
+await db.query("INSERT INTO public.petwins_creation_workflow_runs VALUES('other')");
+await until(() => calls.length === 6);
+assert.notEqual(calls[5].key, calls[0].key);
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
 await worker.end();
 await db.end();
