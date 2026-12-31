@@ -2,14 +2,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { createHmac } from "node:crypto";
+import { verify, generateKeyPairSync } from "node:crypto";
 import { hash } from "../../../../platforms/core/rbac.mjs";
 import { execute, invitationViews } from "../business.mjs";
 const id = hash("1"),
   actor = { actor: id, conversation: id, realm: hash("realm"), platform: "feishu", route: "private" };
 const event = { actor, id, message: { text: "帮我创建2个邀请码，每个使用3次" } };
 const service = {
-  secret: hash("service"),
+  ...generateKeyPairSync("ed25519"),
   origin: "https://example.test",
   catalog: [
     { action: "invitations.create", method: "POST", path: "/v1/admin/invitations" },
@@ -36,9 +36,13 @@ test("signed invitation creation and duplicate delivery return the same receipt"
       id,
       init.headers["X-Assistant-Time"],
     ].join("\n");
-    assert.equal(
-      init.headers.Authorization,
-      "PetwinsAssistant " + createHmac("sha256", Buffer.from(service.secret, "hex")).update(message).digest("hex"),
+    assert.ok(
+      verify(
+        null,
+        Buffer.from(message),
+        service.publicKey,
+        Buffer.from(init.headers.Authorization.replace("PetwinsAssistant ", ""), "hex"),
+      ),
     );
     return Response.json(
       {

@@ -6,7 +6,10 @@ export function check(c, source, operation) {
 export function requestScope(c, inbox, context, name, args) {
   if (!Object.hasOwn(tools, name)) throw Error("unregistered_tool");
   if (!c.access) {
-    if (["create_invitations", "my_permissions", "assign_role"].includes(name)) throw Error("access_denied");
+    if (
+      ["business_operation", "business_catalog", "create_invitations", "my_permissions", "assign_role"].includes(name)
+    )
+      throw Error("access_denied");
     return [];
   }
   const events = context.events;

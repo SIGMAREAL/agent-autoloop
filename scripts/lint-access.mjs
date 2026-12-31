@@ -42,4 +42,5 @@ for (const [file, guard] of Object.entries({
   const source = readFileSync(new URL("../" + file, import.meta.url), "utf8");
   if (!source.includes(guard)) throw Error("Missing authorization gate: " + file);
 }
+for (const name of Object.keys(tools)) if (!names.has(name)) throw Error("Stale tool permission: " + name);
 console.log("权限登记检查通过", names.size);

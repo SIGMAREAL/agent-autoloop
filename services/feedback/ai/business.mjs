@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { sign, randomBytes } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { hash } from "../../../platforms/core/rbac.mjs";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
@@ -10,17 +10,25 @@ function load(path) {
   if (!s.isFile() || s.mode & 0o077 || s.uid !== process.getuid()) throw Error("private_service_required");
   return JSON.parse(readFileSync(path, "utf8"));
 }
-function destination(service, { action, id, query, body }) {
+function destination(service, { action, id, versionId, query, body }) {
   const route = service.catalog.find((r) => r.action === action);
-  if (!route || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(service.origin) || !/^[a-f0-9]{64}$/.test(service.secret))
+  if (!route || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(service.origin) || !service.privateKey)
     throw Error("invalid_service_action");
   const { path, method } = route;
-  if (path.includes("{id}") !== (id !== undefined) || (id !== undefined && !/^[\w:-]{1,160}$/.test(id)))
-    throw Error("invalid_resource");
+  for (const [token, value] of [
+    ["{id}", id],
+    ["{versionId}", versionId],
+  ]) {
+    if (
+      path.includes(token) !== (value !== undefined) ||
+      (value !== undefined && !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,159}$/.test(value))
+    )
+      throw Error("invalid_resource");
+  }
   if (!path.startsWith("/v1/") || path.includes("..") || path.includes("?") || (method === "GET" && body))
     throw Error("invalid_service_route");
   const suffix = new URLSearchParams(query).toString();
-  const uri = path.replace("{id}", id) + (suffix ? "?" + suffix : "");
+  const uri = path.replace("{id}", id).replace("{versionId}", versionId) + (suffix ? "?" + suffix : "");
   return { method, uri, data: body ? JSON.stringify(body) : "" };
 }
 function writePermit(db, event, request, scope) {
@@ -28,7 +36,15 @@ function writePermit(db, event, request, scope) {
     CREATE TABLE IF NOT EXISTS business_confirm(token TEXT PRIMARY KEY, scope TEXT,digest TEXT,expires INTEGER);
     DELETE FROM business_confirm WHERE expires<unixepoch();
     UPDATE business_calls SET receipt=NULL WHERE receipt IS NOT NULL AND at<unixepoch()-86400;`);
-  const digest = hash(JSON.stringify(request)),
+  const stable = (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v;
+  const digest = hash(JSON.stringify(request, stable)),
     key = hash(scope + event.id);
   const old = db.prepare("SELECT * FROM business_calls WHERE delivery=?").get(key);
   if (old) {
@@ -38,6 +54,9 @@ function writePermit(db, event, request, scope) {
   const text = event.message.text.trim();
   if (
     request.action !== invite ||
+    (request.body.count > 1 && !text.includes(String(request.body.count))) ||
+    (request.body.maxUses > 1 && !text.includes(String(request.body.maxUses))) ||
+    [request.body.prefix, request.body.batchLabel, request.body.note].some((v) => v && !text.includes(v)) ||
     !/(?:创建|生成|开|发放|新增|建).{0,24}邀请码|邀请码.{0,16}(?:创建|生成|开通)/u.test(text) ||
     /(不要|别|能否|吗|测试一下能不能|如何|怎么|[?？])/u.test(text)
   ) {
@@ -72,9 +91,11 @@ export async function execute(db, service, event, request, send = fetch) {
     Delivery: event.id,
     Time: String(Math.floor(Date.now() / 1000)),
   };
-  const signature = createHmac("sha256", Buffer.from(service.secret, "hex"))
-    .update(["v1", method, uri, hash(data), ...Object.values(meta)].join("\n"))
-    .digest("hex");
+  const signature = sign(
+    null,
+    Buffer.from(["v1", method, uri, hash(data), ...Object.values(meta)].join("\n")),
+    service.privateKey,
+  ).toString("hex");
   const headers = { "Content-Type": "application/json", Authorization: "PetwinsAssistant " + signature };
   for (const [key, value] of Object.entries(meta)) headers["X-Assistant-" + key] = value;
   const res = await send(service.origin + uri, {
@@ -154,6 +175,7 @@ export function businessTools(register, z, c, inbox, scope) {
     {
       action: z.string().min(1),
       id: z.string().optional(),
+      versionId: z.string().optional(),
       query: z.record(z.string()).optional(),
       body: z.record(z.unknown()).optional(),
     },

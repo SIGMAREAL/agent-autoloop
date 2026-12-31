@@ -109,6 +109,7 @@ for (const [route, name] of Object.entries(routeFiles)) {
   ];
   policy.routes[route] = r;
   c.access = { file, route, realm: r.realm, direct, source };
+  if (direct) c.businessFile = join(base, "business.private.json");
   changes.set(path, c);
 }
 const pr = join(plugins, "github-pr-notify.json"),

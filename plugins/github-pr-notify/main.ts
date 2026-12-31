@@ -1,4 +1,4 @@
-import { jobFile } from "../../platforms/core/rbac.mjs";
+import { jobFile } from "@agent-autoloop/platform-core/rbac";
 import { readFileSync } from "node:fs";
 import { notices, poll, readConfig } from "./core.ts";
 

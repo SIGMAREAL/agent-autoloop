@@ -1,4 +1,4 @@
-import { jobFile } from "../../platforms/core/rbac.mjs";
+import { jobFile } from "@agent-autoloop/platform-core/rbac";
 import { setTimeout as wait } from "node:timers/promises";
 import { poll, readConfig, state } from "./core.ts";
 
