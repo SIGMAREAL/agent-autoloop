@@ -4,10 +4,12 @@
 // 50 seconds, writes every time; holding stamps back makes a worker that is there look gone, so a run it keeps reporting goes
 // in doubt, it's told as offline, or one missed poll shows it as not online; or makes a worker that is gone look there, so a
 // run in the hand of a worker gone quiet goes in doubt instead of waiting for it; a run no longer reported is never judged,
-// or judged more than a stamp's lag early; the offline card stays open on the way back, or the run in hand isn't renewed by
+// or judged more than a stamp's lag early; a lease deadline set for a worker too far behind to reach it, or set to a moment
+// already past; the offline card stays open on the way back, or the run in hand isn't renewed by
 // the same ask that brings the worker back; a held-back ask also holds back a claim or a cancel; someone else's run, or a
 // run past holding, makes every ask a write or gets stamped; a clock set back leaves a stamp in the future that nothing
-// corrects; holding back depends on anything but the time given, or the log no longer replays to the view.
+// corrects; a pause with no end, or a timer that already went off, is a deadline the clock keeps waiting for; holding back
+// depends on anything but the time given, or the log no longer replays to the view.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -186,6 +188,86 @@ test("a worker gone with a run in hand keeps the run, is told of once about ten 
     assert.equal(hub.state(run), "claimed");
     assert.equal(rows(hub.view, "cards").length, 1);
   }
+});
+
+test("a run's lease deadline is set only while its worker is near enough to reach it, and never to a moment already past", () => {
+  const hub = new Hub();
+  const run = inHand(hub, 1);
+  hub.act("heartbeat", "w1", [run]);
+  const lease = () => rows(hub.view, "due").find((due) => due.kind === "lease");
+  assert.equal(lease(), undefined, "the lease moment is past the worker's freshness");
+  hub.runTo(at(3));
+  hub.act("heartbeat", "w1", []);
+  // The worker's stamp is still under three minutes past the run's, so the lease moment falls past the worker's
+  // freshness: a deadline the sweep would never reach is not set.
+  assert.equal(lease(), undefined, "the worker's stamp is too far behind the lease moment");
+  hub.runTo(at(4));
+  hub.act("heartbeat", "w1", []);
+  assert.equal(lease()!.at, at(5) + 1, "the sweep acts strictly after the lease");
+  hub.now = at(6);
+  hub.act("heartbeat", "w1", []);
+  // The lease moment is already gone by — a hub that slept past it owes the deadline now, not a moment in the past.
+  assert.equal(lease()!.at, hub.now);
+});
+
+test("a pause with no end, or a timer that already went off, is no moment the clock is waiting for", () => {
+  const hub = new Hub();
+  const run = inHand(hub, 1);
+  const { token } = hub.act("claimNext", "w1", "claim-1");
+  const rule = hub.view.get("runs", run)!.rule;
+  const pauses = () => rows(hub.view, "due").filter((due) => due.kind === "pause");
+  hub.act("pauseRule", rule, "owner", {});
+  assert.equal(hub.view.get("pauses", rule)!.until, null);
+  assert.deepEqual(pauses(), [], "a pause with no end");
+  hub.act("pauseRule", rule, "owner", { until: new Date(at(3)).toISOString() });
+  assert.deepEqual(
+    pauses().map((due) => [due.key, due.at]),
+    [[rule, at(3)]],
+    "a pause with an end is a moment the clock waits for",
+  );
+  hub.act("resumeRule", rule);
+
+  hub.act("finish", run, token, {
+    outcome: "done",
+    summary: "约了复查",
+    later: [{ key: "recheck", at: new Date(at(2)).toISOString(), about: "核对一下" }],
+  });
+  const [timer] = rows(hub.view, "timers");
+  assert.equal(timer.event_id, null);
+  const laters = () => rows(hub.view, "due").filter((due) => due.kind === "later");
+  assert.deepEqual(
+    laters().map((due) => [due.key, due.at]),
+    [[String(timer.id), at(2)]],
+    "a timer waiting to go off is a moment the clock waits for",
+  );
+  hub.now = at(2);
+  hub.act("tick");
+  assert.notEqual(hub.view.get("timers", timer.id)!.event_id, null, "the timer went off");
+  assert.deepEqual(laters(), [], "a timer that already went off");
+});
+
+test("a sweep acts strictly after the lease and offline limits, even before the rounded alarm", () => {
+  const active = new Hub();
+  const run = inHand(active, 1);
+  active.now += LEASE;
+  active.act("heartbeat", "w1", []);
+  active.act("sweep");
+  assert.equal(active.state(run), "claimed");
+  active.now += 0.5;
+  active.act("sweep");
+  assert.equal(active.state(run), "unknown");
+
+  const away = new Hub();
+  inHand(away, 1);
+  away.now += OFFLINE;
+  away.act("sweep");
+  assert.deepEqual(rows(away.view, "cards"), []);
+  away.now += 0.5;
+  away.act("sweep");
+  assert.deepEqual(
+    rows(away.view, "cards").map((card) => card.key),
+    ["worker:w1:offline:never"],
+  );
 });
 
 test("a worker away a few minutes and back with the run in hand was never in doubt", () => {

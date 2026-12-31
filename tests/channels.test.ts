@@ -7,10 +7,15 @@
 // version before the answer; an open one is sent again with buttons that don't count.
 // A slow CLI call must not block the hub's HTTP loop while looking up a user, sending or updating a card.
 // An ask card that only takes choices loses the account someone would type; words without a choice must still answer.
+// Clicking an option doesn't carry what's typed in the box; saying so only in the placeholder hides it while typing.
 // A U+2028 or U+2029 in what someone typed, which JSON leaves as it is, cuts the click's line and loses the click.
 // Older lark-cli releases reject `--content -`, so a first card must not depend on that stdin convention.
+// A card lark-cli won't send is reported as the reason and the next step, on either exit code, not as the CLI's JSON;
+// the bot lacking a permission isn't sent to sign in again, which can't grant it.
 // Feishu still counting an old connection of the app makes lark-cli refuse every listener for hours: retried every ten
 // seconds, unexplained, that floods the log and hides that clicks aren't arriving; waiting it out mustn't hold up stopping.
+// A transient hub failure while acknowledging an update or a newly sent card stops the whole webhook channel before it can
+// take the next card, or makes the hub report a message that was sent as failed.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,6 +83,9 @@ test("a card shows its options while it's open, and what became of it after", ()
   const askOpen = JSON.stringify(render(base).body.elements);
   assert.ok(askOpen.includes("ask_text_submit_5"), "an ask card can take words too, not only a choice");
   assert.ok(askOpen.includes('"name":"note"'), "the ask form's field has a name, so its words come back");
+  const box = (render(base).body.elements as any[]).find((e) => e.tag === "form").elements[0];
+  assert.match(box.label.content, /提交文字/, "the label, still there while typing, says how the words are sent");
+  assert.match(box.label.content, /点选项不会带上/, "and that an option click leaves them behind");
   assert.ok(
     !said({ ...base, state: "decided", choice: 1 }).includes('"tag":"form"'),
     "a settled ask card has no form left to submit",
@@ -319,6 +327,62 @@ esac
   );
 });
 
+test("feishu: a card lark-cli won't send says why and what to do, not the CLI's error body", async () => {
+  const lark = join(dir, "lark-cli-refused-send");
+  // A stand-in for lark-cli: the bot missing a permission comes back on stderr with exit 1, a bad request as an error
+  // body with 0.
+  writeFileSync(
+    lark,
+    `#!/bin/sh
+case "$*" in
+  *"event consume"*) exec sleep 30 ;;
+  *+messages-send*)
+    case "$*" in
+      *card-expired-token*)
+        echo '{"ok":false,"identity":"bot","error":{"type":"authorization","subtype":"missing_scope","message":"app lacks im:message:send_as_bot","console_url":"https://open.feishu.cn/app/cli_x/auth"}}' >&2
+        exit 1 ;;
+      *card-bad-field*)
+        echo '{"ok":false,"error":{"type":"invalid_request","message":"msg_type is required"}}'
+        exit 0 ;;
+    esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const stop = new AbortController();
+  const cards: (Card | null)[] = [
+    { ...base, title: "card-expired-token" },
+    { ...base, id: 6, title: "card-bad-field" },
+  ];
+  const failed: unknown[][] = [];
+  const hub = {
+    async nextCard() {
+      if (cards.length) return { card: cards.shift()! };
+      stop.abort();
+      return { card: null };
+    },
+    async failed(...args: unknown[]) {
+      failed.push(args);
+      return {};
+    },
+  };
+  const lines: string[] = [];
+  await feishu({
+    hub: hub as any,
+    options: { user: "ou_me", lark },
+    log: (line) => lines.push(line),
+    signal: stop.signal,
+  });
+  const said = failed.map((call) => String(call[2]));
+  assert.match(said[0] ?? "", /授权/, "a missing permission is named as one");
+  assert.match(said[0] ?? "", /开发者后台.*https:\/\/open\.feishu\.cn\/app\/cli_x\/auth/, "and says where to grant it");
+  assert.doesNotMatch(said[0] ?? "", /auth login/, "signing in again doesn't give the bot a permission");
+  assert.match(said[0] ?? "", /app lacks im:message:send_as_bot/, "lark-cli's own reason survives");
+  assert.match(said[1] ?? "", /msg_type is required/, "an error body with exit 0 is a failure too");
+  assert.doesNotMatch(said.join("\n"), /\{"ok":false/, "no raw JSON in what the hub records");
+  assert.match(lines.join("\n"), /card 5 not sent: .*开发者后台/, "the log says the same");
+});
+
 test("feishu: U+2028 and U+2029 in a handling note don't lose the click", async () => {
   const lark = join(dir, "lark-cli-separators");
   writeFileSync(
@@ -473,6 +537,7 @@ test("a webhook channel posts words and the link once, and has nothing to do for
     { ...base, id: 7 },
   ];
   const calls: unknown[][] = [];
+  const logged: string[] = [];
   const hub = {
     async nextCard() {
       if (cards.length) return { card: cards.shift()! };
@@ -481,6 +546,7 @@ test("a webhook channel posts words and the link once, and has nothing to do for
     },
     async delivered(...args: unknown[]) {
       calls.push(["delivered", ...args]);
+      if (args[1] === 2) throw new Error("hub briefly unavailable");
       return {};
     },
     async failed(...args: unknown[]) {
@@ -497,18 +563,115 @@ test("a webhook channel posts words and the link once, and has nothing to do for
       url: `http://127.0.0.1:${(target.address() as AddressInfo).port}`,
       body: { msgtype: "text", text: { content: "{text}" } },
     },
-    log: () => {},
+    log: (line: string) => logged.push(line),
     signal: stop.signal,
   });
   target.close();
   assert.equal(seen.length, 2);
   assert.equal(seen[0].text.content, `${base.title}\n\n${literal}\n\n1. 删\n2. 留着\n\n${base.link}`);
   assert.match(seen[0].text.content, /要不要删[\s\S]*1\. 删[\s\S]*https:\/\/hub\.test\/c\/x/);
+  assert.match(logged.join("\n"), /update not reported.*hub briefly unavailable/);
   assert.deepEqual(calls, [
     ["delivered", 5, 1, "sent-5"],
     ["delivered", 5, 2, "sent-5"],
     ["failed", 7, 1],
   ]);
+});
+
+test("a sent webhook card isn't reported failed when the hub loses the delivery receipt", async () => {
+  const seen: unknown[] = [];
+  const target = createServer((req, res) => {
+    let text = "";
+    req.on("data", (chunk) => {
+      text += chunk;
+    });
+    req.on("end", () => {
+      seen.push(JSON.parse(text));
+      res.end("ok");
+    });
+  });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const stop = new AbortController();
+  const cards: Card[] = [base, { ...base, id: 6 }];
+  const calls: unknown[][] = [];
+  const logged: string[] = [];
+  const hub = {
+    async nextCard() {
+      if (cards.length) return { card: cards.shift()! };
+      stop.abort();
+      return { card: null };
+    },
+    async delivered(...args: unknown[]) {
+      calls.push(["delivered", ...args]);
+      if (args[0] === 5) throw new Error("hub briefly unavailable");
+      return {};
+    },
+    async failed(...args: unknown[]) {
+      calls.push(["failed", args[0], args[1]]);
+      return {};
+    },
+  };
+  await webhook({
+    hub: hub as any,
+    options: {
+      url: `http://127.0.0.1:${(target.address() as AddressInfo).port}`,
+      body: { msgtype: "text", text: { content: "{text}" } },
+    },
+    log: (line: string) => logged.push(line),
+    signal: stop.signal,
+  });
+  target.close();
+  assert.equal(seen.length, 2, "both cards were posted");
+  assert.deepEqual(calls, [
+    ["delivered", 5, 1, "sent-5"],
+    ["delivered", 6, 1, "sent-6"],
+  ]);
+  assert.match(logged.join("\n"), /sent, but the delivery receipt wasn't reported.*hub briefly unavailable/);
+});
+
+test("feishu: a sent card isn't reported failed when the hub loses the delivery receipt", async () => {
+  const lark = join(dir, "lark-cli-receipt");
+  writeFileSync(
+    lark,
+    `#!/bin/sh
+case "$*" in
+  *"event consume"*) exec sleep 30 ;;
+  *) cat > /dev/null; echo '{"ok":true,"data":{"message_id":"om_5"}}' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const stop = new AbortController();
+  const cards: Card[] = [base, { ...base, id: 6 }];
+  const calls: unknown[][] = [];
+  const logged: string[] = [];
+  const hub = {
+    async nextCard() {
+      if (cards.length) return { card: cards.shift()! };
+      stop.abort();
+      return { card: null };
+    },
+    async delivered(...args: unknown[]) {
+      calls.push(["delivered", ...args]);
+      if (args[0] === 5) throw new Error("hub briefly unavailable");
+      return {};
+    },
+    async failed(...args: unknown[]) {
+      calls.push(["failed", args[0], args[1]]);
+      return {};
+    },
+  };
+  await feishu({
+    hub: hub as any,
+    options: { user: "ou_me", lark },
+    log: (line) => logged.push(line),
+    signal: stop.signal,
+  });
+  assert.deepEqual(calls, [
+    ["delivered", 5, 1, "om_5"],
+    ["delivered", 6, 1, "om_5"],
+  ]);
+  assert.match(logged.join("\n"), /card 5 sent, but the delivery receipt wasn't reported.*hub briefly unavailable/);
 });
 
 test("GitHub: signed or not taken, and what it says becomes a plain event", () => {

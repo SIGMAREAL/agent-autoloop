@@ -66,21 +66,30 @@ function stylesFor(color: boolean) {
 export function clockFor(state: { now: string; timezone: string }) {
   const zone = state.timezone;
   const now = Date.parse(state.now);
+  const calendar = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+  const hour = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const short = new Intl.DateTimeFormat("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
   const dayOf = (at: number) => {
-    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at).split("-").map(Number);
+    const [y, m, d] = calendar.format(at).split("-").map(Number);
     return Date.UTC(y, m - 1, d) / 86_400_000;
   };
-  const clock = (at: number) =>
-    new Date(at).toLocaleString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const clock = (at: number) => hour.format(at);
   /** Today's is just the time; yesterday, tomorrow and the coming week by name; further off by date. */
+  const today = dayOf(now);
   const when = (iso: string) => {
     const at = Date.parse(iso);
-    const days = dayOf(at) - dayOf(now);
+    const day = dayOf(at);
+    const days = day - today;
     if (days === 0) return clock(at);
     if (days === -1) return `昨天 ${clock(at)}`;
     if (days === 1) return `明天 ${clock(at)}`;
-    if (days > 1 && days < 7) return `${WEEK[new Date(dayOf(at) * 86_400_000).getUTCDay()]} ${clock(at)}`;
-    const date = new Date(at).toLocaleString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
+    if (days > 1 && days < 7) return `${WEEK[new Date(day * 86_400_000).getUTCDay()]} ${clock(at)}`;
+    const date = short.format(at);
     return `${date} ${clock(at)}`;
   };
   const lasted = (iso: string) => {
@@ -95,7 +104,7 @@ const PLAIN = /^[\p{L}\p{N}_./][\p{L}\p{N}_.#@:/-]*$/u;
 
 /** A word the user's shell reads back unchanged: single quotes, which neither expands inside, as each shell escapes them.
  * PowerShell also takes the curly single quotes (common in Chinese text) as quotes, so each of those is doubled too. */
-const shellWord = (word: string, windows: boolean) =>
+export const shellWord = (word: string, windows = process.platform === "win32") =>
   PLAIN.test(word)
     ? word
     : windows
@@ -138,13 +147,43 @@ export function runRows(state: any, runs: any[], { color, columns }: { color: bo
     out.push(
       `  ${dim(pad(ended[index], timeRoom))} ${dim(pad(`#${run.id}`, runRoom))} ${style(pad(label, lookRoom))} ${run.rule}`,
     );
+    // A stopped round keeps its events linked to it, so nothing dispatches them again: say so, or nobody knows work was dropped.
+    // One stopped because its rule is gone already says so, and the command would name a rule that no longer exists. A page
+    // of one rule's runs carries no rule list: what can't be told is offered as before.
+    const ruleKept = !state.lines || state.lines.some((line: any) => line.name === run.rule);
+    // A parallel rule's round is one matter's, and a run without it lands on another: the subject goes in the command.
+    const subjects = new Set<string>((run.events ?? []).map((event: any) => event.subject));
+    const [subject] = subjects;
+    const about = subjects.size === 1 && subject ? ` --subject ${shellWord(subject)}` : "";
+    const stranded =
+      run.state === "cancelled" && run.eventCount > 0 && ruleKept
+        ? `名下 ${run.eventCount} 条事件不会再派发，要再做：agent-autoloop run ${shellWord(run.rule)}${about}`
+        : null;
     const outcome = run.error || run.summary;
-    if (!outcome) return;
-    const look = run.error ? red : run.state === "nothing" ? dim : (text: string) => text;
+    if (!outcome && !stranded) return;
     const indent = " ".repeat(width(before));
-    for (const line of wrap(unlinked(outcome), room - indent.length, 2)) out.push(indent + look(line));
+    if (outcome) {
+      const look = run.error ? red : run.state === "nothing" ? dim : (text: string) => text;
+      for (const line of wrap(unlinked(outcome), room - indent.length, 2)) out.push(indent + look(line));
+    }
+    // Not cut short: what's left out of a command copied from here is a different command.
+    if (stranded) for (const line of wrap(stranded, room - indent.length)) out.push(indent + dim(line));
   });
   return out;
+}
+
+function fileSize(bytes: number | null) {
+  if (bytes == null) return "未知";
+  if (bytes < 1024) return bytes + " B";
+  const unit = bytes >= 1024 ** 3 ? 3 : bytes >= 1024 ** 2 ? 2 : 1;
+  return (bytes / 1024 ** unit).toFixed(1) + " " + ["B", "KiB", "MiB", "GiB"][unit];
+}
+
+export function spaceWarning(available: number | null | undefined, minimumMiB: number) {
+  if (available == null) return "无法核实中台磁盘可用空间，请检查中台版本和数据盘。";
+  return available < minimumMiB * 1024 ** 2
+    ? `中台磁盘可用空间低于 ${minimumMiB} MiB，请及时扩容或清理其他文件，勿删除数据库和日志。`
+    : "";
 }
 
 export function render(state: any, { color, columns }: { color: boolean; columns?: number }) {
@@ -176,6 +215,12 @@ export function render(state: any, { color, columns }: { color: boolean; columns
   );
   for (const line of spendLines(state.spending)) say(dim(line));
 
+  if (state.storage) {
+    const { databaseBytes, walBytes, availableBytes } = state.storage;
+    const line = `主库 ${fileSize(databaseBytes)} · 写前日志 ${fileSize(walBytes)} · 磁盘可用 ${fileSize(availableBytes)}`;
+    for (const part of wrap(line, room)) say(dim(part));
+  }
+
   const presence = [
     ...state.agents.map((agent: any) => ({ ...agent, where: agent.worker })),
     ...state.channels.map((channel: any) => ({ ...channel, where: "通道" })),
@@ -185,10 +230,13 @@ export function render(state: any, { color, columns }: { color: boolean; columns
   const whereRoom = Math.max(0, ...presence.map((one) => width(one.where)));
   for (const one of presence) {
     const head = `  ${one.online ? green("●") : red("○")} ${pad(one.name, nameRoom)}  `;
-    if (one.online) say(head + dim(one.where));
+    const fallback = one.fallback && state.agents.find((agent: any) => agent.id === one.fallback)?.name;
+    const handed = fallback ? `，活先交给 ${fallback}` : "";
+    const limited = one.limited ? `  ${yellow(`用量到上限，${when(one.limited.until)} 自动恢复${handed}`)}` : "";
+    if (one.online) say(head + dim(one.where) + limited);
     else
       say(
-        `${head}${dim(pad(one.where, whereRoom))}  ${red(`离线，最后在线 ${one.seenAt ? when(one.seenAt) : "没见过"}`)}`,
+        `${head}${dim(pad(one.where, whereRoom))}  ${red(`离线，最后在线 ${one.seenAt ? when(one.seenAt) : "没见过"}`)}${limited}`,
       );
   }
 
@@ -277,10 +325,10 @@ export function render(state: any, { color, columns }: { color: boolean; columns
     // What `tell` says is closed as soon as it's made, so this is where it's read; one line keeps the list a list.
     else if (card.kind === "notice" && card.text) parts.push([unlinked(card.text), dim]);
     if (!parts.length) continue;
-    const plain = parts.map(([text]) => text.replace(/\s*\n\s*/g, " ")).join(" → ");
+    const flat: [string, Style][] = parts.map(([text, look]) => [text.replace(/\s*\n\s*/g, " "), look]);
+    const plain = flat.map(([text]) => text).join(" → ");
     const lines = wrap(plain, room - indent.length, card.kind === "notice" ? 1 : 2);
-    if (lines.length === 1 && lines[0] === plain)
-      say(indent + parts.map(([text, look]) => look(text)).join(dim(" → ")));
+    if (lines.length === 1 && lines[0] === plain) say(indent + flat.map(([text, look]) => look(text)).join(dim(" → ")));
     else for (const line of lines) say(indent + line);
   }
 
@@ -292,6 +340,22 @@ export function render(state: any, { color, columns }: { color: boolean; columns
     const head = `  ${pad(line.name, ruleRoom)}  ${pad(line.every, everyRoom)}  下次 ${when(line.next)}`;
     const [where] = line.where ? wrap(`（在别处：${line.where}）`, room - width(head), 1) : [""];
     say(`  ${pad(line.name, ruleRoom)}  ${pad(line.every, everyRoom)}  ${dim("下次")} ${when(line.next)}${dim(where)}`);
+  }
+
+  const blocked = (state.blocked ?? []).slice(0, 5);
+  if (blocked.length) section(heading(`超过 ${blocked[0].blockedLimit} 层没有派发的事件`));
+  for (const event of blocked) {
+    const origin = event.originRun
+      ? `（第 ${event.originRun} 轮发出，第 ${event.hops} 层）`
+      : `（第 ${event.hops} 层）`;
+    const words = `${sourceName(event.source)} ${event.type} ${event.subject}${origin}`;
+    for (const line of wrap(`${words}${event.summary ? `：${event.summary}` : ""}`, room - 2, 2))
+      say(`  ${yellow(line)}`);
+    // No ready command: a rule takes an event by its source, whose key only that source holds, and a command line can't
+    // carry the event's detail. The owner sends it again from there, or looks at the round that sent it.
+    const from = event.originRun ? `；发出它的那一轮：agent-autoloop why ${event.originRun}` : "";
+    for (const line of wrap(`要续上，由「${sourceName(event.source)}」来源从 0 层重新发出它${from}`, room - 6))
+      say(dim(`      ${line}`));
   }
 
   const unrouted = state.unrouted.slice(0, 5);

@@ -10,7 +10,15 @@ type AgentOptions = {
   program?: string;
   timeout?: number;
 };
-export type Agent = AgentOptions & { name: string; worker: string; use: string; access: Access; maxActive?: number };
+export type Agent = AgentOptions & {
+  name: string;
+  worker: string;
+  use: string;
+  access: Access;
+  maxActive?: number;
+  /** Another agent that takes this one's work while it is held at its usage limit. */
+  fallback?: string;
+};
 export type Channel = { name: string; answerers?: string[]; links?: boolean };
 export type Tell = "always" | "needed" | "never";
 type EventFilter = { source: string; types: string[] };
@@ -19,10 +27,17 @@ type RuleWords = { skill?: string; prompt?: string };
 /** A session's name for clients that take it from the first line: {subject} and {id} filled in by the worker. */
 type RuleOptions = RuleWords & {
   title?: string;
+  /** The owner's labels, say for a project or a team: the hub only carries them, to clients and to the rule's rounds. */
+  tags?: string[];
   parallel?: number;
   maxActive?: number;
   resume?: boolean;
+  /** Omit the third-failure card only when every event in the retry matches one of these types. */
+  quietRetries?: string[];
   emits?: EventFilter;
+  /** A done round of this rule has to carry a receipt: one that ends on a plain line is sent back to be rewritten,
+   * and one that still has none after the asks is a failure, not work done. Off by default. */
+  doneRequiresReceipt?: boolean;
 };
 /** Without channels a rule's cards reach the default ones, or every channel if there are none; with them, only those. */
 type Reach = { channels?: string[] };

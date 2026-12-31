@@ -43,6 +43,7 @@ test("wire schemas agree with event and receipt boundaries", () => {
     { id: 7, type: "invalid" },
     { id: "one", type: "bad type" },
     { id: "one", type: "app.changed", subject: "有中文" },
+    { id: "one", type: "app.changed", link: "https://x.test/中文" },
   ]) {
     let accepted = true;
     try {
@@ -52,8 +53,17 @@ test("wire schemas agree with event and receipt boundaries", () => {
     }
     assert.equal(checkSchema("event", input).length === 0, accepted);
   }
+  const limitedUntil = "2030-01-01T01:00:00Z";
   for (const input of [
     { outcome: "done" },
+    { outcome: "nothing" },
+    { outcome: "failed" },
+    { outcome: "cancelled" },
+    { outcome: "done", limitedUntil },
+    { outcome: "nothing", limitedUntil },
+    { outcome: "failed", limitedUntil },
+    { outcome: "cancelled", limitedUntil },
+    { outcome: "failed", limitedUntil: "2030-01-01T01:00:00" },
     { outcome: "done", events: [{ id: "x", type: "app.changed" }] },
     { outcome: "unknown" },
     { outcome: "done", ask: [{ title: "选", text: "内容", options: ["一"] }] },
@@ -70,7 +80,25 @@ test("wire schemas agree with event and receipt boundaries", () => {
     } catch {
       accepted = false;
     }
-    assert.equal(checkSchema("result", input).length === 0, accepted);
+    assert.equal(checkSchema("result", input).length === 0, accepted, JSON.stringify(input));
+  }
+});
+
+test("a job can omit the receipt requirement or set it to a boolean", () => {
+  const job = {
+    run: 1,
+    token: "t",
+    attempt: 1,
+    session: null,
+    askFirst: [],
+    agent: { id: "a", name: "甲", use: "claude", access: "edit" },
+    context: { events: [], answers: [], timers: [], waiting: [], open: [], decided: [] },
+  };
+  const rule = { name: "意见", cwd: "~/x" };
+  assert.deepEqual(checkSchema("job", { ...job, rule }), []);
+  for (const doneRequiresReceipt of [true, false, "true", 1, null]) {
+    const errors = checkSchema("job", { ...job, rule: { ...rule, doneRequiresReceipt } });
+    assert.deepEqual(errors, typeof doneRequiresReceipt === "boolean" ? [] : ["job.rule.doneRequiresReceipt"]);
   }
 });
 
@@ -88,17 +116,22 @@ test("published text limits count Unicode characters, including astral code poin
   const event = { id: "x", type: "one", summary: "😀".repeat(200) };
   assert.deepEqual(checkSchema("event", event), []);
   assert.equal(parseEvent(event).summary, event.summary);
+  // Without the limit in it, a type one character too long reads as one written with the wrong characters.
+  assert.throws(() => parseEvent({ id: "x", type: "a".repeat(65) }), /64/);
   assert.deepEqual(checkSchema("tell-source", { key: "unicode", text: "😀".repeat(20000) }), []);
   const receipt = { outcome: "done", summary: "😀".repeat(500) };
   assert.deepEqual(checkSchema("result", receipt), []);
   assert.equal(parseResult(receipt).summary, receipt.summary);
 });
 
-test("usage must be an object of finite nonnegative amounts", () => {
-  for (const usage of [[1], { cost: -1 }, { cost: Infinity }, { input: NaN }]) {
+test("usage must be an object of finite nonnegative amounts in JavaScript's safe range", () => {
+  for (const usage of [[1], { cost: -1 }, { cost: Infinity }, { input: NaN }, { input: Number.MAX_SAFE_INTEGER + 1 }]) {
     assert.throws(() => parseResult({ outcome: "done", usage }));
     assert.ok(checkSchema("result", { outcome: "done", usage }).length);
   }
+  const largest = { input: Number.MAX_SAFE_INTEGER };
+  assert.deepEqual(parseResult({ outcome: "done", usage: largest }).usage, largest);
+  assert.deepEqual(checkSchema("result", { outcome: "done", usage: largest }), []);
 });
 
 test("timer timestamps are real calendar dates in the documented ISO format", () => {

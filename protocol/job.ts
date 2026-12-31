@@ -3,7 +3,7 @@ export type Job = {
   run: number;
   token: string;
   attempt: number;
-  rule: Pick<Rule, "name" | "cwd" | "skill" | "prompt" | "title" | "emits">;
+  rule: Pick<Rule, "name" | "cwd" | "skill" | "prompt" | "title" | "emits" | "doneRequiresReceipt">;
   agent: {
     id: string;
     name: string;
@@ -17,6 +17,8 @@ export type Job = {
     timeout?: number;
   };
   session: string | null;
+  /** Another run may still own the session. The id stays on the hub. */
+  sessionBusy?: boolean;
   askFirst: string[];
   context: {
     events: {
@@ -47,5 +49,7 @@ export type Job = {
     waiting: { key: string; about: string; at: string; events: string[] }[];
     open: { card: number; title: string; text: string; at: string }[];
     decided: { card: number; title: string; choice: string | null; at: string }[];
+    /** The rule's tags, as written; only when it has them. */
+    tags?: string[];
   };
 };

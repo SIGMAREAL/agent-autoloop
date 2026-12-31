@@ -6,7 +6,7 @@ export type Settings = {
   repo: string;
   internal: string[];
   admin_merge: string[];
-  check: { workflow: string; job: string };
+  check: { workflow: string; job: string; required?: string; ready_after_review?: boolean; follow_main?: boolean };
   ship: { workflow: string };
   review: {
     points: string;
@@ -68,6 +68,10 @@ export function settings(value: any, testLocalHealth = false): Settings {
     if (workflow !== undefined && !/^[\w.-]+\.ya?ml$/.test(workflow)) bad();
   }
   if (value.check?.job !== undefined && (typeof value.check.job !== "string" || !value.check.job)) bad();
+  if (value.check?.required !== undefined && (typeof value.check.required !== "string" || !value.check.required.trim()))
+    bad();
+  if (value.check?.ready_after_review !== undefined && typeof value.check.ready_after_review !== "boolean") bad();
+  if (value.check?.follow_main !== undefined && typeof value.check.follow_main !== "boolean") bad();
   if (health) {
     const url = new URL(health.url);
     const secure =
@@ -78,6 +82,8 @@ export function settings(value: any, testLocalHealth = false): Settings {
     new RegExp(jsPattern(health.pattern));
     const { require } = health;
     if (require !== undefined && (!require || typeof require !== "object" || Array.isArray(require))) bad();
+    // The health response must hold each value as it is: an object or a list there never equals one parsed here.
+    if (require && Object.values(require).some((value) => value !== null && typeof value === "object")) bad();
   }
   return {
     ...value,
@@ -88,6 +94,9 @@ export function settings(value: any, testLocalHealth = false): Settings {
     ...(health && { health: { require: {}, ...health } }),
   };
 }
+
+// Treat both sides of renames as changes and never execute a project's diff or text filters.
+export const DIFF = ["--no-renames", "--no-ext-diff", "--no-textconv"];
 
 export function git(root: string, ...args: string[]) {
   const options = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
@@ -100,13 +109,23 @@ export function git(root: string, ...args: string[]) {
   }).trim();
 }
 
+export function resolveCommit(bare: string, ref: string) {
+  try {
+    return git(bare, "rev-parse", "--verify", `${ref}^{commit}`);
+  } catch (error) {
+    if ((error as { status?: number }).status === 128) return undefined;
+    throw error;
+  }
+}
+
 export function readMainSettings(root: string, testLocalHealth = false, ref = "origin/main") {
   return settings(JSON.parse(git(root, "show", `${ref}:ops/delivery.json`)), testLocalHealth);
 }
 
 function globToRegExp(pattern: string) {
-  const parts = pattern.split(/(\*\*\/|\*)/).map((part) => {
+  const parts = pattern.split(/(\*\*\/|(?<=^|\/)\*\*$|\*)/).map((part) => {
     if (part === "**/") return "(?:.*/)?";
+    if (part === "**") return ".*";
     if (part === "*") return "[^/]*";
     return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   });
@@ -119,18 +138,7 @@ export const matches = (name: string, patterns: string[]) =>
 export function releaseRequired(root: string, base: string, head: string, patterns: string[]) {
   const isAncestor = spawnSync("git", ["merge-base", "--is-ancestor", base, head], { cwd: root, stdio: "ignore" });
   if (isAncestor.status !== 0) return true;
-  const records = git(
-    root,
-    "diff",
-    "--raw",
-    "-z",
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-    base,
-    head,
-    "--",
-  ).split("\0");
+  const records = git(root, "diff", "--raw", "-z", ...DIFF, base, head, "--").split("\0");
   for (let index = 0; index + 1 < records.length; index += 2) {
     const modes = records[index].replace(/^:/, "").split(" ").slice(0, 2);
     const plainFile = modes.every((mode) => PLAIN_FILE_MODES.includes(mode));

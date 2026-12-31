@@ -2,11 +2,12 @@
 // Importing this opens them all, which is why the checks that must survive a bad rules file import it late.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { storageOf } from "./storage.ts";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { HOME, RULES_FILE } from "./home.ts";
 import { privateDirectory } from "./files.ts";
-import { skippedOf, stateOf as state, viewStatements } from "./state.ts";
+import { runHistory, skippedOf, stateOf as state, viewStatements } from "./state.ts";
 import { cardHash, digest, whose as keyHolder } from "../kernel/credentials.ts";
 import { decide } from "../kernel/decide.ts";
 import { NotFound } from "../kernel/errors.ts";
@@ -34,7 +35,8 @@ export const environment = {
   publicUrl: process.env.AGENT_AUTOLOOP_PUBLIC_URL ?? "",
 };
 
-export const db = new DatabaseSync(join(HOME, "hub.db"));
+const databaseFile = join(HOME, "hub.db");
+export const db = new DatabaseSync(databaseFile);
 db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;");
 db.function("card_hash", { deterministic: true }, (id, at) => cardHash(environment, id, at));
 initialize(db);
@@ -57,6 +59,27 @@ const format = digest(
 );
 let current = openView(db, format);
 db.exec(CARD_HASH_INDEX);
+// These indexes serve the host's read queries. SQLite can build them from an existing projection without replaying facts.
+db.exec(`
+  CREATE INDEX IF NOT EXISTS projection_run_history
+    ON projections(collection, json_extract(data,'$.rule'), json_extract(data,'$.id'))
+    WHERE collection='runs';
+  CREATE INDEX IF NOT EXISTS projection_run_counts
+    ON projections(collection, json_extract(data,'$.rule'), json_extract(data,'$.agent'), json_extract(data,'$.state'),
+      json_extract(data,'$.attempts'), json_extract(data,'$.finished_at'), json_extract(data,'$.usage'))
+    WHERE collection='runs';
+  CREATE INDEX IF NOT EXISTS projection_delivery_latest
+    ON projections(collection, json_extract(data,'$.channel'), json_extract(data,'$.card_id'))
+    WHERE collection='deliveries';
+  DROP INDEX IF EXISTS projection_run_spending;
+  CREATE INDEX IF NOT EXISTS projection_run_spending_attempts
+    ON projections(collection, json_extract(data,'$.finished_at'), json_extract(data,'$.claimed_at'),
+      json_extract(data,'$.usage'), json_extract(data,'$.attempts'))
+    WHERE collection='runs';
+  CREATE INDEX IF NOT EXISTS projection_event_blocked
+    ON projections(collection, json_extract(data,'$.blocked'), json_extract(data,'$.id'))
+    WHERE collection='events';
+`);
 
 export const all = <T>(sql: string, params: SQLInputValue[] = []) =>
   db
@@ -146,14 +169,28 @@ export function cardByToken(token: string) {
 
 export const view = (card: Row, ref: string | null = null, links = false) =>
   query.cardView(card, environment, ref, links);
+export const blocked = (limit = 20) => query.blocked(getView(), limit);
 export const unrouted = (limit = 20) => query.unrouted(getView(), limit);
 export const skipped = (rule: string, since: string, everything = false) => skippedOf(all, rule, since, everything);
+export const runsOfRule = (rule?: string, before?: number) => snapshot(() => runHistory(all, rules, rule, before));
+
 /** Read in one snapshot: its seq is where the log stood for all of it, for a client to go on in /v1/stream from. */
 export function stateOf(now = Date.now(), before?: number) {
+  const storage = storageOf(databaseFile);
+  return snapshot(() => {
+    const latest = getView();
+    return {
+      seq: latest.seq,
+      storage,
+      ...state(now, before, query.configuration(latest), { all, view, blocked, unrouted }),
+    };
+  });
+}
+
+function snapshot<T>(read: () => T): T {
   db.exec("BEGIN");
   try {
-    const latest = getView();
-    return { seq: latest.seq, ...state(now, before, query.configuration(latest), { all, view, unrouted }) };
+    return read();
   } finally {
     db.exec("COMMIT");
   }
