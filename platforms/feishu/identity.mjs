@@ -114,3 +114,54 @@ export function configFrom(dir, pages = {}, read) {
     ai,
   };
 }
+
+// Resolve names for display only. Bind every chat to the configured app and every person to the tenant.
+export async function directory(c, send = feishu) {
+  const auth = await send("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ app_id: c.appId, app_secret: c.appSecret }),
+  });
+  if (!auth.tenant_access_token) deny(503);
+  const get = async (path) => {
+    const res = await send("https://open.feishu.cn/open-apis/im/v1/chats/" + path, {
+      headers: { Authorization: "Bearer " + auth.tenant_access_token },
+    });
+    if (res.code !== 0) deny(503);
+    return res.data;
+  };
+  const people = new Map();
+  const groups = await Promise.all(
+    c.chats.map(async (id) => {
+      const chat = await get(encodeURIComponent(id));
+      let cursor = "";
+      do {
+        const params = new URLSearchParams({ member_id_type: "open_id", page_size: "100" });
+        if (cursor) params.set("page_token", cursor);
+        const data = await get(encodeURIComponent(id) + "/members?" + params);
+        for (const i of data.items) {
+          if (!i.is_agent && i.tenant_key === c.tenant && /^ou_\w+$/.test(i.member_id)) people.set(i.member_id, i.name);
+        }
+        cursor = data.has_more && data.page_token;
+      } while (cursor);
+      return { id, name: chat.name };
+    }),
+  );
+  return { groups, members: [...people].map(([id, name]) => ({ id, name })) };
+}
+
+export function directoryConfig(t, project) {
+  return {
+    appId: t.appId,
+    appSecret: t.appSecret,
+    tenant: t.memberDirect.tenantKey,
+    chats: [
+      ...new Set([
+        ...t.chatIds,
+        ...t.mentionGroups.groups.map((g) => g.chatId),
+        ...t.dedicatedGroups.map((g) => g.chatId),
+        project.chatId,
+      ]),
+    ],
+  };
+}

@@ -1,3 +1,4 @@
+import { decide, policy } from "../../../platforms/core/rbac.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { source as platformSource } from "../../../platforms/core/policy.mjs";
 import { createHash } from "node:crypto";
@@ -64,6 +65,20 @@ export function memberContext(config, path) {
     throw Error("invalid_member_events");
   const scoped = member(config, subject).config;
   // A verified direct-user relay and this event's tenant-scoped subject must agree first.
+  if (config.access) {
+    const p = policy(config.access.file);
+    const can = (op) => {
+      try {
+        decide(p, { ...config.access, platform: config.platform, actor: subject, conversation: subject }, op);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if ((can("detail") || can("raw")) && config.operationsStats?.readonlyRole)
+      return { ...scoped, newUserDrag: config.operationsStats, rawProductionData: can("raw") };
+    return scoped;
+  }
   if (config.members.fullAccessSubjects?.includes(subject))
     return { ...scoped, newUserDrag: config.operationsStats, rawProductionData: true };
   return scoped;

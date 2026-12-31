@@ -341,3 +341,21 @@ test("A2UI separates observed causes from a candidate or unresolved boundary", a
   assert.match(text, /同会话现场 · 主线程长任务/);
   assert.match(text, /候选线索 · 上一进程补传/);
 });
+
+test("a pending feedback card cannot be confirmed after the group loses bug permission", async (t) => {
+  const { inbox, tools, records } = fixture(t);
+  await records.prepare(input, tools);
+  records.sent(id, "om_card");
+  const file = join(inbox.dir, "access"),
+    realm = "1".repeat(64),
+    platform = "feishu";
+  const restricted = new BugConfirmations(inbox, { ...cfg, platform, access: { file, realm, route: "bugs" } });
+  const bugs = { platform, realm, conversation: cid, allow: ["bugs"], shared: ["bugs"], disabled: ["bugs"] };
+  const save = () =>
+    writeFileSync(file, JSON.stringify({ owner: [realm + ":" + id], roles: {}, routes: { bugs } }), { mode: 0o600 });
+  save();
+  assert.equal(restricted.answer("om_card", "ou_sender", "confirm"), false);
+  bugs.disabled = [];
+  save();
+  assert.equal(restricted.answer("om_card", "ou_sender", "confirm"), true);
+});

@@ -51,3 +51,36 @@ test("device handshake is one-use and never sends Feishu tokens or device codes 
   assert(!JSON.stringify(user).includes("private"));
   await assert.rejects(d.poll(start.handle));
 });
+
+test("turning off analytics closes existing data links but keeps shared documents", async (t) => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { hash, realm } = await import("../../../platforms/core/rbac.mjs");
+  const dir = mkdtempSync(tmpdir() + "/stats-revoke-");
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const file = dir + "/access",
+    platform = "feishu",
+    org = realm(platform, "corp", "app"),
+    scope = "oc_ops";
+  const c = { tenant: "corp", appId: "app", chats: [scope], ai: { platform, access: { file } } };
+  const ops = {
+    platform,
+    realm: org,
+    conversation: hash(scope),
+    allow: ["statistics", "pages"],
+    shared: ["statistics", "pages"],
+  };
+  const save = () =>
+    writeFileSync(file, JSON.stringify({ owner: [org + ":" + hash("owner")], roles: {}, routes: { ops } }), {
+      mode: 0o600,
+    });
+  const open = (source) =>
+    authorize({ open_id: "ou_user", tenant_key: "corp" }, { scope, source }, c, async () => true);
+  save();
+  await open("onboarding");
+  ops.disabled = ["statistics"];
+  save();
+  await assert.rejects(open("onboarding"));
+  await assert.rejects(open("operations"));
+  await open("document");
+});
