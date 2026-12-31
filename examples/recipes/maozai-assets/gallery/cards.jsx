@@ -13,6 +13,7 @@ import {
   PlayIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { durationLabel } from "./media.mjs";
 import { bytes } from "./catalog.mjs";
 
 function Placeholder({ file }) {
@@ -80,8 +81,7 @@ function Thumbnail({ file }) {
             onError={() => setBroken(true)}
             onLoadedMetadata={({ target: t }) => {
               fit(t.videoWidth, t.videoHeight);
-              if (Number.isFinite(t.duration))
-                setDuration(Math.floor(t.duration / 60) + ":" + String(Math.floor(t.duration % 60)).padStart(2, "0"));
+              if (Number.isFinite(t.duration)) setDuration(durationLabel(t.duration));
             }}
           />
         ))

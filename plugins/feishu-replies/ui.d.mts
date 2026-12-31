@@ -1,4 +1,10 @@
 export function messageView(title: string, answer: string, progress?: boolean): any;
+export type MediaResolver = (item: {
+  url: string;
+  index: number;
+  kind: "image" | "video";
+  name: string;
+}) => Promise<{ key: string; duration?: number } | null>;
 export type FormOptions = { name: string; fields: string[]; actions: string[] };
 export function renderA2ui(
   view: unknown,
@@ -6,6 +12,7 @@ export function renderA2ui(
     tone?: "info" | "success" | "warning" | "error" | "muted";
     update?: boolean;
     form?: FormOptions;
+    media?: MediaResolver;
     image?: (url: string) => Promise<string | null>;
   },
 ): Promise<any>;

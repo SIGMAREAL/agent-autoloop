@@ -137,6 +137,12 @@ if (config.assets) {
       .events.filter((e) => e.type === "feishu.feedback")
       .map((e) => JSON.parse(e.detail).deliveryId);
   const assets = new AssetTools(inbox, assetClient(config.assets.keyFile), current);
+  const assetLayout = z
+    .enum(["auto", "list"])
+    .optional()
+    .describe(
+      "Use auto to show image thumbnails and video posters inline when sharing. Use list for filenames only or sensitive previews. Never share for an internal lookup.",
+    );
   const path = z.string().min(1).max(1000);
   register(
     "read_request",
@@ -160,6 +166,7 @@ if (config.assets) {
       query: z.string().max(200).default(""),
       offset: z.number().int().nonnegative().default(0),
       share: z.boolean().default(false),
+      layout: assetLayout,
       paths: z.array(z.string().max(1000)).min(1).max(100).optional(),
     },
     (args) => assets.search(args),
@@ -217,12 +224,13 @@ if (config.assets) {
           .max(10),
         folder: z.string().min(1).max(250),
         share: z.boolean().default(false),
+        layout: assetLayout,
       },
       async (args) => {
         const result = await history.save(args, assets.client);
         if (args.share && result.saved.length) {
           try {
-            result.uiCard = await assets.card(result.saved, true);
+            result.uiCard = await assets.card(result.saved, true, args.layout);
           } catch {
             result.shareError = "use_search_assets_with_saved_paths";
           }
@@ -616,7 +624,7 @@ if (config.operationsStats) {
         ? {
             view: viewInput
               .describe(
-                "Compose the live A2UI view for this question. Choose metric, group, chart and blocks in reading order. For school ranking use invitationCodes and signups/school. For users without drags use withoutDrag. Add Records only for authorized detail questions. Use Trend for time series, Ranking for comparisons, Notes to explain counting. Preserve previous constraints on follow-ups.",
+                "Compose the live A2UI view for this question. Choose metric, group, chart and blocks in reading order. For school ranking use invitationCodes and signups/school. For users without drags use withoutDrag. Add Records only for authorized detail questions. MetricStrip, Trend and Ranking also compose the Feishu card. Use Trend for time series, Ranking for comparisons, Notes to explain counting. Preserve previous constraints on follow-ups.",
               )
               .optional(),
           }

@@ -224,6 +224,18 @@ export function queryCards(dir, repo, rows, q) {
     stats,
     notes.filter(Boolean).join("\n"),
     visible.length ? [table] : [],
+    [
+      {
+        component: "MetricStrip",
+        payload: {
+          items: [
+            { label: "Bug 总数", value: filtered.length, unit: "个" },
+            { label: "未关闭", value: open.length, unit: "个" },
+            { label: "未指派", value: open.filter((p) => p.owner === "未指派").length, unit: "个" },
+          ],
+        },
+      },
+    ],
   );
 }
 

@@ -3,7 +3,16 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { saveView, loadView, reportSections, reportView, withReportLink } from "@agent-autoloop/feishu-a2ui";
+import {
+  compose,
+  metrics,
+  unit,
+  saveView,
+  loadView,
+  reportSections,
+  reportView,
+  withReportLink,
+} from "@agent-autoloop/feishu-a2ui";
 import { statsWindow } from "./new-user-drag.mjs";
 
 export const onboardingNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
@@ -99,6 +108,67 @@ export function loadPlan(dir, id) {
   return JSON.parse(body);
 }
 
+// Never sum per-day or per-code users to construct a deduplicated total.
+export function reportBlocks(plan, stats) {
+  const { metric } = plan;
+  const isJourney = plan.source === "onboarding";
+  if (plan.onboardingView === "issues") return [];
+  const totals = (plan.onboardingView ? stats.flows?.[plan.onboardingView] : stats)?.totals;
+  if (!totals) return [];
+  const labels = isJourney ? { people: "进入引导", completed: "已完成", inactive: "超时未继续" } : metrics;
+  const invite = invitationMetrics.includes(metric);
+  if (invite && Array.isArray(stats.invitations) && !stats.invitations.some((row) => row.found)) return [];
+  const fields = isJourney
+    ? Object.keys(labels)
+    : [
+        ...new Set([
+          metric,
+          ...(invite ? ["signups", "accounts", "uses"] : ["newUsers", "withDrag", "withoutDrag", "registrations"]),
+        ]),
+      ];
+  const items = fields
+    .filter((k) => Number.isSafeInteger(totals[k]) && totals[k] >= 0)
+    .slice(0, 3)
+    .map((k) => ({ label: labels[k], value: totals[k], unit: unit(k) }));
+  const blocks = [];
+  for (const component of isJourney ? ["MetricStrip"] : plan.blocks) {
+    if (component === "MetricStrip" && items.length) blocks.push({ component, payload: { items } });
+    if (
+      component === "Trend" &&
+      stats.daily?.length > 1 &&
+      stats.daily.length <= 31 &&
+      stats.daily.every((d) => Number.isSafeInteger(d[metric]) && d[metric] >= 0 && /^\d{4}-\d\d-\d\d$/.test(d.date))
+    ) {
+      blocks.push({
+        component,
+        payload: {
+          label: metrics[metric] + " · 每日" + unit(metric) + "数",
+          type: plan.chart,
+          values: stats.daily.map((d) => ({ label: d.date.slice(5), value: d[metric] })),
+        },
+      });
+    }
+    if (component === "Ranking" && invite && plan.group === "school" && stats.invitations) {
+      const rows = stats.invitations.filter((r) => r.found && Number.isSafeInteger(r[metric]) && r[metric] >= 0);
+      // A school may have several codes. Only the live view has distinct users across them.
+      if (
+        rows.length < 2 ||
+        rows.some((r) => !r.label || r.label.length > 30) ||
+        new Set(rows.map((r) => r.label)).size !== rows.length
+      )
+        continue;
+      const values = rows
+        .sort((a, b) => b[metric] - a[metric])
+        .slice(0, 10)
+        .map((r) => ({ label: r.label, value: r[metric] }));
+      blocks.push({
+        component,
+        payload: { label: metrics[metric] + (rows.length > 10 ? " · 前 10 名" : ""), type: "bar", values },
+      });
+    }
+  }
+  return blocks;
+}
 export function attachView(config, args, stats, detailDir) {
   if (!config.viewStore) return stats;
   const relay = JSON.parse(readFileSync(config.cardNotifications.relayConfig, "utf8"));
@@ -132,6 +202,7 @@ export function attachView(config, args, stats, detailDir) {
           t.withoutDrag +
           " 人。";
   const view = first ? withReportLink(loadView(config.stateDir, first.text), url) : reportView(title, summary, url);
+  compose(view, reportBlocks(plan, stats), 1);
   const card = { title, text: saveView(config.stateDir, view) };
   return {
     ...stats,

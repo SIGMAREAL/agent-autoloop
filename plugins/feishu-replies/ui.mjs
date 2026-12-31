@@ -1,4 +1,10 @@
-import { templateFor, tones, gap } from "./design.mjs";
+export { mediaType, previewLimit } from "./media-types.mjs";
+import { Catalog, DynamicValueSchema } from "@a2ui/web_core/v1_0";
+import { z } from "zod";
+import { templateFor, tones, gap, cardModules, cardCatalogId, moduleDefinitions } from "./design.mjs";
+import { renderBlock } from "./blocks.mjs";
+export { compose, metrics, unit } from "./design.mjs";
+import { imageKey } from "./upload.mjs";
 export { reportSections, messageView, resourceView, reportView, withReportLink } from "./design.mjs";
 import { MessageProcessor, NodeResolver, ResolvedBinding, getValue } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
@@ -8,6 +14,12 @@ export { pullRequestViews } from "./pr-view.mjs";
 export { pullRequestNotice, issueCreatedView, issueResultView } from "./github-view.mjs";
 export { saveView, loadView } from "./artifacts.mjs";
 
+const extended = new Catalog(
+  cardCatalogId,
+  "1.0",
+  [...basicCatalog.components.values(), ...moduleDefinitions(Object.values(cardModules).flat(), z, DynamicValueSchema)],
+  [...basicCatalog.functions.values()],
+);
 const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image", "Modal"]);
 function navigation(url) {
   if (typeof url === "string" && /^https:\/\/maozai-ops\.zhuyuxiang2xpi\.workers\.dev\/v\/[a-f0-9]{64}$/.test(url))
@@ -39,7 +51,7 @@ function literalOrPath(value) {
 }
 
 // This is a snapshot adapter, not a second A2UI interpreter. Official Core owns protocol validation and binding scopes.
-export async function renderA2ui(view, { image, form, tone = "info", update = false } = {}) {
+export async function renderA2ui(view, { media, image, form, tone = "info", update = false } = {}) {
   const message = view?.messages?.[0],
     surface = message?.createSurface;
   if (
@@ -48,14 +60,21 @@ export async function renderA2ui(view, { image, form, tone = "info", update = fa
     view.messages.length !== 1 ||
     message.version !== "1.0" ||
     !surface ||
-    surface.catalogId !== basicCatalog.id ||
+    ![basicCatalog.id, cardCatalogId].includes(surface.catalogId) ||
     !Array.isArray(surface.components) ||
     surface.components.length > 500
   )
     throw new Error("unsupported_a2ui_surface");
   const isForm = templateFor(surface.surfaceId).name === "Form";
   if (form && !isForm) throw Error("unsupported_a2ui_form");
+  const modules = surface.catalogId === cardCatalogId ? cardModules[surface.surfaceId] || [] : [];
+  const used = new Set();
   for (const c of surface.components) {
+    if (modules.includes(c.component)) {
+      if (used.has(c.component) || c.payload?.["@path"] !== "/" + c.component) throw Error("invalid_card_block");
+      used.add(c.component);
+      continue;
+    }
     if (form && c.component === "Card" && c.id === form.name) continue;
     if (
       form &&
@@ -87,11 +106,12 @@ export async function renderA2ui(view, { image, form, tone = "info", update = fa
         throw new Error("unsupported_a2ui_action");
     }
   }
-  const processor = new MessageProcessor([basicCatalog], undefined, { version: "v1.0" });
+  const processor = new MessageProcessor([basicCatalog, extended], undefined, { version: "v1.0" });
   let resolver;
   try {
     await processor.processMessages(view.messages);
     resolver = new NodeResolver(processor.model.getSurface(surface.surfaceId));
+    const decorations = new Set();
     const definitions = new Map(surface.components.map((c) => [c.id, c]));
     let tables = 0;
     const plain = (content) => ({ tag: "plain_text", content });
@@ -99,6 +119,12 @@ export async function renderA2ui(view, { image, form, tone = "info", update = fa
     const render = async (node, allowTables = true, inForm = false) => {
       if (!node || node.state !== "resolved") throw new Error("unresolved_a2ui_component");
       const p = getValue(node.props);
+      if (modules.includes(node.type)) {
+        if (!allowTables || inForm) throw Error("invalid_block_position");
+        const block = await renderBlock(node.type, value(p.payload), media, surface);
+        if (surface.surfaceId === "operations") for (const element of block) decorations.add(element);
+        return block;
+      }
       switch (node.type) {
         case "Column":
           return (await Promise.all(p.children.map((child) => render(child, allowTables, inForm)))).flat();
@@ -206,7 +232,7 @@ export async function renderA2ui(view, { image, form, tone = "info", update = fa
           if (!isAvatarUrl(url)) throw Error("unsupported_avatar_url");
           const key = await image?.(url);
           if (!key) return [];
-          if (!/^img_[\w-]+$/.test(key)) throw Error("invalid_image_key");
+          if (!imageKey(key)) throw Error("invalid_image_key");
           const description = p.description instanceof ResolvedBinding ? p.description.value : p.description;
           return [
             {
@@ -224,16 +250,20 @@ export async function renderA2ui(view, { image, form, tone = "info", update = fa
           throw new Error("unsupported_a2ui_component");
       }
     };
-    return {
+    const card = {
       schema: "2.0",
       config: {
         wide_screen_mode: true,
         ...(update ? { update_multi: true } : {}),
-        ...(isForm ? { enable_forward: false } : {}),
+        ...(isForm || used.has("Gallery") ? { enable_forward: false } : {}),
       },
       header: { template: tones[tone][0], title: { tag: "plain_text", content: view.title } },
       body: { elements: await render(getValue(resolver.rootNode)) },
     };
+    // Keep the full paginated details and destination when a chart would exceed the Feishu patch budget.
+    if (decorations.size && Buffer.byteLength(JSON.stringify(card)) > 30000)
+      card.body.elements = card.body.elements.filter((e) => !decorations.has(e));
+    return card;
   } finally {
     resolver?.dispose();
     processor.dispose();
