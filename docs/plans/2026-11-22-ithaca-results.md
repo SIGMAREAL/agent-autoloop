@@ -6,7 +6,7 @@
 
 **Architecture:** A send-only plugin reads a compact read-only SQLite snapshot from the configured execution host. It selects confirmed close/enrich/PR outcomes or human blockers, stores delivery receipts, and reuses the official A2UI GitHub item layout. Its separate process leaves the active Ithaca trial, bot listener and hub unchanged.
 
-**Tech Stack:** Node 24+, SQLite, existing SSH, official lark-cli bot profile, pinned @agent-autoloop/feishu-a2ui.
+**Tech Stack:** Node 24+, SQLite, existing SSH, official lark-cli bot profile, pinned @agent-autoloop/a2ui.
 
 ## Task 1: Result boundary and delivery
 
@@ -19,7 +19,7 @@ Files: plugins/ithaca-results/{core,source,main}.mjs and package manifests; test
 
 ## Task 2: Shared A2UI result view
 
-Files: plugins/feishu-replies/{github-view,ui}.mjs, ui.d.mts, test/ui.test.mjs.
+Files: platforms/feishu/{github-view,ui}.mjs, ui.d.mts, test/ui.test.mjs.
 
 1. Add a failing test that result metadata and PR/Issue navigation use the existing GitHub item layout.
 2. Add a result view and optional item detail using the official MessageProcessor and existing adapter.

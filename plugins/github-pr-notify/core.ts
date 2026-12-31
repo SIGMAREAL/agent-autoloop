@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { canonicalAvatarUrl } from "@agent-autoloop/feishu-a2ui/avatar-url";
+import { canonicalAvatarUrl } from "@agent-autoloop/a2ui/avatar-url";
 
 export type Config = {
   viewStore?: string;
@@ -287,6 +287,6 @@ export async function renderCard(
   const payload = JSON.parse(card.text);
   if (payload.schema !== SCHEMA) throw new Error("通道拒绝非 PR 通知");
   const pr = validatePR(c, payload);
-  const { pullRequestNotice, renderA2ui } = await import("@agent-autoloop/feishu-a2ui");
+  const { pullRequestNotice, renderA2ui } = await import("@agent-autoloop/feishu-adapter");
   return renderA2ui(pullRequestNotice(pr), { ...options, page: { dir: c.viewStore, chat: c.chatId } });
 }

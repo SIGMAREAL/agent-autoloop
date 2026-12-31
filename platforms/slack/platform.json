@@ -1,0 +1,19 @@
+{
+  "id": "slack",
+  "label": "Slack",
+  "capabilities": [
+    "send",
+    "receive",
+    "feedback",
+    "issues",
+    "pulls",
+    "media",
+    "statistics",
+    "raw",
+    "assets",
+    "receipts",
+    "actor"
+  ],
+  "eventType": "slack.feedback",
+  "schema": "petwins.slack.message.v1"
+}

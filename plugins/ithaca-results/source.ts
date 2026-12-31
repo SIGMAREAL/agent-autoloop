@@ -1,4 +1,4 @@
-import { run } from "@agent-autoloop/feishu-a2ui/cli";
+import { run } from "@agent-autoloop/feishu-adapter/cli";
 
 // Only result metadata crosses the host boundary; prompts, bodies and raw logs stay on the execution host.
 export function snapshotScript(database: string, project: string) {

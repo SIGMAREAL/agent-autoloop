@@ -1,0 +1,14 @@
+{
+  "name": "@agent-autoloop/a2ui",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "exports": {
+    ".": "./index.mjs",
+    "./*": "./*.mjs"
+  },
+  "dependencies": {
+    "@a2ui/web_core": "0.15.0",
+    "zod": "3.25.76"
+  }
+}

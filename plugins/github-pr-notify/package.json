@@ -7,6 +7,7 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@agent-autoloop/feishu-a2ui": "file:../feishu-replies"
+    "@agent-autoloop/a2ui": "file:../../packages/a2ui",
+    "@agent-autoloop/feishu-adapter": "file:../../platforms/feishu"
   }
 }

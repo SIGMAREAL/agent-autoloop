@@ -1,98 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
-export const hash = (v) => createHash("sha256").update(v).digest("hex");
-export const token = () => randomBytes(32).toString("hex");
-export function deny(status = 403) {
-  throw Object.assign(Error("access_denied"), { status });
-}
+import { hash, deny } from "../../platforms/core/access.mjs";
+import { identity } from "../../platforms/core/policy.mjs";
+export { hash, deny, token } from "../../platforms/core/access.mjs";
+export const { members, deviceLogin, userId, sessionUser, configFrom: configure } = await identity();
 export async function authorize(user, plan, c, member) {
-  if (!user || !c.tenant || user.tenant_key !== c.tenant || !/^ou_\w+$/.test(user.open_id)) deny();
+  const actor = userId(user, c);
   if ((plan.detail || plan.source === "invitations") && plan.scope !== c.detail) deny();
-  if (plan.scope === "dm:" + hash(user.open_id)) return;
-  if (!c.chats.includes(plan.scope) || !(await member(plan.scope, user.open_id))) deny();
-}
-export async function feishu(url, options) {
-  const res = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(10000) });
-  return res.json();
-}
-export function deviceLogin(c, send = feishu, now = Date.now) {
-  const pending = new Map();
-  return {
-    async start() {
-      for (const [key, v] of pending) if (v.exp <= now()) pending.delete(key);
-      if (pending.size >= 40) deny(429);
-      const result = await send("https://accounts.feishu.cn/oauth/v1/device_authorization", {
-        method: "POST",
-        headers: { Authorization: "Basic " + Buffer.from(c.appId + ":" + c.appSecret).toString("base64") },
-        body: new URLSearchParams({ client_id: c.appId, scope: "" }),
-      });
-      if (
-        !result.device_code ||
-        !result.verification_uri_complete?.startsWith("https://accounts.feishu.cn/oauth/v1/device/verify?")
-      )
-        deny(503);
-      const handle = token(),
-        interval = Math.max(result.interval || 5, 5) * 1000;
-      pending.set(handle, {
-        code: result.device_code,
-        next: now() + interval,
-        interval,
-        exp: now() + Math.min(600, result.expires_in) * 1000,
-      });
-      return { handle, url: result.verification_uri_complete, code: result.user_code, interval };
-    },
-    async poll(handle) {
-      const p = pending.get(handle);
-      if (!p || p.exp <= now()) deny(410);
-      if (now() < p.next) return null;
-      p.next = Infinity;
-      const data = await send("https://accounts.feishu.cn/oauth/v3/token", {
-        method: "POST",
-        body: new URLSearchParams({
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-          device_code: p.code,
-          client_id: c.appId,
-          client_secret: c.appSecret,
-        }),
-      });
-      if (["authorization_pending", "slow_down"].includes(data.error)) {
-        if (data.error === "slow_down") p.interval += 5000;
-        p.next = now() + p.interval;
-        return null;
-      }
-      pending.delete(handle);
-      if (!data.access_token) deny(410);
-      const profile = await send("https://open.feishu.cn/open-apis/authen/v1/user_info", {
-        headers: { Authorization: "Bearer " + data.access_token },
-      });
-      if (profile.code !== 0 || !profile.data?.open_id || profile.data.tenant_key !== c.tenant) deny();
-      return { open_id: profile.data.open_id, tenant_key: profile.data.tenant_key };
-    },
-  };
-}
-export function members(c) {
-  let current;
-  return async (chat, user) => {
-    if (!current || current.exp < Date.now()) {
-      const r = await feishu("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ app_id: c.appId, app_secret: c.appSecret }),
-      });
-      if (!r.tenant_access_token) deny(503);
-      current = { access: r.tenant_access_token, exp: Date.now() + (r.expire - 60) * 1000 };
-    }
-    let cursor = "";
-    do {
-      const params = new URLSearchParams({ member_id_type: "open_id", page_size: "100" });
-      if (cursor) params.set("page_token", cursor);
-      const res = await feishu(
-        "https://open.feishu.cn/open-apis/im/v1/chats/" + encodeURIComponent(chat) + "/members?" + params,
-        { headers: { Authorization: "Bearer " + current.access } },
-      );
-      if (res.code !== 0) deny(503);
-      if (res.data.items.some((i) => !i.is_agent && i.member_id === user)) return true;
-      cursor = res.data.has_more && res.data.page_token;
-    } while (cursor);
-    return false;
-  };
+  if (plan.scope === "dm:" + hash(actor)) return actor;
+  if (!c.chats.includes(plan.scope) || !(await member(plan.scope, actor))) deny();
+  return actor;
 }

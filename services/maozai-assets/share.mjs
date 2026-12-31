@@ -1,5 +1,5 @@
 import { shell } from "../../web/apps/assistant/shell.mjs";
-import { mediaType } from "../../plugins/feishu-replies/media-types.mjs";
+import { mediaType } from "../../packages/a2ui/media-types.mjs";
 
 // Only a hashed, expiring snapshot is stored. The link cannot list other objects or select arbitrary paths.
 const headers = {

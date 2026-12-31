@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { analyze, journeyReply } from "../onboarding.mjs";
 import { editPlan } from "../data.mjs";
-import { viewPlan } from "../../feishu-feedback/ai/view-link.mjs";
+import { viewPlan } from "../../feedback/ai/view-link.mjs";
 
 function attempt(person, steps, status = "inactive", start = 1000) {
   return [

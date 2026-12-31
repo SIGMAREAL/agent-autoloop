@@ -4,7 +4,7 @@
 
 **Goal:** Make this Fork the development source for the running Feishu -> Autoloop -> Codex -> GitHub Issue -> original-group card workflow.
 
-**Architecture:** Keep the existing independently installed relay and AI packages together under `services/feishu-feedback/`. They use the documented standard event HTTP API and built-in Codex adapter; no new plugin discovery path or core dependency is needed. Private configuration, SQLite state, credentials, authorized chat and Issue destination remain outside Git and unchanged. The new repository owns implementation; Petwins retains historical acceptance and links to the new source.
+**Architecture:** Keep the existing independently installed relay and AI packages together under `services/feedback/`. They use the documented standard event HTTP API and built-in Codex adapter; no new plugin discovery path or core dependency is needed. Private configuration, SQLite state, credentials, authorized chat and Issue destination remain outside Git and unchanged. The new repository owns implementation; Petwins retains historical acceptance and links to the new source.
 
 **Tech Stack:** Node >=24, official Lark SDK, MCP SDK, SQLite, official Codex and Feishu/GitHub CLIs, existing launchd services.
 
@@ -16,7 +16,7 @@
 
 ## 2. Complete independent recipe
 
-- Place both packages, their locks and 44 existing behavioral tests at `services/feishu-feedback/`.
+- Place both packages, their locks and 44 existing behavioral tests at `services/feedback/`.
 - Update relative documentation, development/install/test commands, package identity and root Chinese/English discovery links.
 - Preserve the existing wire schema, environment/config keys, SQLite layout, delivery IDs and GitHub markers to avoid treating old feedback as new.
 - Run the completion gate against this repository's real Codex adapter, not an optional locally installed checkout.

@@ -9,13 +9,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 import type { ChannelContext } from "../host/channels.ts";
-import replies from "../plugins/feishu-replies/channel.ts";
+import replies from "../platforms/feishu/channel.ts";
 
 const compatible: (context: ChannelContext) => Promise<void> = replies;
 assert.ok(compatible);
 
 const root = join(import.meta.dirname, "..");
-const entry = join(root, "plugins/feishu-replies");
+const entry = join(root, "platforms/feishu");
 const scratch = mkdtempSync(join(tmpdir(), "feishu-replies-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const load = async () => {
@@ -264,7 +264,7 @@ test(
 );
 
 test("view-only routes share one destination, suppress failure chatter and reject unrelated rules", async () => {
-  const { saveView } = await import("../plugins/feishu-replies/ui.mjs");
+  const { saveView } = await import("../platforms/feishu/ui.mjs");
   const { createHash } = await import("node:crypto");
   const dir = join(scratch, "view-only"),
     capture = join(dir, "sent.jsonl"),
@@ -279,7 +279,7 @@ test("view-only routes share one destination, suppress failure chatter and rejec
     fake,
     `import {appendFileSync} from 'node:fs';let s='';for await(const c of process.stdin)s+=c;appendFileSync(${JSON.stringify(capture)},s+'\\n');console.log(JSON.stringify({ok:true,identity:process.argv.includes('feedback-reply-11')?'user':'bot',data:{message_id:'om_card'}}));`,
   );
-  const { issueCreatedView } = await import("../plugins/feishu-replies/ui.mjs");
+  const { issueCreatedView } = await import("../platforms/feishu/ui.mjs");
   const text = saveView(dir, issueCreatedView("org/repo", { number: 1, title: "example" }));
   const queue = [
     { ...card, rule: "query", text },

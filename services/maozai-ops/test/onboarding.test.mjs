@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { queryJourney, report } from "../onboarding.mjs";
 import { editPlan } from "../data.mjs";
-import { viewPlan } from "../../feishu-feedback/ai/view-link.mjs";
+import { viewPlan } from "../../feedback/ai/view-link.mjs";
 const rows = [
   ["inactive", ["entry", "newPet.auth.nickname", "newPet.upload", "newPet.guide", "newPet.upload"], 2, 3],
   [

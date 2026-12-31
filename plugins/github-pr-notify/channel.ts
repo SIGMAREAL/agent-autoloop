@@ -1,5 +1,5 @@
 import { readConfig, renderCard, run } from "./core.ts";
-import { Avatars } from "@agent-autoloop/feishu-a2ui/avatars";
+import { Avatars } from "@agent-autoloop/feishu-adapter/avatars";
 
 type Card = { id: number; version: number; ref: string | null; kind: string; state: string; text: string };
 type Context = {

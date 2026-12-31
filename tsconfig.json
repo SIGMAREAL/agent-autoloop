@@ -23,6 +23,7 @@
     "protocol",
     "sim",
     "examples/recipes",
-    "services"
+    "services",
+    "platforms"
   ]
 }

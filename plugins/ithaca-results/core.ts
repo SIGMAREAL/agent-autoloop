@@ -2,9 +2,9 @@ import { readFileSync, statSync, lstatSync, mkdirSync, chmodSync } from "node:fs
 import { isAbsolute, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { issueResultView, renderA2ui } from "@agent-autoloop/feishu-a2ui";
-import { Avatars } from "@agent-autoloop/feishu-a2ui/avatars";
-import { run as command } from "@agent-autoloop/feishu-a2ui/cli";
+import { issueResultView, renderA2ui } from "@agent-autoloop/feishu-adapter";
+import { Avatars } from "@agent-autoloop/feishu-adapter/avatars";
+import { run as command } from "@agent-autoloop/feishu-adapter/cli";
 import { readSnapshot } from "./source.ts";
 
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
