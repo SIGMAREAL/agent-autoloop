@@ -129,3 +129,13 @@ test("a long detail card keeps its table and omits optional decorations near the
   assert.equal(result.length, 1);
   assert.equal(result[0].text.content, text);
 });
+test("unknown invitations have no counts, a known unused code still has zero counts", () => {
+  const plan = { blocks: ["MetricStrip"], metric: "signups" };
+  const totals = { signups: 0, accounts: 0, uses: 0 };
+  const blocks = (found) => reportBlocks(plan, { totals, invitations: [{ found }] });
+  assert.deepEqual(blocks(false), []);
+  assert.deepEqual(
+    blocks(true)[0].payload.items.map((item) => item.value),
+    [0, 0, 0],
+  );
+});

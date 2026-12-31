@@ -117,6 +117,7 @@ export function reportBlocks(plan, stats) {
   if (!totals) return [];
   const labels = isJourney ? { people: "进入引导", completed: "已完成", inactive: "超时未继续" } : metrics;
   const invite = invitationMetrics.includes(metric);
+  if (invite && Array.isArray(stats.invitations) && !stats.invitations.some((row) => row.found)) return [];
   const fields = isJourney
     ? Object.keys(labels)
     : [
