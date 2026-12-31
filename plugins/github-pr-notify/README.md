@@ -20,7 +20,7 @@ flowchart LR
 
 插件使用本目录与安装在本目录 `node_modules` 中的共享 A2UI 包，不相对引用引擎或其他已安装插件。先在源仓库运行 `npm run ui:install`，再将完整目录（含 `node_modules`）复制到 `~/.agent-autoloop/plugins/github-pr-notify/`。保留所有 `.ts` 文件，包括 `core.ts`、`main.ts`、`node-path.ts`。也可以链接已准备依赖的固定版本目录；更新后重启中台加载。Homebrew Node 通过稳定 opt 链接启动子进程，升级删除旧版本目录后仍能继续运行。无需修改内核。
 
-新 PR 通知与 PR 查询复用同一个 A2UI PR 展示单元，包含完整标题、PR 链接、GitHub 作者头像与资料链接、状态、上海时区的创建和更新时间。查询只是摘要、分页与多个相同 PR 单元的组合。Issue 创建回执也共用基础组件和飞书适配器；唯一展示源码在 [`platforms/feishu`](../feishu-replies/README.md#三个场景共用一套展示)。旧排队事件缺少头像或更新时间时保留文字与未知时间，已关闭/合并的 PR 显示真实状态。
+新 PR 通知与 PR 查询复用同一个 A2UI PR 展示单元，包含完整标题、PR 链接、GitHub 作者头像与资料链接、状态、上海时区的创建和更新时间。查询只是摘要、分页与多个相同 PR 单元的组合。Issue 创建回执也共用基础组件和飞书适配器；共享展示源码在 [packages/a2ui](../../packages/a2ui)，[飞书适配器](../../platforms/feishu/README.md#三个场景共用一套展示)负责渲染与投递。旧排队事件缺少头像或更新时间时保留文字与未知时间，已关闭/合并的 PR 显示真实状态。
 
 把下面的虚构配置存为 `/绝对路径/pr-notify.json`，权限 0600，父目录 0700。CLI 参数都是本人维护的数组，不使用 shell；可以用绝对程序路径，或 `["node", "/路径/cli.js"]`。
 

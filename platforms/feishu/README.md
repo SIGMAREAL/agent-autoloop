@@ -2,7 +2,7 @@
 
 复用框架原生 `notice` FYI 回执，把答案作为卡片正文发回授权群。配套接收和 Codex 规则在 [飞书反馈场景](../../services/feedback/ai/README.md)。用户在群里继续追问，现有规则续接 Codex 会话。
 
-这是只发送的通道，不创建事件监听。将本目录的固定版本复制或链接到 `~/.agent-autoloop/plugins/feishu-replies/`。中台保持零运行时依赖；本插件独立安装官方 `@a2ui/web_core@0.15.0`（Apache-2.0），不采用社区飞书渲染器。先在仓库根执行 `npm run feedback:install`，再复制含依赖的目录或链接到冻结版本，不增加 AI 权限或额外队列。
+channel.ts 是只发送的通道，事件监听由 receiver 单独启动。将本目录的固定版本复制或链接到 `~/.agent-autoloop/plugins/feishu-replies/`。中台保持零运行时依赖；本插件独立安装官方 `@a2ui/web_core@0.15.0`（Apache-2.0），不采用社区飞书渲染器。先在仓库根执行 `npm run feedback:install`，再复制含依赖的目录或链接到冻结版本，不增加 AI 权限或额外队列。
 
 私有 `config.json` 的通道选项引用原 AI 配置，沿用其中 `cardNotifications` 的程序、profile 和 relayConfig：
 
@@ -87,7 +87,7 @@ npm test
 | Resource | 素材入库、分享、下载、在线表格 | assets、sheet |
 | Form | Bug 确认、补充、撤销、过期 | feedback |
 
-在 [design.mjs](design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。[助手前端](../../web/README.md) 通过 [A2UI 解析器](../../web/packages/a2ui/index.mjs) 绑定页面模块，共用 Kumo 和 [design.css](../../web/packages/ui/design.css)。报表按需加载，素材分享保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
+在 [design.mjs](../../packages/a2ui/design.mjs) 维护模板、状态、间距、按钮和报表模块。飞书使用 [ui.mjs](ui.mjs) 将官方 A2UI Core 解析结果转成原生卡片。[助手前端](../../web/README.md) 通过 [A2UI 解析器](../../web/packages/a2ui/index.mjs) 绑定页面模块，共用 Kumo 和 [design.css](../../web/packages/ui/design.css)。报表按需加载，素材分享保留无脚本下载列表。表单动作仍需受信任的表单配置，模板不授予任何数据权限。
 
 修改模板后运行仓库根目录的 `npm run feedback:install` 更新各插件的本地依赖副本，再运行 `npm run test:feedback`。在仓库根目录执行 `npm run web:install && npm run web:build && npm run web:test`。发布时保持通道、任务程序和网页使用同一版本，旧卡片和固定链接不需要重新生成。
 
