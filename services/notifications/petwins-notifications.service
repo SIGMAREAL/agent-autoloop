@@ -1,0 +1,28 @@
+[Unit]
+Description=Petwins notification delivery
+After=network-online.target
+
+[Service]
+User=petwins-notifications
+Group=petwins-notifications
+WorkingDirectory=/opt/agent-autoloop/services/notifications
+LoadCredential=targets.json:/etc/petwins-notifications/targets.json
+RuntimeDirectory=petwins-notifications
+RuntimeDirectoryMode=0700
+# The API container bind-mounts this directory. Keep its inode through restarts.
+RuntimeDirectoryPreserve=yes
+StateDirectory=petwins-notifications
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/rm -f /run/petwins-notifications/notify.sock
+ExecStart=/opt/node24/bin/node main.mjs ${CREDENTIALS_DIRECTORY}/targets.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

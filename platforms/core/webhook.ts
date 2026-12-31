@@ -5,5 +5,8 @@ export function markdownPayload(content: string) {
 export async function requireZeroCode(response: Response) {
   if (!response.ok) throw Error("HTTP " + response.status);
   const result = await response.json();
-  if (result.errcode !== 0) throw new Error(`发送失败：${result.errmsg ?? result.errcode}`);
+  if (result.errcode !== 0)
+    throw Object.assign(new Error(`发送失败：${result.errmsg ?? result.errcode}`), {
+      rejected: Number.isInteger(result.errcode),
+    });
 }

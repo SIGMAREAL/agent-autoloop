@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test ../../tests/notifications.test.ts"
+    "start": "node main.mjs",
+    "test": "node --test relay.test.mjs ../../tests/notifications.test.ts"
   }
 }
