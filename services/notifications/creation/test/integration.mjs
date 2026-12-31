@@ -25,7 +25,7 @@ async function start() {
       await db.query(
         "INSERT INTO public.petwins_creation_image_tasks VALUES('onboarding:new','failed','reference_asset_missing',now()); UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='onboarding:new'",
       );
-    return msg.ref || (calls.length === 1 ? "om_first" : "om_second");
+    return msg.ref || (calls.length === 1 ? "om_first" : "om_" + msg.key);
   });
   return client;
 }
@@ -78,6 +78,38 @@ assert.equal(calls.length, 5);
 await db.query("INSERT INTO public.petwins_creation_workflow_runs VALUES('other')");
 await until(() => calls.length === 6);
 assert.notEqual(calls[5].key, calls[0].key);
+await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+// A burst should result in just the latest progress, without delaying other sessions or terminal states.
+await db.query(
+  "INSERT INTO public.petwins_creation_sessions(session_id,device_id,image_completed,image_total) VALUES ('onboarding:burst','burst',0,11)",
+);
+await until(() => calls.length === 7);
+const sentAt = performance.now();
+const progress = (n) =>
+  db.query("UPDATE public.petwins_creation_sessions SET image_completed=$1 WHERE session_id='onboarding:burst'", [n]);
+await progress(1);
+await wait(200);
+await progress(4);
+await wait(200);
+assert.equal(calls.length, 7);
+await db.query("UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='other'");
+await until(() => calls.length === 8);
+assert.equal(calls.at(-1).tone, "error");
+await wait(9500);
+await until(() => calls.length === 9);
+assert.ok(performance.now() - sentAt >= 9900);
+assert.match(JSON.stringify(calls.at(-1).view), /4\/11/);
+await progress(8);
+await wait(100);
+await db.query(
+  "UPDATE public.petwins_creation_sessions SET status='completed',image_completed=11 WHERE session_id='onboarding:burst'",
+);
+await until(() => calls.length === 10);
+assert.equal(calls.at(-1).tone, "success");
+assert.match(JSON.stringify(calls.at(-1).view), /11\/11/);
+await db.query(drag.replace("'dev'", "'burst'") + "null)");
+await until(() => calls.length === 11);
+assert.match(JSON.stringify(calls.at(-1).view), /1 次/);
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
 await worker.end();
 await db.end();
