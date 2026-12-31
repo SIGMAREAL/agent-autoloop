@@ -1,4 +1,4 @@
-import { gap, templateFor, tones, catalogId } from "./design.mjs";
+import { gap, moduleDefinitions, templateFor, tones, catalogId } from "./design.mjs";
 
 // Each standalone Worker bundles its own pinned browser dependencies.
 export function pageResolver(core, z, origin, id) {
@@ -7,10 +7,7 @@ export function pageResolver(core, z, origin, id) {
   const catalog = new Catalog(
     catalogId(origin, id),
     "1.0",
-    [
-      basicCatalog.components.get("Column"),
-      ...modules.map((name) => ({ name, schema: z.object({ payload: DynamicValueSchema }).strict() })),
-    ],
+    [basicCatalog.components.get("Column"), ...moduleDefinitions(modules, z, DynamicValueSchema)],
     [],
   );
   return async (spec) => {

@@ -182,11 +182,11 @@ export function operationsCards(dir, stats, details) {
   return reportCards(dir, title, period, summary, tables(stats, details));
 }
 
-export function reportCards(dir, heading, period, summary, sections) {
+export function reportCards(dir, heading, period, summary, sections, blocks) {
   return (sections.length ? pages(sections) : [[]]).map((page, i, all) => {
     const title = heading + (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
     const text = [period, ...(i ? [] : [summary]), ...page.map((table) => table.join("\n"))].join("\n\n");
-    const view = reportView(title, text);
+    const view = reportView(title, text, undefined, i === 0 ? blocks : undefined);
     return { title, text: saveView(dir, view) };
   });
 }

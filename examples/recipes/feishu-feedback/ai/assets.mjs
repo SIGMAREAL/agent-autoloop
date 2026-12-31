@@ -5,19 +5,19 @@ export class AssetTools {
   constructor(inbox, client, current) {
     Object.assign(this, { inbox, client, current });
   }
-  async card(items, saved = false) {
+  async card(items, saved = false, layout) {
     const grant = await this.client.share(items.map((i) => i.path));
-    const view = assetView(items, grant, saved);
+    const view = assetView(items, grant, saved, layout);
     return { title: view.title, text: saveView(this.inbox.dir, view) };
   }
-  async search({ query, offset = 0, share = false, paths }) {
+  async search({ query, offset = 0, share = false, paths, layout }) {
     const list = await this.client.list(query);
     const items = paths ? list.filter((i) => paths.includes(i.path)) : list;
     if (paths && items.length !== new Set(paths).size) throw Error("unknown_asset_path");
     return text({
       total: items.length,
       categories: categories(items),
-      ...(items.length && share ? { uiCard: await this.card(items) } : {}),
+      ...(items.length && share ? { uiCard: await this.card(items, false, layout) } : {}),
       items: items.slice(offset, offset + 40).map(({ path, size }) => ({ path, size })),
       nextOffset: offset + 40 < items.length ? offset + 40 : null,
     });

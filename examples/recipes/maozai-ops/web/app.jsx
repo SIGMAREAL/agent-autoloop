@@ -60,21 +60,7 @@ installDesign("operations");
 const resolve = pageResolver(core, z, location.origin, "operations");
 export const labels = { school: "学校", day: "日期", system: "系统版本", channel: "下载渠道" };
 const channels = labels;
-const metrics = {
-  registrations: "有效注册",
-  newUsers: "创建人数",
-  withDrag: "已有拖拽",
-  withoutDrag: "尚无拖拽",
-  registeredCreators: "注册并创建",
-  activeUsers: "活跃人数",
-  interactingUsers: "互动人数",
-  signups: "去重注册",
-  accounts: "有效账号",
-  uses: "用码次数",
-  at_creation: "创建时补填",
-  unverified: "待核验",
-};
-const unit = (k) => (k === "uses" ? "次" : "人");
+import { metrics, unit } from "../../../../plugins/feishu-replies/design.mjs";
 const choices = ["高校推广", "用户激活", "下载渠道"],
   icons = [GraduationCapIcon, UsersIcon, DownloadSimpleIcon];
 const tabs = choices.map((label, i) => {

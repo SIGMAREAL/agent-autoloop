@@ -1,3 +1,4 @@
+import { assetResolver } from "./previews.mjs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -35,6 +36,7 @@ export async function renderReply(
   image?: (url: string) => Promise<string | null>,
   form?: import("./ui.mjs").FormOptions,
   tone?: "info" | "muted" | "success",
+  media?: import("./ui.mjs").MediaResolver,
 ) {
   if (card.rule !== rule || card.kind !== "notice" || !["open", "closed"].includes(card.state))
     throw new Error("reply_fyi_required");
@@ -47,6 +49,7 @@ export async function renderReply(
       );
   return renderA2ui(view, {
     image,
+    media,
     form,
     update: true,
     tone: tone ?? (card.state === "open" ? "warning" : card.result ? "success" : "info"),
@@ -250,7 +253,18 @@ export default async function replies({ hub, options, signal, log }: Context) {
           continue;
         }
         const avatars = new Avatars({ ...c, signal, log });
-        const payload = await renderReply(card, rule, c.stateDir, (url) => avatars.resolve(url));
+        const media = c.config.assets
+          ? assetResolver({ ...c, signal, log, ffmpeg: c.config.media?.ffmpegProgram })
+          : undefined;
+        const payload = await renderReply(
+          card,
+          rule,
+          c.stateDir,
+          (url) => avatars.resolve(url),
+          undefined,
+          undefined,
+          media,
+        );
         const key = "feedback-reply-" + card.id;
         let placeholder = null;
         if (!card.ref && live) {

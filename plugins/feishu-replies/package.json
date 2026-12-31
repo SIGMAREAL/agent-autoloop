@@ -32,6 +32,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.15.0"
+    "@a2ui/web_core": "0.15.0",
+    "zod": "3.25.76"
   }
 }

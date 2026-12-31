@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { run } from "./cli.mjs";
+import { uploadImage, imageKey } from "./upload.mjs";
 import { isAvatarUrl } from "./avatar-url.mjs";
 
-const imageKey = (key) => typeof key === "string" && /^img_[\w-]+$/.test(key);
 const LIMIT = 1024 * 1024,
   DAY = 24 * 3600_000;
 
@@ -70,29 +69,7 @@ export class Avatars {
         : bytes[0] === 255 && bytes[1] === 216)
     )
       throw Error("invalid_avatar_image");
-    const stdout = await run(
-      this.command,
-      [
-        "im",
-        "images",
-        "create",
-        "--profile",
-        this.profile,
-        "--as",
-        "bot",
-        "--data",
-        '{"image_type":"message"}',
-        "--file",
-        "image=-",
-        "--json",
-      ],
-      bytes,
-      this.signal,
-      20_000,
-    );
-    const result = JSON.parse(stdout),
-      key = result.data?.image_key;
-    if (result.ok !== true || result.identity !== "bot" || !imageKey(key)) throw Error("avatar_upload_unconfirmed");
+    const key = await uploadImage(this, bytes);
     const stage = join(dir, `${hash}.${randomUUID()}.tmp`);
     writeFileSync(stage, JSON.stringify({ key, savedAt: this.now() }), { mode: 0o600 });
     renameSync(stage, file);

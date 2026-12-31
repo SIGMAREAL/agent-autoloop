@@ -46,3 +46,8 @@ test("a saved pr_list reference from before the shared GitHub layout still rende
   const card = await renderA2ui(snapshot);
   assert.equal(card.body.elements[0].text.content, "已核实 1 个仓库");
 });
+test("progress shows the actual stage without a guessed completion percentage", async () => {
+  const card = await renderA2ui(messageView("处理中", "查询记录", true, "working"));
+  assert.match(JSON.stringify(card.body), /已接收.*处理中.*完成/);
+  assert.doesNotMatch(JSON.stringify(card.body), /%/);
+});

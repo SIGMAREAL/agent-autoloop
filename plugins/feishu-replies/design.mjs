@@ -15,6 +15,25 @@ export const reportSections = {
   Records: "用户明细",
   Notes: "口径说明",
 };
+export const metrics = {
+  registrations: "有效注册",
+  newUsers: "创建人数",
+  withDrag: "已有拖拽",
+  withoutDrag: "尚无拖拽",
+  registeredCreators: "注册并创建",
+  activeUsers: "活跃人数",
+  interactingUsers: "互动人数",
+  signups: "去重注册",
+  accounts: "有效账号",
+  uses: "用码次数",
+  at_creation: "创建时补填",
+  unverified: "待核验",
+};
+export const unit = (k) => (k === "uses" ? "次" : "人");
+export const cardModules = { reply: ["Steps"], assets: ["Gallery"], operations: ["MetricStrip", "Trend", "Ranking"] };
+export const cardCatalogId = "https://maozai-ops.zhuyuxiang2xpi.workers.dev/catalog/cards/v1";
+export const moduleDefinitions = (names, z, DynamicValueSchema) =>
+  names.map((name) => ({ name, schema: z.object({ payload: DynamicValueSchema }).strict() }));
 const templates = [
   { name: "Message", ids: ["reply"] },
   { name: "Entity", ids: ["github", "pr_list"] },
@@ -65,10 +84,25 @@ function linkNodes(nodes, id, label, url, primary) {
   );
   return id;
 }
-export function messageView(title, answer, progress = false) {
+export function compose(view, blocks = [], position = 0) {
+  if (!blocks.length) return view;
+  const s = view.messages[0].createSurface;
+  s.catalogId = cardCatalogId;
+  const root = s.components.find((n) => n.id === "root");
+  for (const { component, payload } of blocks) {
+    if (!cardModules[s.surfaceId]?.includes(component) || Object.hasOwn(s.dataModel, component))
+      throw Error("invalid_card_block");
+    s.dataModel[component] = payload;
+    const id = "part_" + component;
+    s.components.push({ id, component, payload: { "@path": "/" + component } });
+    root.children.splice(position++, 0, id);
+  }
+  return view;
+}
+export function messageView(title, answer, progress = false, stage) {
   const c = cardLayout("reply", title, { answer });
   c.children.push(c.text("answer", { "@path": "/answer" }, progress ? "caption" : "body"));
-  return c.view();
+  return compose(c.view(), stage ? [{ component: "Steps", payload: { stage } }] : [], 1);
 }
 export function withReportLink(view, url) {
   const s = view.messages[0].createSurface;
@@ -77,12 +111,13 @@ export function withReportLink(view, url) {
     .children.unshift(linkNodes(s.components, "open_report", "打开实时分析", url, true));
   return view;
 }
-export function reportView(title, text, url) {
+export function reportView(title, text, url, blocks) {
   const c = cardLayout("operations", title);
   c.children.push(c.text("report", text));
-  return url ? withReportLink(c.view(), url) : c.view();
+  const view = compose(c.view(), blocks);
+  return url ? withReportLink(view, url) : view;
 }
-export function resourceView(id, title, entries, action, caption) {
+export function resourceView(id, title, entries, action, caption, gallery) {
   const c = cardLayout(id, title);
   entries.forEach((item, i) => {
     const key = "entry_" + i;
@@ -92,7 +127,7 @@ export function resourceView(id, title, entries, action, caption) {
   });
   c.children.push(c.link("open", action.label, action.url, true));
   if (caption) c.children.push(c.text("expiry", caption, "caption"));
-  return c.view();
+  return compose(c.view(), gallery ? [{ component: "Gallery", payload: gallery }] : []);
 }
 export function catalogId(origin, id) {
   return origin + "/catalog/" + id + "/v1";

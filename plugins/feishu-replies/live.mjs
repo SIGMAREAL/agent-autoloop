@@ -151,10 +151,23 @@ export class LiveReplies {
         this.db.prepare("UPDATE live SET final=1 WHERE id=?").run(item.id);
         continue;
       }
-      const payload = await renderA2ui(messageView(title, detail + (age >= 2 ? "  ·  " + age + " 秒" : ""), true), {
-        tone,
-        update: true,
-      });
+      const step =
+        row.state === "local_ping"
+          ? undefined
+          : final
+            ? run?.state === "cancelled"
+              ? "stopped"
+              : "done"
+            : run?.state === "claimed"
+              ? "working"
+              : "queued";
+      const payload = await renderA2ui(
+        messageView(title, detail + (age >= 2 ? "  ·  " + age + " 秒" : ""), true, step),
+        {
+          tone,
+          update: true,
+        },
+      );
       let ref;
       try {
         ref = await send(payload, item.ref, "live-" + item.id.slice(0, 40));
