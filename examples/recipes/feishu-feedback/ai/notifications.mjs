@@ -26,7 +26,7 @@ function run(program, args, input) {
   });
 }
 
-export function createCardSender({ program, profile, chatIds, directUser }, execute = run) {
+export function createCardSender({ program, profile, chatIds, directUser, viewStore }, execute = run) {
   if (directUser) {
     if (!/^ou_[a-zA-Z0-9_]+$/.test(directUser) || !Array.isArray(chatIds) || chatIds.length)
       throw Error("invalid_card_config");
@@ -35,9 +35,13 @@ export function createCardSender({ program, profile, chatIds, directUser }, exec
   if (!program || !/^[\w-]+$/.test(profile || "") || !Array.isArray(chatIds) || !chatIds.length)
     throw new Error("invalid_card_config");
   const destinations = new Map(chatIds.map((id) => [createHash("sha256").update(id).digest("hex"), id]));
-  return async ({ conversationId, payload, key }) => {
+  const target = (conversationId) => {
     const chatId = destinations.get(conversationId);
     if (!chatId) throw new Error("unauthorized_conversation");
+    return chatId;
+  };
+  const send = async ({ conversationId, payload, key }) => {
+    const chatId = target(conversationId);
     const result = await execute(
       program,
       [
@@ -80,6 +84,12 @@ export function createCardSender({ program, profile, chatIds, directUser }, exec
     const definitelyNotSent = ["authorization", "validation"].includes(data?.error?.type);
     throw Object.assign(new Error(definitelyNotSent ? "card_rejected" : "card_send_unknown"), { definitelyNotSent });
   };
+  if (viewStore)
+    send.pageFor = (conversationId) => ({
+      dir: viewStore,
+      ...(directUser ? { user: target(conversationId) } : { chat: target(conversationId) }),
+    });
+  return send;
 }
 
 export async function notifyOne(
@@ -95,14 +105,17 @@ export async function notifyOne(
   const row = inbox.nextCard();
   if (!row) return false;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("invalid_repository");
+  const conversationId = inbox.get(row.feedback_id).envelope.source.conversationId;
   let payload = row.payload;
   if (!payload) {
     const issue = await getIssue(row.issue);
     if (issue.number !== row.issue || typeof issue.title !== "string") throw new Error("invalid_issue_receipt");
-    payload = JSON.stringify(await renderView(issueCreatedView(repo, issue)));
+    payload = JSON.stringify(
+      await renderView(issueCreatedView(repo, issue), { page: sendCard.pageFor?.(conversationId) }),
+    );
     inbox.prepareCard(row.feedback_id, payload, row.action_key ?? null);
   }
-  const conversationId = inbox.get(row.feedback_id).envelope.source.conversationId;
+
   if (!inbox.claimCard(row.feedback_id, row.action_key ?? null)) return false;
   try {
     const messageId = await sendCard({

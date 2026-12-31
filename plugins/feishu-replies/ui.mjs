@@ -20,6 +20,12 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
     let tables = 0;
     const plain = (content) => ({ tag: "plain_text", content });
 
+    const linkButton = (label, url, type = "default") => ({
+      tag: "button",
+      type,
+      text: plain(label),
+      behaviors: [{ type: "open_url", default_url: url }],
+    });
     const render = async (node, allowTables = true, inForm = false) => {
       if (!node || node.state !== "resolved") throw new Error("unresolved_a2ui_component");
       const p = getValue(node.props);
@@ -121,14 +127,7 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
             ];
           }
           const url = destinationOf(node, definitions.get(node.componentId));
-          return [
-            {
-              tag: "button",
-              type: p.variant === "primary" ? "primary" : "default",
-              text: { tag: "plain_text", content: label[0].text.content },
-              behaviors: [{ type: "open_url", default_url: url }],
-            },
-          ];
+          return [linkButton(label[0].text.content, url, p.variant === "primary" ? "primary" : "default")];
         }
         case "Image": {
           const url = p.url instanceof ResolvedBinding ? p.url.value : p.url;
@@ -164,13 +163,7 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
       body: { elements: await render(root) },
     };
     const link = documentLink(view, page);
-    if (link)
-      card.body.elements.push({
-        tag: "button",
-        type: "default",
-        text: plain(link.label),
-        behaviors: [{ tag: "open_url", default_url: navigation(link.url) }],
-      });
+    if (link) card.body.elements.push(linkButton(link.label, navigation(link.url)));
     // Keep the full paginated details and destination when a chart would exceed the Feishu patch budget.
     if (decorations.size && Buffer.byteLength(JSON.stringify(card)) > 30000)
       card.body.elements = card.body.elements.filter((e) => !decorations.has(e));

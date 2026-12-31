@@ -21,7 +21,7 @@ import { resolveDocument } from "../web/document.mjs";
 const idOf = (card) =>
   card.body.elements
     .flatMap((e) => e.behaviors || [])
-    .find((a) => a.default_url?.includes("/v/"))
+    .find((a) => a.type === "open_url" && a.default_url?.includes("/v/"))
     ?.default_url.split("/")
     .pop();
 function setup(t) {
