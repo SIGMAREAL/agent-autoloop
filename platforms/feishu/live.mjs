@@ -14,6 +14,8 @@ export function destination(relay) {
 }
 
 const activity = {
+  create_invitations: "生成邀请码",
+  business_operation: "核对后台业务",
   search_assets: "查找素材库",
   read_history_image: "查看历史图片",
   bind_invitation_labels: "核对学校和注册人数",
@@ -142,7 +144,9 @@ export class LiveReplies {
         run?.state === "claimed" &&
         this.inbox.prepare("SELECT 1 FROM sqlite_master WHERE name='feedback_activity'").get()
       )
-        row.tool = this.inbox.prepare("SELECT tool FROM feedback_activity WHERE id=?").get(item.id)?.tool;
+        row.tool = this.inbox
+          .prepare("SELECT tool FROM feedback_activity WHERE id=? ORDER BY rowid DESC LIMIT 1")
+          .get(item.id)?.tool;
       const [title, detail, tone, final] = stage(row, run);
       const age = Math.floor((Date.now() - item.started) / 1000);
       const phase = title + detail + (final ? "" : Math.floor(age / 20));

@@ -1,3 +1,4 @@
+import { beginActivity } from "./activity.mjs";
 import { businessTools } from "./business.mjs";
 import { requestScope, accountTools } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
@@ -52,19 +53,25 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
       },
     },
     async (args, extra) => {
+      let finish,
+        outcome = "failed";
       try {
-        requestScope(config, inbox, config.access ? readContext() : null, name, args);
-        if (config.progress) {
+        const context = config.access || config.progress ? readContext() : null;
+        if (config.progress || config.access) {
           try {
-            inbox.db.exec("CREATE TABLE IF NOT EXISTS feedback_activity(id TEXT PRIMARY KEY,tool TEXT)");
-            const mark = inbox.db.prepare("INSERT OR REPLACE INTO feedback_activity(id,tool) VALUES(?,?)");
-            for (const event of readContext().events)
-              if (event.type === inbox.eventType) mark.run(JSON.parse(event.detail).deliveryId, name);
+            const ids = context.events
+              .filter((e) => e.type === inbox.eventType || e.type === inbox.platform.queryType)
+              .map((e) => JSON.parse(e.detail).deliveryId);
+            finish = beginActivity(inbox.db, ids, name);
           } catch {
-            // A progress display must never block the tool.
+            console.error("activity_unavailable");
           }
         }
+        outcome = "denied";
+        requestScope(config, inbox, context, name, args);
+        outcome = "failed";
         const value = await handler(args, extra);
+        if (!value?.isError) outcome = "ok";
         return value?.content
           ? value
           : {
@@ -119,6 +126,12 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
             },
           ],
         };
+      } finally {
+        try {
+          finish?.(outcome);
+        } catch {
+          console.error("activity_write_failed");
+        }
       }
     },
   );
