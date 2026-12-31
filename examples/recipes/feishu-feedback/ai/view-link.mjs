@@ -1,7 +1,7 @@
 import { reportCards, reportTable } from "./operations-view.mjs";
-import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { origin, savePlan, loadPlan, pageScope } from "../../../../plugins/feishu-replies/pages.mjs";
+export { origin, savePlan, loadPlan };
 import { z } from "zod";
 import {
   compose,
@@ -17,7 +17,7 @@ import { statsWindow } from "./new-user-drag.mjs";
 
 export const onboardingNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
 export const onboardingView = z.enum(Object.keys(onboardingNames));
-export const origin = "https://maozai-ops.zhuyuxiang2xpi.workers.dev";
+
 export const invitationMetrics = ["signups", "uses", "accounts", "at_creation", "unverified"];
 export const activityMetrics = [
   "newUsers",
@@ -37,7 +37,6 @@ export const viewInput = z
     chart: z.enum(["line", "bar"]).optional(),
   })
   .strict();
-const digest = (s) => createHash("sha256").update(s).digest("hex");
 
 export function viewPlan(args, scope, detail) {
   const { days, from, to, invitationCodes } = args;
@@ -89,25 +88,6 @@ export function viewPlan(args, scope, detail) {
     includeActivity: !!args.includeActivity || ["activeUsers", "interactingUsers"].includes(metric),
   };
 }
-export function savePlan(dir, plan) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const body = JSON.stringify(plan),
-    id = digest(body);
-  try {
-    writeFileSync(join(dir, id + ".json"), body, { mode: 0o600, flag: "wx" });
-  } catch (e) {
-    if (e.code !== "EEXIST") throw e;
-    loadPlan(dir, id);
-  }
-  return id;
-}
-export function loadPlan(dir, id) {
-  if (!/^[a-f0-9]{64}$/.test(id)) throw Error("invalid_view");
-  const body = readFileSync(join(dir, id + ".json"), "utf8");
-  if (digest(body) !== id) throw Error("invalid_view");
-  return JSON.parse(body);
-}
-
 // Never sum per-day or per-code users to construct a deduplicated total.
 export function reportBlocks(plan, stats) {
   const { metric } = plan;
@@ -172,11 +152,7 @@ export function reportBlocks(plan, stats) {
 export function attachView(config, args, stats, detailDir) {
   if (!config.viewStore) return stats;
   const relay = JSON.parse(readFileSync(config.cardNotifications.relayConfig, "utf8"));
-  const scope = relay.directUser
-    ? "dm:" + digest(relay.directUser)
-    : relay.chatIds?.length === 1
-      ? relay.chatIds[0]
-      : null;
+  const scope = pageScope({ user: relay.directUser, chat: relay.chatIds?.length === 1 ? relay.chatIds[0] : undefined });
   if (!scope || (detailDir && scope !== config.operationsDetailChatId)) throw Error("invalid_view_scope");
   const plan = viewPlan(args, scope, Boolean(detailDir));
   const url = origin + "/v/" + savePlan(config.viewStore, plan);

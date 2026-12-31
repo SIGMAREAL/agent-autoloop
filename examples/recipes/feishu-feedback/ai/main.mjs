@@ -62,7 +62,10 @@ function consumer({ inbox, config }) {
         signal: AbortSignal.timeout(45_000),
         log: (detail) => console.log(JSON.stringify({ status: "issue_avatar_unavailable", detail })),
       });
-      return renderA2ui(view, { image: (url) => avatars.resolve(url) });
+      return renderA2ui(view, {
+        page: { dir: config.viewStore, user: relay.directUser, chat: relay.chatIds?.[0] },
+        image: (url) => avatars.resolve(url),
+      });
     };
   }
   let retryAt = 0,

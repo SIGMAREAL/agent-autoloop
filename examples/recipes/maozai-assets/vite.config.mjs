@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  resolve: { dedupe: ["react", "react-dom", "@phosphor-icons/react", "@cloudflare/kumo"] },
   publicDir: "skill/maozai-assets",
   build: {
     target: "es2022",

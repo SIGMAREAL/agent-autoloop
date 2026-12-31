@@ -28,6 +28,7 @@ export type Result = {
   commentUrl?: string;
 };
 export type Config = {
+  viewStore?: string;
   enabled: boolean;
   source: string;
   project: string;
@@ -74,7 +75,7 @@ export function readConfig(file: string): Config {
   new Intl.DateTimeFormat("en-CA", { timeZone: c.timeZone }).format(new Date());
   if (!d.enabled || !/^[\w-]+$/.test(d.profile || "") || !/^oc_[\w]+$/.test(d.chatId || ""))
     throw Error("existing_bot_destination_required");
-  return { ...c, profile: d.profile, chatId: d.chatId, larkCommand: d.larkCommand };
+  return { ...c, viewStore: d.viewStore, profile: d.profile, chatId: d.chatId, larkCommand: d.larkCommand };
 }
 
 export function selectResults(snapshot: any, c: Pick<Config, "project" | "repositories">): Result[] {
@@ -265,6 +266,7 @@ export async function poll(
       try {
         const content = JSON.stringify(
           await renderA2ui(issueResultView({ ...result, timeZone: c.timeZone }), {
+            page: { dir: c.viewStore, chat: c.chatId },
             image: ports.image || ((url: string) => avatars.resolve(url)),
           }),
         );

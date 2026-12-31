@@ -25,11 +25,9 @@ function cells(line) {
 }
 
 export function renderReportText(text, textSize, takeTable) {
-  const elements = [],
-    pending = [],
-    lines = text.split(/\r?\n/);
+  const elements = [];
   const plain = (content) => ({ tag: "div", text: { tag: "plain_text", content, text_size: textSize } });
-  const flush = () => {
+  const renderLines = (pending) => {
     const content = pending.join("\n");
     if (content.trim()) {
       // Enable only trusted formatting. Preserve literal HTML, addresses, code and arbitrary links as plain text.
@@ -57,7 +55,46 @@ export function renderReportText(text, textSize, takeTable) {
           }
       }
     }
-    pending.length = 0;
+  };
+  splitText(text, (part) => {
+    if (part.lines) {
+      renderLines(part.lines);
+      return;
+    }
+    const { headers, separators, rows } = part;
+    if (headers.length <= 50 && takeTable()) {
+      elements.push({
+        tag: "table",
+        page_size: Math.min(rows.length, 10),
+        row_height: "auto",
+        header_style: { bold: true, background_style: "grey", lines: 3 },
+        columns: headers.map((header, index) => ({
+          name: `col_${index}`,
+          display_name: header,
+          data_type: "text",
+          width: "auto",
+          horizontal_align: separators[index].endsWith(":")
+            ? separators[index].startsWith(":")
+              ? "center"
+              : "right"
+            : "left",
+        })),
+        rows: rows.map((row) => Object.fromEntries(row.map((value, index) => [`col_${index}`, value]))),
+      });
+    } else {
+      // Feishu caps tables per card and columns per table; preserve every value as labelled rows past those limits.
+      elements.push(
+        plain(rows.map((row) => row.map((value, index) => `${headers[index]}：${value}`).join("；")).join("\n")),
+      );
+    }
+  });
+  return elements.length ? elements : [plain(text)];
+}
+export function splitText(text, emit) {
+  const pending = [],
+    lines = text.split(/\r?\n/);
+  const flush = () => {
+    if (pending.length) emit({ lines: pending.splice(0) });
   };
   let fence;
   for (let i = 0; i < lines.length; i++) {
@@ -91,33 +128,8 @@ export function renderReportText(text, textSize, takeTable) {
       continue;
     }
     flush();
-    if (headers.length <= 50 && takeTable()) {
-      elements.push({
-        tag: "table",
-        page_size: Math.min(rows.length, 10),
-        row_height: "auto",
-        header_style: { bold: true, background_style: "grey", lines: 3 },
-        columns: headers.map((header, index) => ({
-          name: `col_${index}`,
-          display_name: header,
-          data_type: "text",
-          width: "auto",
-          horizontal_align: separators[index].endsWith(":")
-            ? separators[index].startsWith(":")
-              ? "center"
-              : "right"
-            : "left",
-        })),
-        rows: rows.map((row) => Object.fromEntries(row.map((value, index) => [`col_${index}`, value]))),
-      });
-    } else {
-      // Feishu caps tables per card and columns per table; preserve every value as labelled rows past those limits.
-      elements.push(
-        plain(rows.map((row) => row.map((value, index) => `${headers[index]}：${value}`).join("；")).join("\n")),
-      );
-    }
+    emit({ headers, separators, rows });
     i = end - 1;
   }
   flush();
-  return elements.length ? elements : [plain(text)];
 }

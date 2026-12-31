@@ -4,6 +4,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
 import { authorize, deny, deviceLogin, hash, members, token } from "./access.mjs";
+import { openConfirmation } from "./confirmation.mjs";
 import { editPlan, liveData } from "./data.mjs";
 import { origin, loadPlan, savePlan } from "../feishu-feedback/ai/view-link.mjs";
 
@@ -35,13 +36,26 @@ export function sessions(dir) {
     },
   };
 }
-export function configFrom(dir) {
+export function configFrom(dir, pages = {}) {
   const relay = read(join(dir, "enterprise.json"));
   const ai = read(join(dir, "enterprise-ops-ai.json"));
   const { appId, appSecret, chatIds, mentionGroups, memberDirect } = relay;
   const chats = [...chatIds, ...mentionGroups.groups.map((g) => g.chatId)];
   if (!chats.includes(ai.operationsDetailChatId) || !memberDirect.tenantKey) throw Error("invalid_enterprise");
-  return { appId, appSecret, chats, tenant: memberDirect.tenantKey, detail: ai.operationsDetailChatId, ai };
+  const bugs = pages.confirmations ? read(pages.confirmations) : undefined;
+  const project = pages.notifications ? read(pages.notifications) : undefined;
+  const pageChats = [bugs?.bugGovernance.target, project?.chatId].filter(Boolean);
+  if (bugs && bugs.bugGovernance.tenantApp !== appId) throw Error("unexpected_form_tenant");
+  return {
+    bugs,
+    pageChats,
+    appId,
+    appSecret,
+    chats,
+    tenant: memberDirect.tenantKey,
+    detail: ai.operationsDetailChatId,
+    ai,
+  };
 }
 export function service(c, store, { login = deviceLogin(c), member = members(c), query = liveData } = {}) {
   const auth = sessions(store);
@@ -57,6 +71,9 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     } catch {
       deny(404);
     }
+    const document = plan.source === "document",
+      confirmation = plan.source === "confirmation";
+    const policy = document || confirmation ? { ...c, chats: [...c.chats, ...(c.pageChats || [])] } : c;
     if (op === "start") {
       const { handle, ...data } = await login.start();
       return { status: 200, pending: handle, data };
@@ -64,7 +81,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     if (op === "poll") {
       const user = await login.poll(pending);
       if (!user) return { status: 202 };
-      await authorize(user, plan, c, member);
+      await authorize(user, plan, policy, member);
       auth.revoke(session);
       return { status: 200, session: auth.issue(user) };
     }
@@ -73,7 +90,12 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     if (inFlight >= 6) deny(429);
     inFlight++;
     try {
-      await authorize(user, plan, c, member);
+      await authorize(user, plan, policy, member);
+      if (confirmation) return openConfirmation(c.bugs, plan, user.open_id, op, edits);
+      if (document) {
+        if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);
+        return { status: 200, data: { title: plan.title, surface: plan.surface, document: true } };
+      }
       let effective;
       try {
         effective = editPlan(plan, edits);
@@ -89,7 +111,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
   };
 }
 export function connect(cfg) {
-  const c = configFrom(cfg.configDir);
+  const c = configFrom(cfg.configDir, cfg.pages);
   if (!/^[a-f0-9]{64}$/.test(cfg.key)) throw Error("bad_connector_config");
   mkdirSync(cfg.store, { recursive: true, mode: 0o700 });
   const run = service(c, cfg.store);

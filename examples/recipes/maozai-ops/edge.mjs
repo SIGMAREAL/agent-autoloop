@@ -37,7 +37,11 @@ export default {
     const size = Number(req.headers.get("content-length"));
     if (!size || size > 4096) return deny(413);
     const body = await req.json().catch(() => null);
-    if (!body || !["view", "save", "start", "poll", "logout"].includes(body.op) || !/^[a-f0-9]{64}$/.test(body.id))
+    if (
+      !body ||
+      !["view", "answer", "save", "start", "poll", "logout"].includes(body.op) ||
+      !/^[a-f0-9]{64}$/.test(body.id)
+    )
       return deny(400);
     const cookie = (name) =>
       req.headers
