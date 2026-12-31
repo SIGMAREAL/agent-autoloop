@@ -67,9 +67,14 @@ LEFT JOIN LATERAL (
  ORDER BY (role='primary') DESC,source_index ASC,created_at LIMIT 1
 ) pic ON true
 LEFT JOIN LATERAL (
- SELECT step,error_code FROM public.petwins_creation_events
- WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
- ORDER BY created_at DESC LIMIT 1
+ SELECT step,error_code FROM (
+   SELECT 'generating_images' AS step,error_code,updated_at AS at_time,0 AS priority
+   FROM public.petwins_creation_image_tasks
+   WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
+   UNION ALL
+   SELECT step,error_code,created_at,1 FROM public.petwins_creation_events
+   WHERE session_id=s.session_id AND status='failed' AND nullif(error_code,'') IS NOT NULL
+ ) failures ORDER BY priority,at_time DESC LIMIT 1
 ) fail ON s.status IN ('failed','partial_failed')
 LEFT JOIN LATERAL (
  SELECT min(received_at) first_drag,count(*)::int drag_count FROM public.petwins_app_analytics_events

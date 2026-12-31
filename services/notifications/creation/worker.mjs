@@ -29,10 +29,7 @@ async function drain(db, send) {
     }
     const snapshot = creationView(row);
     const fingerprint = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
-    if (
-      row.ref &&
-      (row.rendered === fingerprint || (!row.rendered && row.delivered === row.status && !row.first_drag))
-    ) {
+    if (row.ref && row.rendered === fingerprint) {
       await write("acknowledged=$2", row.revision);
       continue;
     }

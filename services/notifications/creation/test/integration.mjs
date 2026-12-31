@@ -22,7 +22,9 @@ async function start() {
   await listen(client, pin, async (msg) => {
     calls.push(msg);
     if (calls.length === 1)
-      await db.query("UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='onboarding:new'");
+      await db.query(
+        "INSERT INTO public.petwins_creation_image_tasks VALUES('onboarding:new','failed','reference_asset_missing',now()); UPDATE public.petwins_creation_sessions SET status='failed' WHERE session_id='onboarding:new'",
+      );
     return msg.ref || (calls.length === 1 ? "om_first" : "om_second");
   });
   return client;
@@ -45,6 +47,7 @@ assert.deepEqual(
   ],
 );
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+assert.match(JSON.stringify(calls[1].view), /参考图缺失/);
 await worker.end();
 await db.query(
   "UPDATE public.petwins_creation_sessions SET status='completed',completed_at=now() WHERE session_id='onboarding:new'",
@@ -53,6 +56,8 @@ worker = await start();
 await until(() => calls.length >= 3);
 assert.equal(calls[2].tone, "success");
 assert.equal(calls[2].ref, "om_first");
+await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+await db.query("UPDATE creation_push.queue SET rendered=null WHERE session_id='onboarding:new'");
 await db.query(
   "UPDATE public.petwins_creation_sessions SET image_completed=4,image_total=8 WHERE session_id='onboarding:new'",
 );

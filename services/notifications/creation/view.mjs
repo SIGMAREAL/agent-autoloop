@@ -39,17 +39,20 @@ function failure(r) {
     ["creation_native_job_failed", "客户端创建"],
   ]);
   const code = typeof r.error_code === "string" && /^[a-zA-Z0-9_]{1,64}$/.test(r.error_code) ? r.error_code : null;
-  const reason = code?.includes("timeout")
-    ? "等待超时"
-    : code?.includes("renderer")
-      ? "渲染器启动失败"
-      : code?.includes("appearance")
-        ? "外观准备失败"
-        : code?.includes("native_creation")
-          ? "客户端创建失败"
-          : code?.includes("runtime")
-            ? "桌面准备失败"
-            : "请查看后台错误详情";
+  const reason =
+    code === "reference_asset_missing"
+      ? "参考图缺失"
+      : code?.includes("timeout")
+        ? "等待超时"
+        : code?.includes("renderer")
+          ? "渲染器启动失败"
+          : code?.includes("appearance")
+            ? "外观准备失败"
+            : code?.includes("native_creation")
+              ? "客户端创建失败"
+              : code?.includes("runtime")
+                ? "桌面准备失败"
+                : "请查看后台错误详情";
   return join(stage.get(r.step) || stage.get(r.phase) || "创建异常", reason, code);
 }
 function progress(r) {

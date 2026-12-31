@@ -23,3 +23,4 @@ CREATE SCHEMA auth;
 CREATE TABLE auth.audit_log_entries(payload jsonb,created_at timestamptz);
 CREATE SCHEMA petwins_invitation_reports;
 CREATE TABLE petwins_invitation_reports.registration(redemption_id uuid,signup boolean);
+CREATE TABLE public.petwins_creation_image_tasks(session_id text,status text,error_code text,updated_at timestamptz);
