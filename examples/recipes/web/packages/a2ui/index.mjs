@@ -1,7 +1,23 @@
-import { gap, moduleDefinitions, templateFor, tones, catalogId } from "./design.mjs";
+export { mediaType, durationLabel } from "../../../../../plugins/feishu-replies/media-types.mjs";
+import * as core from "@a2ui/web_core/v1_0";
+import { z } from "zod";
+export {
+  templateFor,
+  metrics,
+  unit,
+  reportSections,
+  pageSurface,
+} from "../../../../../plugins/feishu-replies/design.mjs";
+export { splitText } from "../../../../../plugins/feishu-replies/tables.mjs";
+import {
+  gap,
+  moduleDefinitions,
+  templateFor,
+  tones,
+  catalogId,
+} from "../../../../../plugins/feishu-replies/design.mjs";
 
-// Each standalone Worker bundles its own pinned browser dependencies.
-export function pageResolver(core, z, origin, id) {
+export function pageResolver(origin, id) {
   const { Catalog, MessageProcessor, NodeResolver, getValue, ResolvedBinding, basicCatalog, DynamicValueSchema } = core;
   const { modules } = templateFor(id);
   const catalog = new Catalog(

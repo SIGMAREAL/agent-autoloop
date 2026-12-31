@@ -1,3 +1,4 @@
+import { fetchItem } from "@maozai/api-client";
 import { downloadZip } from "client-zip";
 import { totalSize } from "./catalog.mjs";
 function save(url, name) {
@@ -22,9 +23,7 @@ export async function download(items, signal, update) {
   async function* entries() {
     for (const [index, item] of items.entries()) {
       update(index + 1);
-      const response = await fetch(item.url, { signal });
-      if (!response.ok || Number(response.headers.get("content-length")) !== item.size) throw Error("download_failed");
-      yield { name: item.path, input: response.body, size: item.size };
+      yield { name: item.path, input: await fetchItem(item, signal), size: item.size };
     }
   }
   const zip = downloadZip(entries());

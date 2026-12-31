@@ -1,10 +1,5 @@
-import * as core from "@a2ui/web_core/v1_0";
-import { z } from "zod-v3";
-import { pageSurface } from "../../../../plugins/feishu-replies/design.mjs";
-import { installDesign, pageResolver } from "../../../../plugins/feishu-replies/web.mjs";
-import { Header, Share, PageState, useTheme } from "../../../../plugins/feishu-replies/frame.jsx";
+import { Header, Share, PageState, useTheme } from "@maozai/ui";
 import React, { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Badge } from "@cloudflare/kumo/components/badge";
@@ -23,23 +18,9 @@ import {
   XIcon,
   LockSimpleIcon,
 } from "@phosphor-icons/react";
-import "@cloudflare/kumo/styles/standalone";
-import "../../../../plugins/feishu-replies/design.css";
-import "./styles.css";
-import { describe, browse, totalSize, bytes } from "./catalog.mjs";
+import { browse, totalSize, bytes } from "./catalog.mjs";
 import { Gallery, Viewer } from "./cards.jsx";
 import { download } from "./download.mjs";
-
-const root = document.querySelector("#root");
-installDesign("assets");
-const files = Array.from(root.querySelectorAll("a[data-size]"), (link) =>
-  describe(link.textContent, Number(link.dataset.size), link.pathname),
-);
-const missing = root.querySelector("[data-state]")?.dataset.state === "404";
-const expires = Number(root.querySelector("[data-expires]").dataset.expires);
-const spec = pageSurface(location.origin, "assets", ["Library"], { Library: { files, expires } });
-const resolve = pageResolver(core, z, location.origin, "assets");
-const { Library: payload } = await resolve(spec);
 
 function libraryProps({ files, expires }) {
   const until = new Intl.DateTimeFormat("zh-CN", {
@@ -56,7 +37,8 @@ function libraryProps({ files, expires }) {
 }
 const types = { all: "全部", image: "图片", video: "视频", file: "文件" };
 
-function Library({ files, expires, until, folders }) {
+export function Library({ payload, missing }) {
+  const { files, expires, until, folders } = React.useMemo(() => libraryProps(payload), [payload]);
   const theme = useTheme();
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
@@ -344,4 +326,3 @@ function Library({ files, expires, until, folders }) {
     </>
   );
 }
-createRoot(root).render(<Library {...libraryProps(payload)} />);

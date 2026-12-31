@@ -1,0 +1,12 @@
+{
+  "name": "@maozai/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./frame.jsx",
+  "dependencies": {
+    "@cloudflare/kumo": "2.22.0",
+    "@phosphor-icons/react": "2.1.10",
+    "react": "19.3.1"
+  }
+}

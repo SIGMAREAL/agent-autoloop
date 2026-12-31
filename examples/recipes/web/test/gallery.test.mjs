@@ -1,7 +1,7 @@
 // Filtering or sorting the gallery must never change a share's download indices.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browse, describe } from "../gallery/catalog.mjs";
+import { browse, describe } from "../packages/templates/assets/catalog.mjs";
 
 test("folder, filename terms and type intersect without renumbering original links", () => {
   const files = ["README.md", "视频/长/猫 D1.MP4", "视频/猫-2.mov", "视频/D1.png", "猫/D1.mp4"].map((path, i) =>

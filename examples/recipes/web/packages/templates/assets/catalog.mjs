@@ -1,4 +1,4 @@
-import { mediaType } from "./media.mjs";
+import { mediaType } from "@maozai/a2ui";
 export function describe(path, size, url) {
   const parts = path.split("/");
   const name = parts.pop();
