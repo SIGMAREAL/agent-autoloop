@@ -1,6 +1,7 @@
 import { canonicalAvatarUrl } from "./avatar-url.mjs";
 
-export const BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+import { cardLayout } from "./design.mjs";
+export { BASIC_CATALOG } from "./design.mjs";
 export const time = (iso) => {
   if (typeof iso !== "string" || !Number.isFinite(Date.parse(iso))) return "未知";
   return new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
@@ -36,20 +37,13 @@ export function githubItem(kind, repository, item) {
 
 // One item definition serves both standalone notices and entries in a query list.
 export function githubView({ title, items, summary, empty, footer }) {
-  const dataModel = { items, ...(summary ? { summary } : {}) },
-    components = [],
-    children = [];
-  const add = (id, component, props) => {
-    components.push({ id, component, ...props });
-    return id;
-  };
-  const text = (id, value, variant = "body") => add(id, "Text", { text: value, variant });
-  const link = (id, label, url) =>
-    add(id, "Button", {
-      child: text(`${id}_label`, label),
-      variant: "borderless",
-      action: { functionCall: { "@call": "openUrl", args: { url } } },
-    });
+  const {
+    node: add,
+    children,
+    text,
+    link,
+    view,
+  } = cardLayout("github", title, { items, ...(summary ? { summary } : {}) });
   const path = (p) => ({ "@path": p });
   if (summary) children.push(text("summary", path("/summary"), "caption"));
   if (!items.length && empty) children.push(text("empty", empty));
@@ -82,21 +76,7 @@ export function githubView({ title, items, summary, empty, footer }) {
     children.push(text("overflow", footer.text, "caption"));
     footer.links.forEach((r, i) => children.push(link(`repo_${i}`, r.label, r.url)));
   }
-  components.unshift({ id: "root", component: "Column", children });
-  return {
-    title,
-    messages: [
-      {
-        version: "1.0",
-        createSurface: {
-          surfaceId: "github",
-          catalogId: BASIC_CATALOG,
-          components,
-          dataModel,
-        },
-      },
-    ],
-  };
+  return view();
 }
 
 export function pullRequestNotice(pr) {

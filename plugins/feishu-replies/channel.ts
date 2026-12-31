@@ -34,40 +34,23 @@ export async function renderReply(
   stateDir?: string,
   image?: (url: string) => Promise<string | null>,
   form?: import("./ui.mjs").FormOptions,
+  tone?: "info" | "muted" | "success",
 ) {
   if (card.rule !== rule || card.kind !== "notice" || !["open", "closed"].includes(card.state))
     throw new Error("reply_fyi_required");
-  const { renderA2ui, loadView } = await import("./ui.mjs");
+  const { renderA2ui, loadView, messageView } = await import("./ui.mjs");
   const view = card.text.startsWith("a2ui:")
     ? loadView(stateDir, card.text)
-    : {
-        title: card.title,
-        messages: [
-          {
-            version: "1.0",
-            createSurface: {
-              surfaceId: "reply",
-              catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-              components: [
-                { id: "root", component: "Column", children: ["answer"] },
-                { id: "answer", component: "Text", text: { "@path": "/answer" } },
-              ],
-              dataModel: {
-                answer:
-                  card.state === "closed" && card.result
-                    ? `处理结果：${card.result}\n\n原通知：${card.text}`
-                    : card.text,
-              },
-            },
-          },
-        ],
-      };
-  const payload = await renderA2ui(view, { image, form });
-  return {
-    ...payload,
-    config: { ...payload.config, update_multi: true },
-    header: { ...payload.header, template: card.state === "open" ? "orange" : card.result ? "green" : "turquoise" },
-  };
+    : messageView(
+        card.title,
+        card.state === "closed" && card.result ? "处理结果：" + card.result + "\n\n原通知：" + card.text : card.text,
+      );
+  return renderA2ui(view, {
+    image,
+    form,
+    update: true,
+    tone: tone ?? (card.state === "open" ? "warning" : card.result ? "success" : "info"),
+  });
 }
 
 function settings(file: string, subject?: string) {

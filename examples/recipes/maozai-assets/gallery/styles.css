@@ -1,29 +1,11 @@
 body {
-  --ink: #17191d;
-  --quiet: #646b75;
-  --border: var(--color-kumo-line);
-  --blue: var(--color-kumo-brand);
-  --paper: var(--color-kumo-base);
-  --header: 72px;
+  --quiet: var(--sub);
+  --border: var(--edge);
+  --blue: var(--brand);
+  --paper: var(--sheet);
+  --header: 64px;
   --rail: 238px;
-  margin: 0;
-  color: var(--ink);
-  font:
-    14px/1.5 "SF Pro Text",
-    "PingFang SC",
-    "Microsoft YaHei",
-    sans-serif;
   background: var(--paper);
-  font-variant-numeric: tabular-nums;
-}
-button:not(:disabled),
-[role="checkbox"] {
-  cursor: pointer;
-}
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 3px;
 }
 i {
   font-style: normal;
@@ -72,13 +54,6 @@ i {
   border-bottom: 1px solid var(--border);
   padding: 0 34px 0 24px;
   gap: 18px;
-}
-.brand {
-  gap: 11px;
-  font-size: 18px;
-  font-weight: 660;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
 }
 .security {
   gap: 20px;
@@ -335,7 +310,7 @@ nav h2 {
 .notSupported {
   display: grid;
   place-items: center;
-  gap: 8px;
+  gap: var(--ui-gap, 8px);
   color: #6f7d93;
   font-size: 12px;
 }
@@ -566,7 +541,7 @@ nav h2 {
     padding: 25px 22px 90px;
   }
   .tools {
-    gap: 8px;
+    gap: var(--ui-gap, 8px);
   }
   .tz {
     display: none;
@@ -613,7 +588,7 @@ nav h2 {
     display: grid;
     grid-template-columns: 1fr auto;
     grid-template-rows: 36px 22px;
-    gap: 8px;
+    gap: var(--ui-gap, 8px);
     padding: 14px 16px 12px;
   }
   .brand {

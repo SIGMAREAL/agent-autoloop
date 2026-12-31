@@ -1,3 +1,4 @@
+import { pageSurface } from "../../../plugins/feishu-replies/design.mjs";
 import { splitJourneys } from "./journey-flows.mjs";
 import { queryProductionData } from "../feishu-feedback/ai/production-data.mjs";
 import { origin, onboardingNames } from "../feishu-feedback/ai/view-link.mjs";
@@ -252,18 +253,7 @@ export async function onboardingData(config, plan, signal) {
     layout,
     range,
     asOf,
-    surface: {
-      version: "1.0",
-      createSurface: {
-        surfaceId: "operations",
-        catalogId: origin + "/catalog/operations/v1",
-        components: [
-          { id: "root", component: "Column", children: ["journey"] },
-          { id: "journey", component: "Journey", payload: { "@path": "/Journey" } },
-        ],
-        dataModel: { Journey: data },
-      },
-    },
+    surface: pageSurface(origin, "operations", ["Journey"], { Journey: data }),
   };
 }
 

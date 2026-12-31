@@ -1,3 +1,5 @@
+import { templateFor, tones, gap } from "./design.mjs";
+export { reportSections, messageView, resourceView, reportView, withReportLink } from "./design.mjs";
 import { MessageProcessor, NodeResolver, ResolvedBinding, getValue } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 import { isAvatarUrl } from "./avatar-url.mjs";
@@ -37,7 +39,7 @@ function literalOrPath(value) {
 }
 
 // This is a snapshot adapter, not a second A2UI interpreter. Official Core owns protocol validation and binding scopes.
-export async function renderA2ui(view, { image, form } = {}) {
+export async function renderA2ui(view, { image, form, tone = "info", update = false } = {}) {
   const message = view?.messages?.[0],
     surface = message?.createSurface;
   if (
@@ -51,6 +53,8 @@ export async function renderA2ui(view, { image, form } = {}) {
     surface.components.length > 500
   )
     throw new Error("unsupported_a2ui_surface");
+  const isForm = templateFor(surface.surfaceId).name === "Form";
+  if (form && !isForm) throw Error("unsupported_a2ui_form");
   for (const c of surface.components) {
     if (form && c.component === "Card" && c.id === form.name) continue;
     if (
@@ -103,7 +107,7 @@ export async function renderA2ui(view, { image, form } = {}) {
             {
               tag: "column_set",
               flex_mode: "flow",
-              horizontal_spacing: "8px",
+              horizontal_spacing: gap,
               columns: (
                 await Promise.all(
                   p.children.map(async (child) => ({
@@ -222,8 +226,12 @@ export async function renderA2ui(view, { image, form } = {}) {
     };
     return {
       schema: "2.0",
-      config: { wide_screen_mode: true },
-      header: { template: "blue", title: { tag: "plain_text", content: view.title } },
+      config: {
+        wide_screen_mode: true,
+        ...(update ? { update_multi: true } : {}),
+        ...(isForm ? { enable_forward: false } : {}),
+      },
+      header: { template: tones[tone][0], title: { tag: "plain_text", content: view.title } },
       body: { elements: await render(getValue(resolver.rootNode)) },
     };
   } finally {

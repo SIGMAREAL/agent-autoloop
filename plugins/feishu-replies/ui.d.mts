@@ -1,7 +1,13 @@
+export function messageView(title: string, answer: string, progress?: boolean): any;
 export type FormOptions = { name: string; fields: string[]; actions: string[] };
 export function renderA2ui(
   view: unknown,
-  options?: { form?: FormOptions; image?: (url: string) => Promise<string | null> },
+  options?: {
+    tone?: "info" | "success" | "warning" | "error" | "muted";
+    update?: boolean;
+    form?: FormOptions;
+    image?: (url: string) => Promise<string | null>;
+  },
 ): Promise<any>;
 export function loadView(stateDir: string | undefined, ref: string): any;
 export function saveView(stateDir: string, view: unknown): string;

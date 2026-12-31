@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { saveView, loadView } from "@agent-autoloop/feishu-a2ui";
+import { saveView, loadView, reportSections, reportView, withReportLink } from "@agent-autoloop/feishu-a2ui";
 import { statsWindow } from "./new-user-drag.mjs";
 
 export const onboardingNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
@@ -19,12 +19,12 @@ export const activityMetrics = [
   "activeUsers",
   "interactingUsers",
 ];
-export const sections = ["MetricStrip", "Trend", "Ranking", "Records", "Notes"];
+export const sections = Object.keys(reportSections);
 export const viewInput = z
   .object({
     metric: z.enum([...invitationMetrics, ...activityMetrics]).optional(),
     group: z.enum(["school", "channel", "system", "day"]).optional(),
-    blocks: z.array(z.enum(sections)).min(1).max(5).optional(),
+    blocks: z.array(z.enum(sections)).min(1).max(sections.length).optional(),
     chart: z.enum(["line", "bar"]).optional(),
   })
   .strict();
@@ -131,37 +131,7 @@ export function attachView(config, args, stats, detailDir) {
           " 人，尚无拖拽 " +
           t.withoutDrag +
           " 人。";
-  const view = first
-    ? loadView(config.stateDir, first.text)
-    : {
-        title,
-        messages: [
-          {
-            version: "1.0",
-            createSurface: {
-              surfaceId: "operations",
-              catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-              components: [
-                { id: "root", component: "Column", children: ["summary"] },
-                { id: "summary", component: "Text", text: summary },
-              ],
-              dataModel: {},
-            },
-          },
-        ],
-      };
-  const surface = view.messages[0].createSurface;
-  surface.components.find((c) => c.id === "root").children.unshift("open_report");
-  surface.components.push(
-    { id: "link_label", component: "Text", text: "打开实时分析" },
-    {
-      id: "open_report",
-      component: "Button",
-      child: "link_label",
-      variant: "primary",
-      action: { functionCall: { "@call": "openUrl", args: { url } } },
-    },
-  );
+  const view = first ? withReportLink(loadView(config.stateDir, first.text), url) : reportView(title, summary, url);
   const card = { title, text: saveView(config.stateDir, view) };
   return {
     ...stats,
