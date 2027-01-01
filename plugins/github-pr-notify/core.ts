@@ -1,3 +1,4 @@
+import { REPO, scope, discover, type Catalog, type Graph } from "./catalog.ts";
 import { checkChannel } from "@agent-autoloop/platform-core";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,6 +11,7 @@ export type Config = {
   enabled: boolean;
   privateBranches?: Record<string, string>;
   repositories: string[];
+  catalog?: Catalog;
   stateDir: string;
   hubUrl: string;
   sourceKey: string;
@@ -32,7 +34,6 @@ type PR = {
   mergedAt: string | null;
 };
 type Event = { id: string; type: string; subject: string; summary: string; detail: string; link: string };
-const REPO = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/;
 const TYPE = "pull_request.opened";
 const SCHEMA = "github.pr.notice.v1";
 const text = (value: unknown, limit: number) => {
@@ -55,6 +56,7 @@ export function readConfig(file: string): Config {
     throw new Error("配置需要 enabled 与非空仓库清单");
   }
   c.repositories = [...new Set(c.repositories.map((repo: string) => repo.toLowerCase()))];
+  if (c.catalog) c.repositories = scope(c.repositories, c.catalog);
   for (const name of ["ghCommand", "larkCommand"]) {
     if (
       !Array.isArray(c[name]) ||
@@ -170,7 +172,11 @@ function validatePR(c: Config, data: any): PR {
 
 export async function poll(
   c: Config,
-  io = {
+  io: {
+    list: (repo: string, page: number) => Promise<unknown[]>;
+    emit: (event: Event) => Promise<unknown>;
+    graphql?: Graph;
+  } = {
     list: (repo: string, page: number) => listPulls(c, repo, page),
     emit: (event: Event): Promise<unknown> => postEvent(c, event),
   },
@@ -192,15 +198,63 @@ export async function poll(
     writeFileSync(temp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
     renameSync(temp, file);
   };
+  let snapshot: Awaited<ReturnType<typeof discover>> | undefined;
+  if (c.catalog) {
+    const graphql: Graph =
+      io.graphql ??
+      (async (query, after) => {
+        const raw = await run(
+          c.ghCommand,
+          ["api", "--hostname", "github.com", "graphql", "--input", "-"],
+          JSON.stringify({ query, variables: { after: after ?? null } }),
+        );
+        const response = JSON.parse(raw);
+        if (response.errors?.length || !response.data) throw Error("无法完整读取组织清单");
+        return response.data;
+      });
+    try {
+      snapshot = await discover(c.catalog, c.repositories, graphql);
+      c.repositories = snapshot.names;
+    } catch {
+      result.errors.push("组织清单读取失败，保留上次配置并按仓库检查");
+    }
+  }
+  const ids: Record<string, number> = { ...state.ids };
+  const prior: Record<string, number> = { ...state.repos };
+  const byId = new Map(Object.entries(ids).map(([key, id]) => [id, prior[key]]));
   for (const repo of c.repositories) {
     try {
       const name = repo.toLowerCase();
-      const cursor = state.repos[name];
+      const info = snapshot?.known.get(name);
+      let cursor: number | undefined = state.repos[name];
+      if (info) {
+        if (ids[name] !== info.id) {
+          cursor = byId.get(info.id) ?? (ids[name] === undefined ? cursor : undefined);
+          cursor ??= info.fresh ? 0 : info.latest;
+          if (!info.fresh && byId.get(info.id) === undefined && prior[name] === undefined) result.baselined++;
+          state.ids ??= {};
+          for (const key of Object.keys(state.ids)) {
+            if (key !== name && state.ids[key] === info.id) {
+              delete state.ids[key];
+              delete state.repos[key];
+            }
+          }
+          state.ids[name] = info.id;
+          state.repos[name] = cursor;
+          save();
+        }
+        if (cursor !== undefined && info.latest <= cursor) continue;
+      }
       const excluded = new Set<number>();
       const pending = new Map<number, PR>();
       for (let page = 1; ; page++) {
         const data = await io.list(repo, page);
         if (!Array.isArray(data)) throw new Error("GitHub 未返回 PR 清单");
+        if (
+          c.catalog &&
+          data.some((p: any) => p.base?.repo?.full_name?.toLowerCase() !== name || (info && p.base.repo.id !== info.id))
+        )
+          throw Error("仓库身份已变更，请刷新清单");
         const prefix = c.privateBranches?.[name];
         if (prefix) for (const p of data as any[]) if (p.head?.ref?.startsWith(prefix)) excluded.add(p.number);
         const items = data.map((p: any) =>

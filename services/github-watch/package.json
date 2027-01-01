@@ -1,0 +1,11 @@
+{
+  "name": "github-watch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  }
+}

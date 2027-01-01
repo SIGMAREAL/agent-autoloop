@@ -11,7 +11,6 @@ export class PullRequests {
     if (
       !Array.isArray(repositories) ||
       !repositories.length ||
-      repositories.length > 100 ||
       repositories.some(
         (r) => typeof r !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(r),
       )

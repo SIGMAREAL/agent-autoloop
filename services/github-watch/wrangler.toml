@@ -1,0 +1,13 @@
+name = "autoloop-github-watch"
+main = "edge.mjs"
+compatibility_date = "2026-05-15"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "INBOX"
+class_name = "Inbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Inbox"]
