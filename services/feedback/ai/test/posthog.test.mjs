@@ -93,3 +93,55 @@ test("unknown fields, arbitrary paths, flag bypasses and reused credentials fail
   await assert.rejects(previewService(c, r, req));
   assert.equal(calls.length, 0);
 });
+test("revoking a role prevents a pending confirmation", async (t) => {
+  const { r, c, policy, calls } = fixture(t, "admin");
+  const plan = await previewService(c, r, req);
+  const view = await openControl(c, { actor: r, id: "e2" }, "service", plan);
+  policy.roles[r.realm + ":" + r.actor] = "member";
+  writeFileSync(c.access.file, JSON.stringify(policy));
+  await assert.rejects(controlRequest(c, r, view.id, { op: "confirm", rev: view.rev }), /access_denied/);
+  assert.equal(calls.length, 1);
+});
+test("a scoped grant permits only the specified service operation", async (t) => {
+  const { r, c, cfg } = fixture(t, "member");
+  cfg.grants = { [r.realm + ":" + r.actor]: ["analytics"] };
+  await queryService(c, r, { action: req.action });
+  await assert.rejects(queryService(c, r, { action: "posthog.members", id: "8" }));
+  await assert.rejects(queryService(c, { ...r, conversation: hash("group") }, { action: req.action }));
+});
+test("a changing rollout fingerprint invalidates even an identical percentage preview", async (t) => {
+  const { r, c, cfg } = fixture(t);
+  cfg.rolloutHost = "127.0.0.1";
+  let seq = 0;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.method, "GET");
+    assert.equal(String(url), "http://127.0.0.1:5199/api/rollouts");
+    return Response.json([
+      {
+        id: "flag",
+        title: "测试",
+        expected: String(++seq).repeat(64),
+        targets: { macos: { percent: 0 }, windows: { percent: 0 } },
+      },
+    ]);
+  });
+  const plan = await previewService(c, r, {
+    action: "posthog.rollouts",
+    id: "flag",
+    changes: { targets: { macos: { percent: 20, cohort: 123 }, windows: { percent: 0 } } },
+  });
+  await assert.rejects(commitService(c, r, plan), /stale_control/);
+  assert.equal(seq, 2);
+});
+test("funnel queries accept only structured events and stay on the read credential", async (t) => {
+  const { r, c } = fixture(t);
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.match(url, /query\/$/);
+    assert.equal(opts.headers.Authorization, "Bearer readonly");
+    assert.equal(JSON.parse(opts.body).query.kind, "FunnelsQuery");
+    return Response.json({ results: [{ count: 2, name: "start", people: ["hidden"] }] });
+  });
+  const result = await queryService(c, r, { action: "posthog.funnel", steps: ["start", "end"] });
+  assert.equal(result.rows[0].count, 2);
+  assert.doesNotMatch(JSON.stringify(result), /hidden/);
+});

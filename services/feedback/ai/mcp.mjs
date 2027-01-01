@@ -263,6 +263,7 @@ export async function openTools(path, contextPath, remote) {
                   at: new Date().toISOString(),
                   action: "tool_result",
                   tool: name,
+                  service: ["service_change", "service_query"].includes(name) ? args.action : undefined,
                   route: config.access.route,
                   client: remote ? "oauth" : "worker",
                   ref: remote?.id ?? ids,

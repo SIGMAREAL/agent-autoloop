@@ -1,3 +1,5 @@
+import { host } from "./rollout-host.mjs";
+import { queryProductionData } from "./production-data.mjs";
 import { lstatSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -78,6 +80,7 @@ const resources = {
     ...named("error_tracking/assignment_rules", "错误分配规则", "errors", z.object({ disabled: z.boolean() }).strict()),
     fields: ["id", "name", "disabled"],
   },
+  funnel: { right: "analytics" },
   events: { right: "analytics", dimension: "event" },
   errors: { right: "analytics", dimension: "properties.$exception_type", event: "$exception" },
   exposures: {
@@ -137,19 +140,23 @@ function identity(resource, id) {
       : numeric
   ).parse(id);
 }
-function host(config, body) {
-  const port = z.number().int().min(1024).max(65535).parse(config.rolloutPort);
-  return send(
-    "http://127.0.0.1:" + port + "/api/rollouts",
-    body ? { "x-petwins-build-token": key(config.rolloutTokenFile) } : {},
-    body ? "POST" : "GET",
-    body,
-  );
+async function matchAccounts(rows, database) {
+  const ids = [...new Set(rows.flatMap((v) => v.distinct_ids || []).filter((x) => uuid.safeParse(x).success))];
+  if (!ids.length || ids.length > 300) return;
+  const sql =
+    "SELECT id::text AS account, display_name AS name FROM public.petwins_users WHERE id IN (" +
+    ids.map((id) => "'" + id + "'").join(",") +
+    ")";
+  const data = await queryProductionData(database, { sql, limit: 300 }, AbortSignal.timeout(10000));
+  if (!data.complete || !data.readOnly) throw Error("account_lookup_incomplete");
+  for (const row of rows) row.accounts = data.rows.filter((a) => row.distinct_ids?.includes(a.account));
 }
-async function query(config, res, { id, days, event, search }) {
+async function query(config, res, { id, days, event, search, steps }, database) {
   if (
     (search && res !== resources.persons) ||
-    (days && !res.dimension) ||
+    (days && !res.dimension && res !== resources.funnel) ||
+    Boolean(steps) !== (res === resources.funnel) ||
+    (steps && id) ||
     (event && res !== resources.events) ||
     (id && res.dimension) ||
     (search && id)
@@ -163,6 +170,24 @@ async function query(config, res, { id, days, event, search }) {
     };
   }
   const { read } = keys(config);
+  if (steps) {
+    const data = await api(read, "query/", "POST", {
+      query: {
+        kind: "FunnelsQuery",
+        series: steps.map((event) => ({ kind: "EventsNode", event })),
+        dateRange: { date_from: "-" + (days ?? 7) + "d" },
+      },
+      refresh: "blocking",
+    });
+    return {
+      rows: data.results.map((v) =>
+        select(v, ["count", "name", "order", "average_conversion_time", "median_conversion_time"]),
+      ),
+      steps,
+      days: days ?? 7,
+      url: link("insights"),
+    };
+  }
   if (res.dimension) {
     const filter =
       res.event ??
@@ -200,6 +225,14 @@ async function query(config, res, { id, days, event, search }) {
     path + (single ? "" : "?limit=21" + (search ? "&search=" + encodeURIComponent(search) : "")),
   );
   const rows = single ? [data] : Array.isArray(data) ? data : data.results;
+  let lookup;
+  if (members && database) {
+    try {
+      await matchAccounts(rows.slice(0, 20), database);
+    } catch {
+      lookup = "业务昵称暂时无法核对";
+    }
+  }
   const page =
     {
       session_recordings: "replay",
@@ -211,8 +244,10 @@ async function query(config, res, { id, days, event, search }) {
       experiments: "experiments",
     }[res.path] ?? "error_tracking";
   return {
+    lookup,
     rows: rows.slice(0, 20).map((r) => {
       const row = res === resources.persons ? person(r, config) : select(r, res.fields);
+      if (members && r.accounts) row.accounts = r.accounts;
       if (res === resources.insights) row.filters = { insight: r.filters?.insight };
       return row;
     }),
@@ -224,7 +259,6 @@ async function prepare(config, res, { id, changes }) {
   const edit = res.edit.schema.parse(changes);
   let readState, write;
   if (res === resources.rollouts) {
-    key(config.rolloutTokenFile);
     let expected;
     readState = async () => {
       const row = (await host(config)).find((v) => v.id === id);
