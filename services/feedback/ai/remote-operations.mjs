@@ -20,13 +20,7 @@ export function remoteOperations(register, z, c, remote) {
       throw Error("access_denied");
     if (!remote.thread && !action) throw Error("access_denied");
     const edits = action && ["confirm", "cancel"].includes(args.op) ? { op: args.op, rev: args.rev } : null;
-    const item = await controlRequest(
-      c,
-      events[0].actor,
-      args.id,
-      edits,
-      remote.thread ? {} : { expectedRev: args.rev },
-    );
+    const item = await controlRequest(c, events[0].actor, args.id, edits, action ? { expectedRev: args.rev } : {});
     if (action && args.op === "open") {
       if (item.rev !== args.rev) throw Error("stale_control");
       return { content: [{ type: "text", text: "打开详情" }], _meta: { launch: pass(c.viewStore, item.id, "launch") } };

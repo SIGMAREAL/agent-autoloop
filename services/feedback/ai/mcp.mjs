@@ -181,6 +181,37 @@ export async function openTools(path, contextPath, remote) {
                 };
           } catch (error) {
             failure = String(error);
+            if (
+              remote &&
+              [
+                "operate",
+                "operation_status",
+                "create_invitations",
+                "invitation_workspace",
+                "manage_access",
+                "business_operation",
+              ].includes(name)
+            ) {
+              if (error.message === "access_denied") outcome = "denied";
+              const explanation = {
+                original_widget_required: "这次操作已有记录，请在原卡片里点刷新查看结果。",
+                request_key_required: "缺少请求关联信息。请由助手生成本次请求的唯一标识后重试。",
+                request_content_changed: "这次请求的内容已变，请先核对原操作。",
+                stale_control: "这份预览已更新或过期，请刷新后再核对。",
+                access_denied: "当前身份或对话无权操作。",
+              };
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: Object.hasOwn(explanation, error.message)
+                      ? explanation[error.message]
+                      : "暂时无法核实操作结果，请先刷新原卡片，避免重复提交。",
+                  },
+                ],
+              };
+            }
             if (error.message === "access_denied") outcome = "denied";
             return {
               isError: true,

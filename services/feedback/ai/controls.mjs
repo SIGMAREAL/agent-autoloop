@@ -49,7 +49,7 @@ function check(c, r, kind) {
 function database(dir) {
   const db = new DatabaseSync(join(dir, "controls.sqlite"));
   db.exec(
-    "PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS control_events(id TEXT, actor TEXT, op TEXT, result TEXT, at INTEGER);CREATE TABLE IF NOT EXISTS control_history(owner TEXT,change TEXT,at TEXT);CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,rev TEXT NOT NULL,data TEXT NOT NULL,ref TEXT)",
+    "PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS control_readers(id TEXT, proof TEXT, PRIMARY KEY(id,proof));CREATE TABLE IF NOT EXISTS control_events(id TEXT, actor TEXT, op TEXT, result TEXT, at INTEGER);CREATE TABLE IF NOT EXISTS control_history(owner TEXT,change TEXT,at TEXT);CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,rev TEXT NOT NULL,data TEXT NOT NULL,ref TEXT)",
   );
   return db;
 }
@@ -65,6 +65,7 @@ function update(db, item, patch) {
   const { id, rev, ref, ...data } = item;
   const next = { ...data, ...patch };
   const n = nonce();
+  if (item.isolated) db.prepare("INSERT OR IGNORE INTO control_readers VALUES(?,?)").run(id, hash(rev));
   if (
     !db.prepare("UPDATE controls SET data=?,rev=? WHERE id=? AND rev=?").run(JSON.stringify(next), n, id, rev).changes
   )
@@ -200,7 +201,9 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
     if (
       item.kind !== plan.kind ||
       (deps.ref && deps.ref !== item.ref) ||
-      (deps.expectedRev && deps.expectedRev !== item.rev)
+      (deps.expectedRev &&
+        deps.expectedRev !== item.rev &&
+        (edits || !db.prepare("SELECT 1 FROM control_readers WHERE id=? AND proof=?").get(id, hash(deps.expectedRev))))
     )
       throw Error("access_denied");
     if (edits && Object.keys(edits).length) {

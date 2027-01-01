@@ -69,11 +69,11 @@ export function requestIdentity(dir, remote, kind, input) {
     db.exec(
       "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS operation_requests(k TEXT PRIMARY KEY,digest TEXT,request TEXT,plan TEXT);BEGIN IMMEDIATE",
     );
+    if (!remote.thread && !remote.requestKey) throw Error("request_key_required");
     const digest = hash(JSON.stringify(input));
-    const k = hash(
-      JSON.stringify([attachment(remote), kind, remote.requestKey || digest, remote.thread ? null : remote.id]),
-    );
+    const k = hash(JSON.stringify([attachment(remote), kind, remote.requestKey || digest]));
     const row = db.prepare("SELECT * FROM operation_requests WHERE k=?").get(k);
+    if (row && !remote.thread) throw Error("original_widget_required");
     if (row && row.digest !== digest) throw Error("request_content_changed");
     if (row) {
       const prior = row.plan && db.prepare("SELECT data FROM controls WHERE id=?").get(row.plan);

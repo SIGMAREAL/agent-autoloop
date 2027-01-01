@@ -311,3 +311,19 @@ test("remote evidence reaches the authorized reviewer, a repeated complaint link
   );
   assert.equal(db.prepare("select count(*) n from review_hits").get().n, 2);
 });
+
+test("without a conversation ID a retry cannot mint a second approval and the original component can recover its receipt", async (t) => {
+  const { call, calls } = await setup(t);
+  const args = { count: 1, maxUses: 50, requestKey: "unique-remote-731" };
+  const first = await call("create_invitations", args, null);
+  const { id, rev } = first._meta.operation;
+  const retry = await call("create_invitations", args, null);
+  assert.ok(retry.isError);
+  await call("operate", { id, rev, op: "confirm" }, null);
+  assert.ok((await call("operation_status", { id }, null)).isError);
+  assert.ok((await call("operate", { id, rev: "b".repeat(32), op: "refresh" }, null)).isError);
+  const receipt = await call("operate", { id, rev, op: "refresh" }, null);
+  assert.match(receipt.content[0].text, /SAMPLE/);
+  assert.ok((await call("create_invitations", args, null)).isError);
+  assert.equal(calls.length, 1);
+});
