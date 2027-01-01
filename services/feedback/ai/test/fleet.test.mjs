@@ -5,7 +5,6 @@ import { step, ttl, handler } from "../fleet/witness.mjs";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { startPool } from "../pool-server.mjs";
@@ -59,7 +58,7 @@ test("no access to the witness with a missing or invalid credential", async () =
     );
 });
 test("old executor cannot join new pool with a valid token", async (t) => {
-  const d = mkdtempSync(join(tmpdir(), "revision-")),
+  const d = mkdtempSync(join("/tmp", "revision-")),
     token = randomBytes(32).toString("hex");
   const pool = await startPool({ port: 0, socket: join(d, "s"), nodes: [{ id: "mini", token }], revision: a });
   t.after(async () => {
@@ -107,4 +106,35 @@ test("a process from a superseded lease cannot release another session", () => {
   const late = step(s, req("book", { epoch: 1, session: "f".repeat(32), failed: true }), 25);
   assert.equal(late.owner, "book");
   assert.equal(late.expires, s.expires);
+});
+
+test("the MCP gateway can load the public connector after feedback installation", async () => {
+  const { connector } = await import("../../../maozai-ops/connector.mjs");
+  assert.equal(typeof connector, "function");
+});
+
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+test("the MCP connector tunnels a WebSocket through the host's explicit HTTPS proxy", async (t) => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const probe = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import {connector} from "${new URL("../../../maozai-ops/connector.mjs", import.meta.url)}";connector("https://relay.invalid",{key:"a".repeat(64)},()=>{});setTimeout(()=>process.exit(2),3500)`,
+    ],
+    { env: { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:" + server.address().port }, stdio: "ignore" },
+  );
+  t.after(() => {
+    probe.kill();
+    server.close();
+  });
+  const received = once(server, "connect").then(([req, socket]) => {
+    socket.destroy();
+    return req.url;
+  });
+  assert.equal(await Promise.race([received, once(probe, "exit").then(() => "no CONNECT")]), "relay.invalid:443");
 });
