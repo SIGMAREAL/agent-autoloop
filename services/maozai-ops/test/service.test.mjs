@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { viewPlan, savePlan } from "../../feedback/ai/view-link.mjs";
 import { service } from "../service.mjs";
 test("each authenticated load queries again, checks membership, and constrains saved plans", async (t) => {
@@ -37,4 +38,18 @@ test("each authenticated load queries again, checks membership, and constrains s
   await assert.rejects(run(get), { status: 403 });
   await run({ ...get, op: "logout" });
   await assert.rejects(run(get), { status: 401 });
+});
+
+test("a launch through the release symlink reads the connector config instead of exiting successfully", (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS launchd");
+  const dir = mkdtempSync(join(tmpdir(), "boot-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(join(import.meta.dirname, ".."), join(dir, "active"));
+  const child = spawnSync(
+    process.execPath,
+    [join(dir, "active", "service.mjs"), join(dir, "missing-connector-config.json")],
+    { encoding: "utf8", timeout: 10000 },
+  );
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /ENOENT.*missing-connector-config/);
 });

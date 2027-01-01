@@ -54,6 +54,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(install.run(recover_only=True)["revision"], "a")
             self.assertEqual(events, ["restore", "check_previous"])
 
+    def test_identify_health_probes_without_passing_credentials(self):
+        for path in ("/api", "/app.js"):
+            request = ship.edge_request("https://example.org", path, {"op":"view"} if path == "/api" else None)
+            self.assertEqual(request.get_header("User-agent"), "Petwins-Assistant-Health/1.0")
+            self.assertIsNone(request.get_header("Authorization"))
+            self.assertEqual(request.get_method(), "POST" if path == "/api" else "GET")
+            self.assertEqual(request.full_url, "https://example.org" + path)
+
     def test_ok(self):
         fake = Fake()
         self.assertEqual(ship.transaction(fake)[0], "live")

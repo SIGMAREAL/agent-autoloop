@@ -57,8 +57,15 @@ def git(path, *args):
     return command("git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", path, *args, timeout=160)
 
 
+def edge_request(origin, path, body=None):
+    headers = {"User-Agent": "Petwins-Assistant-Health/1.0"}
+    if body is not None:
+        headers.update({"Content-Type": "application/json", "Origin": origin})
+    return urllib.request.Request(origin + path, None if body is None else json.dumps(body).encode(), headers)
+
+
 def online_hash(origin):
-    with urllib.request.urlopen(origin + "/app.js", timeout=12) as response:
+    with urllib.request.urlopen(edge_request(origin, "/app.js"), timeout=12) as response:
         return hashlib.sha256(response.read()).hexdigest()
 
 
@@ -121,8 +128,7 @@ class Install:
         require(all(active(s) for s in self.cfg["agents"]))
         with urllib.request.urlopen("http://127.0.0.1:3350/healthz", timeout=3) as res:
             require(res.status == 200)
-        req = urllib.request.Request(self.domain + "/api", json.dumps({"op": "view", "id": self.cfg["probe"]}).encode(),
-                                     headers={"Content-Type": "application/json", "Origin": self.domain})
+        req = edge_request(self.domain, "/api", {"op": "view", "id": self.cfg["probe"]})
         try:
             urllib.request.urlopen(req, timeout=10)
         except urllib.error.HTTPError as e:
