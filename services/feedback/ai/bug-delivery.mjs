@@ -173,6 +173,7 @@ export async function develop({
         undefined,
         approved,
         (tokens) => plans.usage(prior.id, tokens),
+        prior.id,
       );
       return await confirm(pr);
     }

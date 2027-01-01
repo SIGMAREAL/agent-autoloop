@@ -158,6 +158,19 @@ export function reviewStore(db, c, reviewer = ownerReviewer(c)) {
       return get(id);
     });
   }
+  // An operator can request another investigation, never grant or replace a review.
+  function recheck(id, number) {
+    return transaction(() => {
+      const p = get(id);
+      if (!p || p.repo !== c.repo || p.number !== number || p.invalid || p.decision || p.claimed || p.result)
+        throw Error("not_pending");
+      const at = Date.now();
+      db.prepare("UPDATE bug_plans SET decision='revise',at=? WHERE id=?").run(at, id);
+      audit(id, "operator_recheck");
+      db.prepare("INSERT INTO bug_pending VALUES(?,?,?)").run(id, randomUUID(), number);
+      return get(id);
+    });
+  }
   const claim = (id, ...params) =>
     transaction(() => {
       const p = get(id);
@@ -178,5 +191,5 @@ export function reviewStore(db, c, reviewer = ownerReviewer(c)) {
     });
   }
   const usage = (id, tokens) => audit(id, "repair_tokens", null, String(tokens));
-  return { get, usage, propose, claim, authorized, answer, actionable, finish, scope };
+  return { get, usage, recheck, propose, claim, authorized, answer, actionable, finish, scope };
 }

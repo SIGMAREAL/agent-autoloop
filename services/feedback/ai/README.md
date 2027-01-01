@@ -335,7 +335,6 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 
 `import_chat_sheet` 只接收当前请求的 `deliveryId` 和 `search_chat_history` 返回的 `ref`，支持单个 20 MiB 以内的 xlsx、xls 和 csv。导入结果和任务票据保存在原会话的私有收件箱，重复请求复用同一张表。创建请求结果不明且没有票据时，先人工核对应用云空间，避免重复创建。若已确认原请求撤回，助手会取消待发的追问。
 
-
 ### 群内邀请码与进度
 
 仅在已授权的明细群设置 `operationsStats.localSchoolLabels: true`。显式要求绑定时，用 `bind_invitation_labels` 传当前 deliveryId 和 schools 数组（每项 code、school），一次返回保存结果和实时卡片。只接受当前文字明确列出的对应关系，逐项核对真实码，不覆盖已有名称。名称只进入该群本地收件箱。生产数据仍只读。查询使用 `get_operations_stats`，以 totals.signups 为跨码去重后的已核实注册人数，按 countingMethod 解释。群内配置的预置名称优先，合计不累加各学校的人数。
@@ -354,6 +353,7 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 4. 同一 tick 命令处理实时变更和每日漏单对账。给专群配置 bugGovernance.changeRule，在中台用同名规则订阅专群来源的 `bug.changed`，与 trackingRule 共用组、Agent 和原卡片通道，组并发为 1。原 trackingRule 改为北京时间每天 04:47（`47 4 * * *`）。变更和对账跨规则核对同一张卡片的回执。收件箱事务内记录新建和重复反馈，监听 SQLite 文件变化，重启补送，草稿和查询不触发。GitHub 侧按[仓库事件](../../github-watch/README.md)配置，核验事件进入新规则后再关闭高频检查。
 
    tick 更新本地排期与改进建议，仅为专群新建工单补默认负责人和 bug 标签。tracking 模式不调用开发、推送分支或创建 PR。直接关联修复 PR 退出草稿并通过检查后按提交提醒一次。人工核实版本和渠道后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`，下一轮发送验收提醒。复测通过后以相同参数运行 accept。普通进度、合并、关单、验收完成均静默。
+
 5. 回放使用 `node bug-replay.mjs 配置路径 评审清单 源码目录 基准分支 负责人 输出目录`。清单是包含 number 和 analysis 的 JSON 数组，analysis 使用脱敏评审结论。只读核对收件箱、原消息、GitHub 来源标记和本地提交，使用内存替身拦截工单、通知、开发，连续执行两遍检查幂等性。不要将回放结果写回线上队列。
 
 ### 专群自动建单、方案审核和草稿 PR
@@ -367,6 +367,10 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 收集规则使用 bug-policy.md，关闭 resume，AI 配置启用 multiIssue。移除 confirmation，将已授权的只读诊断设置移至 diagnostics。设置 bugGovernance 的 mode 为 review、live 为 true、delivery 为 `{"reviewer":"owner","since":启用时的毫秒时间戳,"include":[],"rule":"企业 Bug 自动修复"}`，rule 与新增规则同名。先在两台主机执行 check 再启用。需要停用时恢复 tracking 和 live 为 false。确认卡演练与自动交付互斥。
 
 启用后受理的新 Bug 与明确关联的重复反馈按仓库和工单号合并。首次仅执行只读排查，保存工单版本、主分支提交、现象、复现状态及依据、判断、修法、风险、影响范围、预计工作量和验收方法。专群收到 A2UI 方案卡片，点“打开方案审核”使用原有飞书身份确认页。只有飞书群主、企业超管及指定审核人的身份一致才接受审核。普通群成员、模型、群消息、Webhook 和旧演练表单均不能批准。缺证据或紧急时不允许批准。可暂缓、要求补充、打回重查或标记无需修复。不会自动关闭 Issue。
+
+双机部署时，bugGovernance.runner 指向两台机器各自的私有文件 ~/.config/autoloop-fleet/bug-runner.json。host 填 book 或 mini，model 指向本机模型池的 peer.json，config 指向专群 ai.json。Book 的 preferred 使用已有 SSH 桥的 host、node、peer 三项，peer 指向 mini 当前发布目录的 services/feedback/ai/bug-node.mjs。优先使用 mini，本机只在远端明确未开始时接手。远端只有核验过已领取的同版审核记录才能生成补丁，提交和验证仍由主机负责。
+
+桌面项目在独立目录用本机 npm 缓存离线安装锁定依赖，禁用安装脚本。审批前用只读 Codex 和专用 stdio 工具运行既有单测、在无网 Chromium 中载入实际组件。项目源码、用户目录、联网和真实业务操作不开放写权限。应用模拟场景与用户原现场分开记录。录像、截图和日志保存在执行机私有证据目录，按编号和 evidenceId 查找。历史工单已明确列入 include 时，可在主机运行 bug-worker.mjs recheck 配置路径 工单号 待审核方案完整摘要，触发同一队列。该操作不能批准修复或覆盖已有审核。
 
 每版只允许领取一次批准。工单正文变化重新出方案，审批时主分支变化重新出方案，修改过程中基线变动停止执行，失败保留人工核对。回复和状态由已有事件队列投递。审核者由 reviewStore 的 reviewer 参数提供，线上仅接 ownerReviewer，不接受客户端指定审核者。审核记录和原始意见只留在私有收件箱，操作员意见只作为待核实线索。复用 #642 北京时间 03:00 复盘与 09:00 私报。按 #61 的业务评测口径覆盖五种角色、六种决定状态及两种证据状态；脱敏案例及对比报告保留 30 天，未决不计通过，不使用真实修复验证权限。
 
