@@ -736,3 +736,65 @@ test("bug drafts and pre-existing reserved branches both stay in their dedicated
   };
   assert.equal((await poll(c, next)).emitted, 1);
 });
+
+test("authorized channel shares a Feishu message across PR receipts and retries", async () => {
+  const fake = join(scratch, "digest.mjs"),
+    log = join(scratch, "calls");
+  writeFileSync(
+    fake,
+    `import {appendFileSync} from "node:fs";
+    let body=""; for await(const chunk of process.stdin) body+=chunk;
+    appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+"\\n");
+    console.log(JSON.stringify({ok:true,data:{message_id:'om_digest'},identity:'bot'}));`,
+  );
+  const file = join(scratch, "digest.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...config("digest"),
+      authority: prAuthority(),
+      viewStore: join(scratch, "views"),
+      larkCommand: [process.execPath, fake],
+    }),
+  );
+  const queue = [1, 2, 2].map((number) => ({
+    id: number,
+    version: 1,
+    ref: null,
+    kind: "notice",
+    state: "closed",
+    text: JSON.stringify({
+      schema: "github.pr.notice.v1",
+      repo,
+      number,
+      title: "title",
+      author: "sam",
+      draft: false,
+      createdAt: "2026-11-20T01:00:00Z",
+    }),
+  }));
+  const stop = new AbortController();
+  const refs: (string | null)[] = [];
+  await prChannel({
+    options: { config: file },
+    signal: stop.signal,
+    log: () => {},
+    hub: {
+      nextCard: async () => {
+        const card = queue.shift() ?? null;
+        if (!card) stop.abort();
+        return { card };
+      },
+      delivered: async (_id, _v, ref) => refs.push(ref),
+      failed: async (_id, _v, msg) => assert.fail(msg),
+    },
+  });
+  assert.deepEqual(refs, ["om_digest", "om_digest", "om_digest"]);
+  const calls = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes("oc_test"));
+  assert.ok(calls[1].includes("patch") && calls[1].includes("om_digest"));
+});

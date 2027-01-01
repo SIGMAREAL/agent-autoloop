@@ -19,7 +19,7 @@ const families = {
 };
 export function Document({ embedded, screen, theme, logout, busy, submit, authorizeExport }) {
   const { blocks, title, surface, canAnswer } = screen;
-  const type = templateFor(surface.createSurface.surfaceId).name;
+  const type = screen.pulls ? "Entity" : templateFor(surface.createSurface.surfaceId).name;
   const summary = type === "Report" && reportSummary(blocks);
   const [label, Icon] = families[type];
   const [answers, set] = useState({}),
@@ -151,10 +151,10 @@ export function Document({ embedded, screen, theme, logout, busy, submit, author
   return (
     <>
       <Header name="助手" theme={theme} logout={logout} actions={<Share />} />
-      <main className="canvas document" data-live={screen.live || undefined}>
+      <main className="canvas document" data-pulls={screen.pulls || undefined} data-live={screen.live || undefined}>
         <div className="doc-label">
           <Icon size={20} weight="duotone" />
-          {label}
+          {screen.pulls ? "GitHub" : label}
           <Badge variant="secondary">
             {screen.order
               ? "开发任务"

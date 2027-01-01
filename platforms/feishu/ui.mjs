@@ -1,3 +1,4 @@
+import { digestCard } from "./digest.mjs";
 export * from "@agent-autoloop/a2ui";
 import { renderBlock } from "./blocks.mjs";
 import { imageKey } from "./upload.mjs";
@@ -10,6 +11,8 @@ import { documentLink } from "@agent-autoloop/a2ui/pages";
 import { tones, gap } from "@agent-autoloop/a2ui/design";
 export async function renderA2ui(view, { media, image, form, tone = "info", update = false, page } = {}) {
   return resolveCard(view, form, async ({ root, surface, modules, isForm, used }) => {
+    if (surface.surfaceId === "github" && surface.dataModel?.digest)
+      return digestCard(view.title, surface.dataModel, image);
     const link = documentLink(view, page);
     const preview = link && !isForm ? tablePreview() : undefined;
     const decorations = new Set();

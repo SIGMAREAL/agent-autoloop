@@ -1,3 +1,4 @@
+import { Pulls } from "./pulls.jsx";
 import { chartUnit, measureText } from "./summary.mjs";
 import React, { lazy, Suspense } from "react";
 import { Meter } from "@cloudflare/kumo/components/meter";
@@ -55,6 +56,7 @@ export function VisualBlock({ node: { type, data }, dark, authorizeExport }) {
     case "Steps":
       return <Timeline stage={data.stage} />;
     case "DataTable":
+      if (data.kind === "pulls") return <Pulls data={data} />;
       return (
         <FilterTable
           headers={data.headers}

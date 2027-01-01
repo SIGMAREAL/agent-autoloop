@@ -106,6 +106,17 @@ export function configFrom(dir, pages = {}, read) {
   return {
     bugs,
     pageChats,
+    notificationChat: project?.chatId,
+    notificationRepos: () => {
+      const cfg = read(pages.notifications);
+      if (!cfg.enabled || cfg.chatId !== project?.chatId) return [];
+      if (!cfg.catalog) return cfg.repositories;
+      const prefix = cfg.catalog.organization.toLowerCase() + "/";
+      return [
+        ...cfg.repositories.filter((r) => !r.toLowerCase().startsWith(prefix)),
+        ...read(cfg.catalog.file).filter((r) => r.toLowerCase().startsWith(prefix)),
+      ];
+    },
     controlFiles: [join(dir, "enterprise-private-ai.json"), join(dir, "enterprise-members-ai.json")],
     appId,
     appSecret,

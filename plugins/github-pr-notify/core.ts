@@ -21,7 +21,7 @@ export type Config = {
   profile: string;
   chatId: string;
 };
-type PR = {
+export type PR = {
   identity?: string;
   repo: string;
   number: number;
@@ -36,14 +36,14 @@ type PR = {
 };
 type Event = { id: string; type: string; subject: string; summary: string; detail: string; link: string };
 const TYPE = "pull_request.opened";
-const SCHEMA = "github.pr.notice.v1";
+export const SCHEMA = "github.pr.notice.v1";
 const text = (value: unknown, limit: number) => {
   if (typeof value !== "string") throw new Error("缺少文字资料");
   const cut = value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, limit);
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 };
 const link = (pr: PR) => `https://github.com/${pr.repo}/pull/${pr.number}`;
-const key = (pr: PR) =>
+export const key = (pr: PR) =>
   createHash("sha256")
     .update(`${pr.identity ?? pr.repo.toLowerCase()}#${pr.number}`)
     .digest("hex");
@@ -140,7 +140,7 @@ export async function postEvent(c: Config, event: unknown) {
   return response.json();
 }
 
-function validatePR(c: Config, data: any): PR {
+export function validatePR(c: Config, data: any): PR {
   if (
     !data ||
     typeof data.repo !== "string" ||

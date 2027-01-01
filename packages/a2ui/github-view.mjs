@@ -118,3 +118,43 @@ export function issueResultView(result) {
     ...(links.length ? { footer: { text: result.footerText || "Ithaca 处理结果", links } } : {}),
   });
 }
+
+const aliases = new Map(
+  Object.entries({
+    "agent-autoloop": "AutoLoop",
+    backend: "Backend",
+    devops: "DevOps",
+    petwinsmacos: "Desktop",
+    "petwins-mobile": "Mobile",
+    "social-engine": "Social",
+    "petwins-company": "Company",
+  }),
+);
+const dots = ["🟣", "🔵", "🟠", "🟢", "🩵", "🩷", "🟡", "🟤"];
+export function repositoryBadge(repo) {
+  const name = repo.split("/")[1].toLowerCase();
+  const known = [...aliases.keys()].indexOf(name);
+  const hash = Array.from(repo.toLowerCase()).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0);
+  return dots[known >= 0 ? known : hash % dots.length] + " " + (aliases.get(name) ?? name);
+}
+
+export function pullDigest(rows, start, url) {
+  const count = rows.length;
+  const items = rows.slice(0, 10).map((p) => ({
+    ...githubItem("pr", p.repo, p),
+    number: p.number,
+    badge: repositoryBadge(p.repo),
+    subject: p.title,
+    login: p.author,
+  }));
+  const title =
+    "开发动态 · " +
+    count +
+    " 个 PR · " +
+    time(new Date(start).toISOString()).slice(11) +
+    "–" +
+    time(new Date(start + 1800000).toISOString()).slice(11);
+  const view = githubView({ title, items, footer: { text: "", links: [{ label: "查看全部开发动态", url }] } });
+  view.messages[0].createSurface.dataModel.digest = { url, count };
+  return view;
+}
