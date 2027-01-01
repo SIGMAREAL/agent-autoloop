@@ -16,6 +16,7 @@ function fixture(t, github) {
 }
 const pr = (number) => ({
   number,
+  base: { repo: { full_name: "example/app" } },
   title: "中文 PR",
   user: { login: "author", id: 123, avatar_url: "https://avatars.githubusercontent.com/u/123?v=4" },
   draft: true,
@@ -107,4 +108,20 @@ process.stdout.write(b.subarray(0,i));setTimeout(()=>process.stdout.write(b.suba
   );
   const result = await ghRequest("GET", "repos/example/app/pulls", {}, { program, timeoutMs: 5000 });
   assert.equal(result[0].title, "新 PR");
+});
+
+test("a growing organization remains queryable after the first 100 repositories", async (t) => {
+  const { dir } = fixture(t, async () => []);
+  const file = join(dir, "new-index.json");
+  writeFileSync(file, JSON.stringify(Array.from({ length: 101 }, (_, i) => "org/r" + i)), { mode: 0o600 });
+  const q = new PullRequests({ repositoriesFile: file, github: async () => [] });
+  assert.equal((await q.list({ repository: "org/r100" })).complete, true);
+  await assert.rejects(q.list({ repository: "org/r101" }), /unauthorized_repository/);
+});
+
+test("redirects to another repository cannot disclose its PRs", async (t) => {
+  const { queries } = fixture(t, async () => [{ ...pr(1), base: { repo: { full_name: "elsewhere/private" } } }]);
+  const r = await queries.list({ repository: "example/app" });
+  assert.equal(r.complete, false);
+  assert.equal(r.total, 0);
 });

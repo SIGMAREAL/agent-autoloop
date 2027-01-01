@@ -1,3 +1,4 @@
+import { REPO, scope, discover, type Catalog, type Graph } from "./catalog.ts";
 import { checkChannel } from "@agent-autoloop/platform-core";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,6 +11,7 @@ export type Config = {
   enabled: boolean;
   privateBranches?: Record<string, string>;
   repositories: string[];
+  catalog?: Catalog;
   stateDir: string;
   hubUrl: string;
   sourceKey: string;
@@ -20,6 +22,7 @@ export type Config = {
   chatId: string;
 };
 type PR = {
+  identity?: string;
   repo: string;
   number: number;
   title: string;
@@ -32,7 +35,6 @@ type PR = {
   mergedAt: string | null;
 };
 type Event = { id: string; type: string; subject: string; summary: string; detail: string; link: string };
-const REPO = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/;
 const TYPE = "pull_request.opened";
 const SCHEMA = "github.pr.notice.v1";
 const text = (value: unknown, limit: number) => {
@@ -41,7 +43,10 @@ const text = (value: unknown, limit: number) => {
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 };
 const link = (pr: PR) => `https://github.com/${pr.repo}/pull/${pr.number}`;
-const key = (pr: PR) => createHash("sha256").update(`${pr.repo.toLowerCase()}#${pr.number}`).digest("hex");
+const key = (pr: PR) =>
+  createHash("sha256")
+    .update(`${pr.identity ?? pr.repo.toLowerCase()}#${pr.number}`)
+    .digest("hex");
 
 export function readConfig(file: string): Config {
   const c = JSON.parse(readFileSync(file, "utf8"));
@@ -55,6 +60,7 @@ export function readConfig(file: string): Config {
     throw new Error("配置需要 enabled 与非空仓库清单");
   }
   c.repositories = [...new Set(c.repositories.map((repo: string) => repo.toLowerCase()))];
+  if (c.catalog) c.repositories = scope(c.repositories, c.catalog);
   for (const name of ["ghCommand", "larkCommand"]) {
     if (
       !Array.isArray(c[name]) ||
@@ -149,6 +155,9 @@ function validatePR(c: Config, data: any): PR {
     throw new Error("PR 资料不属于授权仓库，或格式不正确");
   }
   return {
+    ...(typeof data.identity === "string" && (/^id:\d+$/.test(data.identity) || REPO.test(data.identity))
+      ? { identity: data.identity }
+      : {}),
     repo: data.repo.toLowerCase(),
     number: data.number,
     title: text(data.title, 300),
@@ -170,7 +179,11 @@ function validatePR(c: Config, data: any): PR {
 
 export async function poll(
   c: Config,
-  io = {
+  io: {
+    list: (repo: string, page: number) => Promise<unknown[]>;
+    emit: (event: Event) => Promise<unknown>;
+    graphql?: Graph;
+  } = {
     list: (repo: string, page: number) => listPulls(c, repo, page),
     emit: (event: Event): Promise<unknown> => postEvent(c, event),
   },
@@ -192,20 +205,83 @@ export async function poll(
     writeFileSync(temp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
     renameSync(temp, file);
   };
+  let snapshot: Awaited<ReturnType<typeof discover>> | undefined;
+  if (c.catalog) {
+    const graphql: Graph =
+      io.graphql ??
+      (async (query, after) => {
+        const raw = await run(
+          c.ghCommand,
+          ["api", "--hostname", "github.com", "graphql", "--input", "-"],
+          JSON.stringify({ query, variables: { after: after ?? null } }),
+        );
+        const response = JSON.parse(raw);
+        if (response.errors?.length || !response.data) throw Error("无法完整读取组织清单");
+        return response.data;
+      });
+    try {
+      snapshot = await discover(c.catalog, c.repositories, graphql);
+      c.repositories = snapshot.names;
+    } catch {
+      result.errors.push("组织清单读取失败，保留上次配置并按仓库检查");
+    }
+  }
+  const ids: Record<string, number> = { ...state.ids };
+  const prior: Record<string, number> = { ...state.repos };
+  const byId = new Map(Object.entries(ids).map(([key, id]) => [id, prior[key]]));
   for (const repo of c.repositories) {
     try {
       const name = repo.toLowerCase();
-      const cursor = state.repos[name];
+      const info = snapshot?.known.get(name);
+      let cursor: number | undefined = state.repos[name];
+      const stableId = info?.id ?? ids[name];
+      if (info) {
+        state.filters ??= {};
+        const branchChanged = c.privateBranches?.[name] && state.filters[info.id] !== name;
+        if (branchChanged) state.filters[info.id] = name;
+        if (ids[name] !== info.id) {
+          // Adopt the event keys of already-monitored repositories on first migration.
+          if (ids[name] === undefined && prior[name] !== undefined && !byId.has(info.id)) {
+            state.legacy ??= {};
+            state.legacy[info.id] = name;
+          }
+          cursor = byId.get(info.id) ?? (ids[name] === undefined ? cursor : undefined);
+          cursor ??= info.fresh ? 0 : info.latest;
+          if (!info.fresh && byId.get(info.id) === undefined && prior[name] === undefined) result.baselined++;
+          state.ids ??= {};
+          for (const key of Object.keys(state.ids)) {
+            if (key !== name && state.ids[key] === info.id) {
+              delete state.ids[key];
+              delete state.repos[key];
+            }
+          }
+          state.ids[name] = info.id;
+          state.repos[name] = cursor;
+          save();
+        } else if (branchChanged) save();
+        if (cursor !== undefined && info.latest <= cursor) continue;
+      }
       const excluded = new Set<number>();
       const pending = new Map<number, PR>();
       for (let page = 1; ; page++) {
         const data = await io.list(repo, page);
         if (!Array.isArray(data)) throw new Error("GitHub 未返回 PR 清单");
-        const prefix = c.privateBranches?.[name];
+        if (
+          c.catalog &&
+          data.some(
+            (p: any) =>
+              p.base?.repo?.full_name?.toLowerCase() !== name ||
+              (stableId !== undefined && p.base.repo.id !== stableId),
+          )
+        )
+          throw Error("仓库身份已变更，请刷新清单");
+        const policyName = stableId === undefined ? name : (state.filters?.[stableId] ?? name);
+        const prefix = c.privateBranches?.[name] ?? c.privateBranches?.[policyName];
         if (prefix) for (const p of data as any[]) if (p.head?.ref?.startsWith(prefix)) excluded.add(p.number);
         const items = data.map((p: any) =>
           validatePR(c, {
             repo,
+            identity: stableId === undefined ? undefined : (state.legacy?.[stableId] ?? "id:" + stableId),
             number: p.number,
             title: p.title,
             author: p.user?.login,

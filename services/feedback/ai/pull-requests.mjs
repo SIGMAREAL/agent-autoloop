@@ -11,7 +11,6 @@ export class PullRequests {
     if (
       !Array.isArray(repositories) ||
       !repositories.length ||
-      repositories.length > 100 ||
       repositories.some(
         (r) => typeof r !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(r),
       )
@@ -43,7 +42,8 @@ export class PullRequests {
             },
             { signal, timeoutMs: 15_000 },
           );
-          if (!Array.isArray(items)) throw new Error("github_invalid_response");
+          if (!Array.isArray(items) || items.some((p) => p?.base?.repo?.full_name?.toLowerCase() !== repo))
+            throw new Error("github_invalid_response");
           for (const p of items) {
             if (!Number.isSafeInteger(p.number) || p.number < 1 || typeof p.title !== "string")
               throw new Error("github_invalid_response");

@@ -607,3 +607,116 @@ test("privately managed PR branches never enter the general notification channel
   assert.equal((await poll(c, next)).emitted, 1);
   assert.equal((await poll(c, next)).emitted, 0);
 });
+
+// Discovery must not widen access to unrelated owners, miss the first PR or replay the back catalogue.
+test("organization discovery follows pagination, preserves fixed choices and catches a new repository's first PR", async () => {
+  const { poll, readConfig } = await load("core");
+  const dir = mkdtempSync(join(scratch, "catalog-")),
+    file = join(dir, "repos.json"),
+    path = join(dir, "config.json");
+  const c = { ...config("discover"), catalog: { organization: "acme", id: 42, since: "2026-11-19T00:00:00Z", file } };
+  writeFileSync(file, JSON.stringify([repo]), { mode: 0o600 });
+  writeFileSync(path, JSON.stringify(c), { mode: 0o600 });
+  const row = (name: string, id: number, n: number, fresh = false) => ({
+    nameWithOwner: name,
+    databaseId: id,
+    createdAt: fresh ? "2026-11-20T01:00:00Z" : "2026-01-01T00:00:00Z",
+    pullRequests: { nodes: n ? [{ number: n }] : [] },
+  });
+  let changed = false,
+    invalid = false;
+  const sent: string[] = [];
+  const io = {
+    graphql: async (query: string, after?: string) => {
+      if (!query.includes("organization(")) return { r0: row(repo, 9, 2) };
+      const nodes = after
+        ? [row(invalid ? "foreign/hidden" : changed ? "acme/renamed" : "acme/new", 2, 1, true)]
+        : [row("acme/existing", 1, 7)];
+      return {
+        organization: {
+          login: "acme",
+          databaseId: 42,
+          repositories: { nodes, totalCount: 2, pageInfo: { hasNextPage: !after, endCursor: "cursor" } },
+        },
+      };
+    },
+    list: async (r: string) => {
+      assert.equal(r, "acme/new");
+      return [{ ...pr(1), base: { repo: { full_name: r, id: 2 } } }];
+    },
+    emit: async (e: any) => {
+      sent.push(e.link);
+      return accepted();
+    },
+  };
+  assert.equal((await poll(readConfig(path), io)).errors.length, 0);
+  assert.deepEqual(sent, ["https://github.com/acme/new/pull/1"]);
+  assert.deepEqual(new Set(readConfig(path).repositories), new Set([repo, "acme/existing", "acme/new"]));
+  changed = true;
+  assert.equal((await poll(readConfig(path), io)).errors.length, 0);
+  assert.equal(sent.length, 1);
+  const list = readFileSync(file, "utf8");
+  assert.deepEqual(new Set(JSON.parse(list)), new Set([repo, "acme/existing", "acme/renamed"]));
+  invalid = true;
+  assert.ok((await poll(readConfig(path), io)).errors.length);
+  assert.equal(readFileSync(file, "utf8"), list);
+});
+
+test("a renamed project retains its branch exclusions and a replacement project has distinct delivery keys", async () => {
+  const { poll, readConfig, notices } = await load("core");
+  const dir = mkdtempSync(join(scratch, "rename-")),
+    file = join(dir, "list.json"),
+    path = join(dir, "config.json");
+  const c = {
+    ...config("same-name"),
+    repositories: ["acme/app"],
+    privateBranches: { "acme/app": "private/" },
+    catalog: { organization: "acme", id: 42, since: "2026-11-19T00:00:00Z", file },
+  };
+  writeFileSync(file, JSON.stringify(["acme/app"]), { mode: 0o600 });
+  writeFileSync(path, JSON.stringify(c), { mode: 0o600 });
+  let name = "acme/app",
+    id = 12,
+    n = 1;
+  const events: any[] = [];
+  const io = {
+    graphql: async () => ({
+      organization: {
+        login: "acme",
+        databaseId: 42,
+        repositories: {
+          totalCount: 1,
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              databaseId: id,
+              nameWithOwner: name,
+              createdAt: "2026-11-21T00:00:00Z",
+              pullRequests: { nodes: [{ number: n }] },
+            },
+          ],
+        },
+      },
+    }),
+    list: async () => [
+      { ...pr(n), base: { repo: { id, full_name: name } }, head: { ref: n === 2 ? "private/fix" : "public" } },
+    ],
+    emit: async (e: any) => {
+      events.push({ ...e, source: c.sourceName });
+      return accepted();
+    },
+  };
+  const tick = async () => assert.equal((await poll(readConfig(path), io)).errors.length, 0);
+  await tick();
+  name = "acme/next";
+  n = 2;
+  await tick();
+  assert.equal(events.length, 1);
+  name = "acme/app";
+  id = 40;
+  n = 1;
+  await tick();
+  assert.equal(events.length, 2);
+  assert.notEqual(events[0].id, events[1].id);
+  assert.equal(notices(readConfig(path), { events }).length, 2);
+});

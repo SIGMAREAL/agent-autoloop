@@ -1,0 +1,141 @@
+// Only a hub receipt removes a delivery. The local policy controls which job can use this source.
+import { readFileSync, statSync } from "node:fs";
+import WebSocket from "ws";
+import { jobFile } from "../../platforms/core/rbac.mjs";
+
+export function asEvent(item, catalog) {
+  const { org, repo, id, type, repositoryId, number, sha } = item;
+  if (
+    type === "watch.ping" &&
+    org === catalog.id &&
+    Number.isSafeInteger(org) &&
+    typeof id === "string" &&
+    /^[0-9a-f-]{36}$/i.test(id)
+  )
+    return { id: "watch:" + id, type, subject: "org:" + org, summary: "GitHub 组织连接检查" };
+  if (
+    !Number.isSafeInteger(org) ||
+    org !== catalog.id ||
+    !Number.isSafeInteger(repositoryId) ||
+    repositoryId < 1 ||
+    typeof repo !== "string" ||
+    !/^[\w-]+\/[a-zA-Z0-9_.-]{1,100}$/.test(repo) ||
+    repo.split("/")[0].toLowerCase() !== catalog.organization.toLowerCase() ||
+    typeof type !== "string" ||
+    !/^watch\.(repository|push|pull_request|pull_request_review|pull_request_review_comment|issue_comment)\.[a-z_]{1,24}$/.test(
+      type,
+    ) ||
+    typeof id !== "string" ||
+    !/^[0-9a-f-]{36}$/i.test(id) ||
+    (number !== undefined && (!Number.isSafeInteger(number) || number < 1)) ||
+    (sha !== undefined && (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)))
+  )
+    throw Error("bad_event");
+  return {
+    id: "watch:" + id,
+    type,
+    subject: "repo:" + repositoryId + (number ? "#" + number : ""),
+    summary: repo + (number ? " #" + number : ""),
+    detail: JSON.stringify({ repositoryId, repo, number, sha }),
+    link:
+      "https://github.com/" + repo + (number ? "/pull/" + number : sha && !/^0+$/.test(sha) ? "/commit/" + sha : ""),
+  };
+}
+function read(file) {
+  if (statSync(file).mode & 0o077) throw Error("private_file_required");
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+export async function accept(config, item, send = fetch) {
+  if (
+    !config.enabled ||
+    !config.catalog ||
+    !config.sourceKey ||
+    !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(config.hubUrl)
+  )
+    throw Error("invalid_target");
+  const event = asEvent(item, config.catalog);
+  const res = await send(new URL("/v1/events", config.hubUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.sourceKey },
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify(event),
+  });
+  if (!res.ok) throw Error("hub_failed");
+  const ack = await res.json();
+  if (
+    !Number.isSafeInteger(ack?.event) ||
+    ack.event <= 0 ||
+    typeof ack.duplicate !== "boolean" ||
+    !Array.isArray(ack.routed)
+  )
+    throw Error("missing_receipt");
+  return ack.event;
+}
+export function listen(file) {
+  const { url, secret, config } = read(file);
+  if (!/^wss:\/\/[a-zA-Z0-9.-]+\/stream$/.test(url) || !/^[0-9a-f]{64}$/.test(secret)) throw Error("invalid_stream");
+  let delay = 1000;
+  function start() {
+    const ws = new WebSocket(url, {
+      headers: { Authorization: "Bearer " + secret },
+      handshakeTimeout: 15000,
+      maxPayload: 2048,
+    });
+    let reading = false,
+      wake = false,
+      timer,
+      last = Date.now();
+    const next = () => {
+      if (ws.readyState !== 1) return;
+      if (reading) {
+        wake = true;
+        return;
+      }
+      reading = true;
+      wake = false;
+      ws.send("next");
+    };
+    ws.on("error", () => console.error("stream_unavailable"));
+    ws.on("open", () => {
+      console.log("connected", new Date().toISOString());
+      next();
+      timer = setInterval(() => {
+        if (Date.now() - last > 70000) ws.terminate();
+        else next();
+      }, 25000);
+    });
+    ws.on("message", async (bytes) => {
+      last = Date.now();
+      if (String(bytes) === "wake") {
+        next();
+        return;
+      }
+      try {
+        const item = JSON.parse(String(bytes));
+        if (item) {
+          jobFile(config, "pr", "pulls");
+          const receipt = await accept(read(config), item);
+          console.log("accepted", item.type, receipt);
+          if (ws.readyState === 1) ws.send("ack:" + item.id);
+        }
+        delay = 1000;
+        reading = false;
+        if (wake) next();
+      } catch {
+        console.error("pending_delivery");
+        ws.terminate();
+      }
+    });
+    ws.on("close", () => {
+      clearInterval(timer);
+      setTimeout(start, delay);
+      delay = Math.min(delay * 2, 30000);
+    });
+  }
+  start();
+}
+if (import.meta.main) {
+  process.umask(0o077);
+  listen(process.argv[2]);
+}
