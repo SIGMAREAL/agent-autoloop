@@ -40,7 +40,7 @@ async function recoverSocket(socket) {
   }
   throw Error("pool_socket_busy");
 }
-export async function startPool({ port, socket, nodes, tls, waitMs = 30000 }, audit = () => {}) {
+export async function startPool({ port, socket, nodes, tls, revision, waitMs = 30000 }, audit = () => {}) {
   privateSocket(socket);
   if (
     !Number.isInteger(port) ||
@@ -153,6 +153,7 @@ export async function startPool({ port, socket, nodes, tls, waitMs = 30000 }, au
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     if (
       req.url !== endpoint ||
+      (revision !== undefined && (!/^[a-f0-9]{40}$/.test(revision) || req.headers["x-release"] !== revision)) ||
       req.headers.origin ||
       !node ||
       !token ||
