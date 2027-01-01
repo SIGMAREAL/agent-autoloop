@@ -184,6 +184,7 @@ export function attachView(config, args, stats, detailDir) {
           t.withoutDrag +
           " 人。";
   const view = first ? withReportLink(loadView(config.stateDir, first.text), url) : reportView(title, summary, url);
+  if (first) delete view.messages[0].createSurface.dataModel.inline;
   compose(view, reportBlocks(plan, stats), 1);
   const card = { title, text: saveView(config.stateDir, view) };
   return {

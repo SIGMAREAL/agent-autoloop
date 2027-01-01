@@ -1,3 +1,4 @@
+import { principal, requireRight } from "@agent-autoloop/platform-core/rbac";
 import { messageView, renderA2ui } from "./ui.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -97,6 +98,28 @@ export class LiveReplies {
     this.hub.close();
     this.inbox.close();
     this.db.close();
+  }
+  // Recheck every original sender. A model-controlled notice key must never select a more privileged sender.
+  canLink(cardId, config) {
+    try {
+      const events = this.hub
+        .prepare("SELECT r.event_id FROM cards c JOIN run_events r ON r.run_id=c.run_id WHERE c.id=? AND c.rule=?")
+        .all(cardId, this.rule);
+      const source = this.inbox.prepare("SELECT envelope FROM feedback WHERE hub_event=?");
+      return (
+        events.length > 0 &&
+        events.every(({ event_id }) => {
+          const messages = source.all(event_id);
+          if (messages.length !== 1) return false;
+          const { source: actor } = JSON.parse(messages[0].envelope);
+          if (actor.conversationId !== this.conversation) return false;
+          requireRight(config.access.file, principal(config, actor), "pages");
+          return true;
+        })
+      );
+    } catch {
+      return false;
+    }
   }
   claim(cardId) {
     const match = this.hub.prepare("SELECT key,run_id FROM cards WHERE id=? AND rule=?").get(cardId, this.rule);

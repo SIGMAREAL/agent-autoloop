@@ -276,7 +276,7 @@ for (const lostAck of [false, true]) {
   );
 }
 
-test("a grouped comparison fits the card and never strands a total on the next page", async (ctx) => {
+test("a long comparison shows existing totals once and keeps every detail on the scoped page", async (ctx) => {
   const dir = mkdtempSync(join(tmpdir(), "reply-"));
   ctx.after(() => rmSync(dir, { recursive: true, force: true }));
   const rows = Array.from({ length: 7 }, (_, n) =>
@@ -293,20 +293,69 @@ test("a grouped comparison fits the card and never strands a total on the next p
     undefined,
     { dir, user: "ou_test" },
   );
-  const [t] = card.body.elements;
-  assert.equal(card.body.elements.length, 1);
+  const [t, button] = card.body.elements;
+  assert.equal(card.body.elements.length, 2);
   assert.equal(t.tag, "table");
   assert.equal(t.columns.length, 4);
-  assert.equal(t.page_size, 8);
-  assert.equal(t.rows.length, 28);
-  assert.equal(
-    t.columns.reduce((n, c) => n + parseInt(c.width), 0),
-    100,
-  );
+  assert.equal(t.page_size, 7);
+  assert.equal(t.rows.length, 7);
+  assert.equal(t.columns[0].display_name, "日期");
   assert.ok(t.columns.slice(1).every((c) => c.horizontal_align === "right"));
-  assert.match(t.rows[0].col_0, /第1天.*合计/);
+  assert.equal(t.rows[0].col_0, "第1天");
   assert.equal(t.rows[0].col_1, "4");
-  assert.match(t.rows[8].col_0, /第3天/);
+  assert.equal(t.rows.at(-1).col_0, "第7天");
+  assert.match(button.text.content, /完整.*28/);
+  const id = button.behaviors[0].default_url.split("/").at(-1);
+  const plan = JSON.parse(readFileSync(join(dir, id + ".json"), "utf8"));
+  assert.match(plan.scope, /^dm:/);
+  assert.equal(plan.surface.createSurface.dataModel.answer, text);
+});
+test("preview rows never replace the only copy and plain answers have no web button", async (ctx) => {
+  const dir = mkdtempSync(join(tmpdir(), "reply-"));
+  ctx.after(() => rmSync(dir, { recursive: true, force: true }));
+  const text = ["|项目|人数|", "|---|---|", ...Array.from({ length: 18 }, (_, i) => "|A" + i + "|" + i + "|")].join(
+    "\n",
+  );
+  const render = async (text, page) =>
+    (
+      await renderReply(
+        { kind: "notice", state: "closed", rule: "ops", title: "查询", text },
+        "ops",
+        dir,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        page,
+      )
+    ).body.elements;
+  const page = { dir, chat: "oc_test" };
+  const preview = await render(text, page);
+  assert.equal(preview[0].rows.length, 5);
+  assert.equal(preview[0].page_size, 5);
+  assert.match(preview.at(-1).text.content, /前 5 行.*18/);
+  assert.equal((await render(text))[0].rows.length, 18);
+  assert.deepEqual(
+    (await render("共 18 人", page)).map((e) => e.tag),
+    ["div"],
+  );
+  const { messageView } = await import("../ui.mjs");
+  const view = messageView("仅卡片", text);
+  view.messages[0].createSurface.dataModel.inline = true;
+  const inline = await render(saveView(dir, view), page);
+  assert.equal(inline.length, 1);
+  assert.equal(inline[0].rows.length, 18);
+});
+test("explicit inline comparisons keep all values in a single page of short labelled groups", async () => {
+  const rows = Array.from({ length: 7 }, (_, day) =>
+    ["北", "南", "合计"].map((name, i) => [String(day + 1), name, String(i + 1), "0"]),
+  ).flat();
+  const { nativeTable } = await import("../tables.mjs");
+  const t = nativeTable({ headers: ["周", "区", "人数", "缺席"], rows });
+  assert.equal(t.page_size, 7);
+  assert.equal(t.rows.length, 7);
+  assert.equal(t.rows[0].col_0, "1 合计\n　北\n　南");
+  assert.equal(t.rows[6].col_1, "3\n1\n2");
 });
 test("a wide record keeps its identity visible and all original fields", async () => {
   const text = [

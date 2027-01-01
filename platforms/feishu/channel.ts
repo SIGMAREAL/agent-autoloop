@@ -53,7 +53,7 @@ export async function renderReply(
   return renderA2ui(view, {
     image,
     media,
-    page: card.text.startsWith("a2ui:") ? page : undefined,
+    page,
     form,
     update: true,
     tone: tone ?? (card.state === "open" ? "warning" : card.result ? "success" : "info"),
@@ -225,7 +225,12 @@ export default async function replies({ hub, options, signal, log }: Context) {
           undefined,
           undefined,
           media,
-          { dir: c.config.viewStore, ...(c.target[0] === "--user-id" ? { user: c.target[1] } : { chat: c.target[1] }) },
+          c.config.access && !live?.canLink(card.id, c.config)
+            ? undefined
+            : {
+                dir: c.config.viewStore,
+                ...(c.target[0] === "--user-id" ? { user: c.target[1] } : { chat: c.target[1] }),
+              },
         );
         const key = "feedback-reply-" + card.id;
         let placeholder = null;

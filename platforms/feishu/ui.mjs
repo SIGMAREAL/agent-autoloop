@@ -3,13 +3,15 @@ import { renderBlock } from "./blocks.mjs";
 import { imageKey } from "./upload.mjs";
 import { ResolvedBinding, getValue } from "@a2ui/web_core";
 import { isAvatarUrl } from "@agent-autoloop/a2ui/avatar-url";
-import { renderReportText } from "./tables.mjs";
+import { renderReportText, tablePreview } from "./tables.mjs";
 
 import { resolveCard, navigation, value, destinationOf } from "@agent-autoloop/a2ui/resolve";
 import { documentLink } from "@agent-autoloop/a2ui/pages";
 import { tones, gap } from "@agent-autoloop/a2ui/design";
 export async function renderA2ui(view, { media, image, form, tone = "info", update = false, page } = {}) {
   return resolveCard(view, form, async ({ root, surface, modules, isForm, used }) => {
+    const link = documentLink(view, page);
+    const preview = link && !isForm ? tablePreview() : undefined;
     const decorations = new Set();
     const definitions = new Map(surface.components.map((c) => [c.id, c]));
     let tables = 0;
@@ -103,6 +105,7 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
               text,
               p.variant === "caption" ? "notation" : "normal",
               () => tables < 5 && ++tables,
+              preview?.take,
             );
           return [
             {
@@ -165,8 +168,8 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
       header: { template: tones[tone][0], title: { tag: "plain_text", content: view.title } },
       body: { elements: await render(root) },
     };
-    const link = documentLink(view, page);
-    if (link) card.body.elements.push(linkButton(link.label, navigation(link.url)));
+    if (link)
+      card.body.elements.push(linkButton(preview?.label(link.label) ?? link.label, navigation(link.url), "primary"));
     // Keep the full paginated details and destination when a chart would exceed the Feishu patch budget.
     if (decorations.size && Buffer.byteLength(JSON.stringify(card)) > 30000)
       card.body.elements = card.body.elements.filter((e) => !decorations.has(e));

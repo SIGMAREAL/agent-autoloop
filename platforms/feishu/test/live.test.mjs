@@ -1,7 +1,7 @@
 // Guard against cross-chat reply routing and an in-flight stage overwriting the final answer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -67,6 +67,20 @@ test("stages follow the actual run, survive restart and never overwrite a final 
       id +
       "',6);UPDATE runs SET state='done'",
   );
+  db.exec("DELETE FROM feedback WHERE id='old'");
+  const file = join(dir, "access.json"),
+    realm = "c".repeat(64);
+  const configAccess = { platform: "feishu", access: { file, realm, route: "dm", direct: true } };
+  const route = { platform: "feishu", realm, direct: true, allow: ["pages"] };
+  const update = (disabled) =>
+    writeFileSync(file, JSON.stringify({ owner: [realm + ":" + subject], routes: { dm: { ...route, disabled } } }), {
+      mode: 0o600,
+    });
+  update([]);
+  assert.equal(live.canLink(1, configAccess), false);
+  assert.equal(live.canLink(2, configAccess), true);
+  update(["pages"]);
+  assert.equal(live.canLink(2, configAccess), false);
   assert.equal(live.claim(1), null);
   assert.equal(live.claim(2), "om_placeholder");
   assert.equal(live.claim(2), "om_placeholder");

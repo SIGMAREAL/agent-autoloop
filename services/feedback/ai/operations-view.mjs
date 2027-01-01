@@ -190,6 +190,9 @@ export function reportCards(dir, heading, period, summary, sections, blocks) {
     const title = heading + (all.length > 1 ? "（" + (i + 1) + "/" + all.length + "）" : "");
     const text = [period, ...(i ? [] : [summary]), ...page.map((table) => table.join("\n"))].join("\n\n");
     const view = reportView(title, text, undefined, i === 0 ? blocks : undefined);
+    // A prepared report can contain private records split over several cards.
+    // Only its authorized dashboard (if requested) can represent the complete dataset.
+    view.messages[0].createSurface.dataModel.inline = true;
     return { title, text: saveView(dir, view) };
   });
 }
