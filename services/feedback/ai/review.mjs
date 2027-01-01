@@ -1,3 +1,4 @@
+import { deliveryProof } from "./review-proof.mjs";
 import { comment } from "./review-comment.mjs";
 import { reasons } from "./review-vocabulary.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -134,7 +135,18 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
           .get(row.id))
     )
       continue;
-    const digest = hash(JSON.stringify(hits));
+    const proof = row.reason === "wrong_scope" ? deliveryProof(db, row.id) : undefined;
+    const timings = db
+      .prepare(
+        `SELECT h.elapsed initial,
+        max(h.elapsed,coalesce(max(t.at) FILTER (WHERE t.event='send')-h.at,0)) elapsed,
+        min(t.at) FILTER (WHERE t.event='tool')-h.at delay
+        FROM review_hits h LEFT JOIN review_stream t ON t.ref=h.ref
+        WHERE h.id=? GROUP BY h.ref ORDER BY h.at DESC,h.ref LIMIT 3`,
+      )
+      .all(row.id);
+    const updated = proof || timings.some((t) => t.elapsed !== t.initial);
+    const digest = hash(JSON.stringify(updated ? { hits, proof, timings } : hits));
     if (dirtyOnly && row.issue && row.digest === digest) continue;
     const lease = Date.now() + 600000;
     if (!db.prepare("UPDATE review_sync SET lease=? WHERE id=? AND lease<?").run(lease, row.id, Date.now()).changes)
@@ -158,11 +170,6 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
           ? "涉及 " + hits.people + " 人"
           : "可区分 " + hits.people + " 人，部分记录没有身份信息") +
         "。";
-      const timings = db
-        .prepare(
-          "SELECT h.elapsed,min(t.at)-h.at delay FROM review_hits h LEFT JOIN review_stream t ON t.ref=h.ref AND t.event='tool' WHERE h.id=? GROUP BY h.ref ORDER BY h.at DESC LIMIT 3",
-        )
-        .all(row.id);
       const samples = timings
         .map(
           (t) =>
@@ -176,13 +183,13 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
         .join("；");
       const details = [
         start,
-        "### 助手回归 · " + label,
-        "- 脱敏需求示例　" + sample,
-        "- 实际表现　" + actual,
-        "- 预期　" + (row.reason === "timeout" ? "60 秒内给出结果或说明进度。" : "") + expected,
-        "- 证据　" + stats + (samples ? samples + "。" : "当前没有仍符合判据的记录。"),
+        "### 助手回归 · " + (proof ? "回复超出要求" : label),
+        proof ? "- 脱敏需求　" + proof.request : "- 脱敏需求示例　" + sample,
+        "- 实际表现　" + (proof?.actual ?? actual),
+        "- 预期　" + (row.reason === "timeout" ? "60 秒内给出结果或说明进度。" : "") + (proof?.expected ?? expected),
+        "- 证据　" + stats + (proof?.evidence ?? "") + (samples ? samples + "。" : "当前没有仍符合判据的记录。"),
         "- 验证方式　在隔离环境重放上述同类请求，核对结果、授权范围和投递回执。",
-        "- 修复建议　" + fix + "。",
+        "- 修复建议　" + (proof?.fix ?? fix) + "。",
         "根因尚未核实。原始记录仅保留在私有环境。",
         end,
       ].join("\n");
