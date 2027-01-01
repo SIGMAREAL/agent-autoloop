@@ -17,7 +17,11 @@ test("identical plans link to live views, without embedding the last response, P
     viewStore: dir,
     stateDir: dir,
   };
-  const args = { invitationCodes: "configured", view: { metric: "signups", blocks: ["Ranking", "Records"] } };
+  const args = {
+    presentation: "dashboard",
+    invitationCodes: "configured",
+    view: { metric: "signups", blocks: ["Ranking", "Records"] },
+  };
   const first = attachView(config, args, { totals: { signups: 17 }, invitations: [] }, dir);
   const again = attachView(config, args, { totals: { signups: 22 }, invitations: [] }, dir);
   assert.equal(first.viewUrl, again.viewUrl);
@@ -60,4 +64,19 @@ test("school activation follow-ups show the filtered drag cohort in Feishu as we
   assert.match(ui, /尚无拖拽 1 人/);
   assert.match(ui, /团团/);
   assert(!JSON.stringify(result).includes("团团"));
+});
+
+test("querying with a grouping alone must not persist a page or expose a detail card (#68)", () => {
+  const cfg = { viewStore: "unused" };
+  for (const presentation of [undefined, "answer", "daily", "report"]) {
+    const args = { presentation, view: { metric: "newUsers", group: "channel", blocks: ["MetricStrip", "Notes"] } };
+    const card = { title: "运营数据", text: "a2ui:" + "b".repeat(64) };
+    const stats = { totals: { newUsers: 2 }, uiCards: [card] };
+    const out = attachView(cfg, args, stats, "private");
+    assert.equal(out.viewUrl, undefined);
+    assert.equal(out.viewCard, undefined);
+    assert.equal(out.presentation, presentation ?? "answer");
+    assert.deepEqual(out.uiCards, presentation === "report" ? [card] : undefined);
+    assert.deepEqual(out.totals, stats.totals);
+  }
 });

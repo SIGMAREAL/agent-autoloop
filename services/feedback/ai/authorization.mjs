@@ -48,7 +48,11 @@ export function requestScope(c, inbox, context, name, args, remote) {
     (args.invitationCodes || !policy(c.access.file).routes[c.access.route].disabled?.includes("detail"))
   )
     actions.push("detail");
-  if (name === "get_operations_stats" && (args.view || args.onboardingView || args.onboarding)) actions.push("pages");
+  if (
+    name === "get_operations_stats" &&
+    (args.presentation === "dashboard" || args.view || args.onboardingView || args.onboarding)
+  )
+    actions.push("pages");
   if (name === "save_history_assets" || name === "import_chat_sheet") actions.push("history");
   if (remote) {
     const actor = remotePrincipal(c, remote.subject);

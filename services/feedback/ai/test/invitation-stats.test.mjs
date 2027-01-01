@@ -61,7 +61,7 @@ test("authorized A2UI shows used codes, zeroes, missing codes and linked account
     "完成\n\n```agent-autoloop\n" +
     JSON.stringify({ notice: [{ key, title: "查询", text: "结果", fyi: true }] }) +
     "\n```";
-  const { receipt } = readMessage(operationsReceipt(answer, result, key));
+  const { receipt } = readMessage(operationsReceipt(answer, { ...result, presentation: "report" }, key));
   const card = await renderReply({ ...receipt.notice[0], kind: "notice", state: "closed", rule: "ops" }, "ops", dir);
   const tables = card.body.elements.filter((e) => e.tag === "table");
   assert.deepEqual(

@@ -150,7 +150,13 @@ export function reportBlocks(plan, stats) {
   return blocks;
 }
 export function attachView(config, args, stats, detailDir) {
-  if (!config.viewStore) return stats;
+  const presentation = args.presentation ?? "answer";
+  if (presentation === "answer" || presentation === "daily") {
+    const { uiCards, viewCard, viewUrl, ...data } = stats;
+    return { ...data, presentation };
+  }
+  if (presentation === "report") return { ...stats, presentation };
+  if (!config.viewStore || presentation !== "dashboard") throw Error("dashboard_unavailable");
   const relay = JSON.parse(readFileSync(config.cardNotifications.relayConfig, "utf8"));
   const scope = pageScope({ user: relay.directUser, chat: relay.chatIds?.length === 1 ? relay.chatIds[0] : undefined });
   if (!scope || (detailDir && scope !== config.operationsDetailChatId)) throw Error("invalid_view_scope");
@@ -182,6 +188,7 @@ export function attachView(config, args, stats, detailDir) {
   const card = { title, text: saveView(config.stateDir, view) };
   return {
     ...stats,
+    presentation,
     viewUrl: url,
     ...(first || detailDir ? { uiCards: [card, ...cards.slice(1)] } : { viewCard: card }),
   };

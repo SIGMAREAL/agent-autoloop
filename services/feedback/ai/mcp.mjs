@@ -734,7 +734,7 @@ export async function openTools(path, contextPath, remote) {
               config.access && policy(config.access.file).routes[config.access.route].disabled?.includes("pages")
                 ? { ...config, viewStore: undefined }
                 : config,
-              { invitationCodes },
+              { invitationCodes, presentation: "report" },
               stats,
               dir,
             );
@@ -749,13 +749,19 @@ export async function openTools(path, contextPath, remote) {
           ? "For onboarding paths and drop-offs use onboarding=true and optional onboardingView (new for photo creation, existing for syncing, public for adoption, issues for errors and recovery), days or from/to. Includes pre-login and non-creators. Do not pass view or invitationCodes in this mode. "
           : "") +
           (config.viewStore
-            ? "For each question provide view with the requested metric, group and blocks. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
+            ? "Only choose presentation=dashboard for a useful visualization or live page. Pass view for its layout or cohort filters. A view alone never requests delivery. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
             : "") +
           (config.operationsDetailChatId
-            ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Return every uiCards entry as a notice to this group without changing its title or text. "
+            ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Choose report for complete authorized tables. When using prepared cards, return their titles and text unchanged. "
             : "Live aggregate counts only. ") +
           "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
         {
+          presentation: z
+            .enum(config.viewStore ? ["answer", "daily", "report", "dashboard"] : ["answer", "daily", "report"])
+            .optional()
+            .describe(
+              "Choose how to reply. Default answer: write your own concise reply or ONE custom Markdown table in the notice, no attachments or link. Always use answer for summary-only, custom columns, channel breakdowns or no extra cards. daily: add the standard daily counts table to a short intro. report: use prepared authorized detail or invitation tables without a link. Use only a format the user wants.",
+            ),
           ...(config.viewStore && config.onboardingKeyFile
             ? {
                 onboardingView: onboardingView.optional(),
@@ -826,17 +832,18 @@ export async function openTools(path, contextPath, remote) {
               dir,
             );
           if (["activeUsers", "interactingUsers"].includes(args.view?.metric)) args.includeActivity = true;
+          const includeDetails = Boolean(dir) && ["report", "dashboard"].includes(args.presentation);
           const { details, ...stats } = await queryOperationsStats(
             config.operationsStats,
             args,
             extra?.signal,
-            Boolean(dir),
+            includeDetails,
           );
-          if (dir) {
+          if (includeDetails) {
             try {
               stats.uiCards = operationsCards(dir, stats, details);
             } catch (e) {
-              if (!config.viewStore || e.message !== "operations_detail_range_too_large") throw e;
+              if (args.presentation !== "dashboard" || e.message !== "operations_detail_range_too_large") throw e;
             }
           }
           return attachView(viewConfig, args, stats, dir);
