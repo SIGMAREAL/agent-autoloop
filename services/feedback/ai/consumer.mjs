@@ -22,6 +22,7 @@ export function consumer({ inbox, config }, { sendCard, renderView }) {
         }
         const result = await notifyOne(inbox, {
           repo: config.repo,
+          config,
           sendCard,
           renderView,
           guard: (source) => check(config, source, "notify"),

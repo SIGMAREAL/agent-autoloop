@@ -1,4 +1,5 @@
-import { check } from "./authorization.mjs";
+import { capture } from "../../../platforms/core/review-feed.mjs";
+import { check, snapshot } from "./authorization.mjs";
 import { source } from "../../../platforms/core/policy.mjs";
 import { statusRequest } from "./bug-question.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -728,7 +729,8 @@ export function createIngress({ inbox, token, respond, control, config, revision
         if (!control || !config?.access?.direct) throw Error("invalid_control");
         return reply(200, control(e));
       }
-      reply(200, respond && e.schema === "ops.confirm.v1" ? respond(e) : inbox.accept(e));
+      if (respond && e.schema === "ops.confirm.v1") return reply(200, respond(e));
+      reply(200, admit(config, inbox, e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {
@@ -736,4 +738,21 @@ export function createIngress({ inbox, token, respond, control, config, revision
       });
     }
   });
+}
+
+export function admit(config, inbox, e) {
+  const receipt = inbox.accept(e);
+  if (receipt?.accepted && config?.reviewHook)
+    try {
+      void capture(config, {
+        event: "receive",
+        id: e.deliveryId,
+        text: e.message?.text,
+        at: Date.now(),
+        rights: snapshot(config, e.source),
+      });
+    } catch {
+      console.error("review_snapshot_unavailable");
+    }
+  return receipt;
 }

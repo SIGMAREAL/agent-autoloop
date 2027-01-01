@@ -1,3 +1,5 @@
+import { observed, prune } from "./realtime.mjs";
+import { authorized, eventScope } from "./review-source.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +20,7 @@ export function records(config, date) {
     for (const file of config.inboxes) {
       const c = read(file);
       const rule = c.access;
-      if (rule.file !== config.file || !["private", "ops", "team", "group", "bugs"].includes(rule.route))
+      if (rule.file !== config.file || !["private", "ops", "team", "group", "bugs", "slack"].includes(rule.route))
         throw Error("unapproved_inbox");
       const route = policy(config.file).routes[rule.route];
       if (route.realm !== rule.realm || route.platform !== c.platform || rule.direct !== route.direct)
@@ -45,12 +47,19 @@ export function records(config, date) {
           if (!entry) continue;
           const { source, message } = JSON.parse(entry.envelope);
           if (source.conversationId !== row.subject) continue;
+          let binding;
+          try {
+            binding = eventScope(c, entry);
+          } catch {
+            continue;
+          }
+          if (!authorized(config, binding)) continue;
           const tools = activity
             ? db.prepare("select tool,result,elapsed from feedback_activity where id=?").all(entry.id)
             : [];
           items.push({
             id: entry.id,
-            actor: route.direct ? route.only : source.actorKey && hash(row.subject + source.actorKey),
+            actor: binding.actor,
             elapsed: row.finished_at
               ? Date.parse(row.finished_at) - Date.parse(row.received_at)
               : Date.now() - Date.parse(row.received_at),
@@ -87,7 +96,25 @@ async function main() {
       return;
     }
     if (!["review", "report", "preview"].includes(cmd)) throw Error("unknown_task");
-    const list = records(cfg, date);
+    prune(db);
+    const recent = cfg.feed ? observed(db, date).filter((e) => authorized(cfg, e)) : [];
+    const merged = new Map(records(cfg, date).map((e) => [e.id, e]));
+    for (const e of recent) {
+      const old = merged.get(e.id);
+      merged.set(
+        e.id,
+        old
+          ? {
+              ...old,
+              ...e,
+              failed: old.failed || e.failed,
+              elapsed: Math.max(old.elapsed, e.elapsed),
+              tools: e.tools.length ? e.tools : old.tools,
+            }
+          : e,
+      );
+    }
+    const list = [...merged.values()];
     const stats = record(db, date, list);
     if (cmd === "review")
       await follow(db, (...args) => {
@@ -96,7 +123,9 @@ async function main() {
         return ghRequest(...args);
       });
     const cases = db
-      .prepare("select * from cases")
+      .prepare(
+        "SELECT c.* FROM cases c LEFT JOIN review_sync s ON s.id=c.id WHERE coalesce(s.reason,'')='' OR EXISTS(SELECT 1 FROM review_hits h WHERE h.id=c.id)",
+      )
       .all()
       .map((r) => ({ ...r, comparison: comparison(db, r.kind, r.changed) }));
     const view = report(date, stats, cases, list.length);

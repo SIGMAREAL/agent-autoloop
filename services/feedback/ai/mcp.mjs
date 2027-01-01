@@ -1,3 +1,4 @@
+import { capture } from "../../../platforms/core/review-feed.mjs";
 import { workspaceTools, evidencePort } from "./context-work.mjs";
 import { projection, preferences } from "./workspace.mjs";
 import { developmentTool } from "./development.mjs";
@@ -6,7 +7,7 @@ import { managementTool } from "./manage-access.mjs";
 import { decide, policy, hash } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
 import { businessTools } from "./business.mjs";
-import { requestScope, accountTools } from "./authorization.mjs";
+import { requestScope, accountTools, snapshot } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { activationReply, attachView, onboardingView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -59,16 +60,23 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
       },
     },
     async (args, extra) => {
+      const started = Date.now();
+      const permissions = new Map();
+      let ids = [],
+        output,
+        failure;
       let finish,
         outcome = "failed";
       try {
         const context = config.access || config.progress ? readContext() : null;
         if (config.progress || config.access) {
           try {
-            const ids = context.events
+            ids = context.events
               .filter((e) => e.type === inbox.eventType || e.type === inbox.platform.queryType)
               .map((e) => JSON.parse(e.detail).deliveryId);
             finish = beginActivity(inbox.db, ids, name);
+            if (config.reviewHook)
+              for (const id of ids) permissions.set(id, snapshot(config, inbox.get(id).envelope.source));
           } catch {
             console.error("activity_unavailable");
           }
@@ -77,6 +85,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
         const scoped = requestScope(config, inbox, context, name, args);
         outcome = "failed";
         const value = await handler(args, extra, scoped);
+        output = value;
         if (!value?.isError) outcome = "ok";
         return value?.content
           ? value
@@ -109,6 +118,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
               ],
             };
       } catch (error) {
+        failure = String(error);
         return {
           isError: true,
           content: [
@@ -135,6 +145,19 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
       } finally {
         try {
           finish?.(outcome);
+          for (const id of ids)
+            void capture(config, {
+              id,
+              event: "tool",
+              rights: permissions.get(id),
+              tool: name,
+              args,
+              out: output,
+              error: failure,
+              result: outcome,
+              at: started,
+              elapsed: Date.now() - started,
+            });
         } catch {
           console.error("activity_write_failed");
         }

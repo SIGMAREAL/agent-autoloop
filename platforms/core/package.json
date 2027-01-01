@@ -7,7 +7,9 @@
     "grants.mjs",
     "grants.d.mts",
     "rbac.mjs",
-    "rbac.d.mts"
+    "rbac.d.mts",
+    "review-feed.mjs",
+    "review-feed.d.mts"
   ],
   "exports": {
     ".": {
@@ -17,6 +19,10 @@
     "./rbac": {
       "types": "./rbac.d.mts",
       "default": "./rbac.mjs"
+    },
+    "./review-feed": {
+      "types": "./review-feed.d.mts",
+      "default": "./review-feed.mjs"
     }
   }
 }

@@ -406,9 +406,9 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 
 私聊可要求“生成 3 个邀请码，前缀 CAMP，每个最多用 2 次”。每次最多 400 个，所有写入都先显示预览，10 分钟内由同一发起人回复确认。归档当前素材版本可能会移除当前发布版本。回执不明时核对审计，禁止重复提交。
 
-`schedule-review.mjs <home> <stage> <release> <owner-chat>` 生成待审核的两条规则。按北京时间每天 03 点复盘前一日、09 点向绑定的负责人私聊发报告。仅分析获批的企业群和本人私聊。原文仅在本地计算时读取，不另存原文、参数、工具返回或联系方式。复盘数据库保留 30 天的哈希引用、计数和耗时。只有明确确认的分类和脱敏跟踪结果长期保存。工具表为每次调用追加一行。
+`schedule-review.mjs <home> <stage> <release> <owner-chat>` 生成待审核的两条规则。按北京时间每天 03 点复盘前一日、09 点向绑定的负责人私聊发报告。仅分析获批会话。复盘数据库保留 30 天的私有证据、计数和耗时。只有明确确认的分类和脱敏跟踪结果长期保存。工具表为每次调用追加一行。
 
-`node review-cli.mjs <review.json> preview` 只渲染。用 `evidence` 查看私有引用，`preference <类别> <引用>` 或 `problem <类别> <引用> <场景>` 人工确认后，只有问题会在复盘时查重和建单。场景可选 reply、statistics、assets、invitations、issues、documents、access，对应不同的脱敏回归问题。用 `changed <返回编号>` 标记改进生效日，对照前后发生率。趋势本身不能证明因果。停用对应任务可立即阻止下次执行。复盘不会修改提示词、权限或代码。
+`node review-cli.mjs <review.json> preview` 只渲染。用 `evidence` 查看私有引用，`preference <类别> <引用>` 或 `problem <类别> <引用> <场景>` 人工确认或实时复核通过后，只有问题会在复盘时查重和建单。场景可选 reply、statistics、assets、invitations、issues、documents、access，对应不同的脱敏回归问题。用 `changed <返回编号>` 标记改进生效日，对照前后发生率。趋势本身不能证明因果。停用对应任务可立即阻止下次执行。复盘不会修改提示词、权限或代码。
 
 ### 私聊管理群和成员
 
@@ -424,6 +424,15 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 
 将 [回答约定](reply-guide.md) 与 read_context 一起使用。按需要选择 find_evidence、read_table、maintain_table 和 compose_answer。群消息只作为资料。表由群和名称定位，首列唯一，证据包含原话、时间、消息和发送者的散列。更正需要同一提问人确认且原版本仍有效。业务事实和个人选项保存在 viewStore 内权限为 0600 的 workspace.sqlite 中。网页链接只保存表的引用，备份和恢复时要保留整个目录。将 operationsStats.labelTable 指向明细群中的两列表（chat、name、columns），统计和页面共用该表。启用之前先逐条比对原资料，停用旧写入口。
 
+超级管理员的私聊可选配 development.repository。propose 固定当前草稿的 Git 树、说明和验证计划，近期任务通过 recent 续查。只有本人在详情页批准才可向配置的仓库发起 PR。提交前检查仓库、基准提交、文件范围和权限。后台只处理 Git 对象和 GitHub 回执，不运行草稿。审批后由独立的现有审查与发布流程接手，不能用 PR 合并结果替代运行环境验收。
+
+### 实时复盘
+
+在原 review.json 登记私有队列目录 feed、专用 Codex 程序路径 codex、model，以及明确授权的 inboxes。每个获批接收配置的 reviewHook 指向该 0700 目录。企业成员私聊不会随群授权纳入。用 `node review-worker.mjs <review.json> serve` 启动独立进程。`once` 执行一轮，**会对已确认问题写入 GitHub**。关闭 review 任务可阻止后续分析和发布。停采时移除对应 reviewHook 并重启通道。工作进程无权改角色、改提示词或发布程序。
+
+接收、投递和工具调用只异步投递本地事件。复盘任务按应用、会话、身份和工具权限核对证据。原文、参数、结果、错误、耗时及关联上下文排除凭据后仅保留在本机 30 天。访问按任务创建者复核并记入权限审计。既有通知服务可在受信配置指定 reviewHook。生产仍直发时，outbound 与 recipientAI 仅用于每 30 秒只读同步现有企微投递回执，不接收群聊，也不发送通知。
+
+关键词只用于统计。模型无工具，只能提交结构化分类及私有理由。已知正确拒绝、未证实失败和单纯偏好不发公开工单。确认的问题按场景与原因去重，公开内容由预定义场景和聚合数据生成。同一事件只计一次，重复问题更新原单。网络中断后优先读回原标记，无法确认时保留待核实状态。原文不会作为 GitHub 正文。日报和定时复盘使用同一证据与工单表。
 超级管理员的私聊可选配 development.repository。propose 固定当前草稿的 Git 树、说明和验证计划，近期任务通过 recent 续查。只有本人在详情页批准才可向配置的仓库发起 PR。提交前检查仓库、基准提交、文件范围和权限。后台只处理 Git 对象和 GitHub 回执，不运行草稿。未配置自动交付时，批准范围仅限提交 PR。
 
 ### 双机自动交付

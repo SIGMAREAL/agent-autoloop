@@ -1,3 +1,4 @@
+import { capture } from "@agent-autoloop/platform-core/review-feed";
 import { checkChannel } from "@agent-autoloop/platform-core";
 import { privateConfig, slackApi, SlackSender } from "./api.mjs";
 import { renderSlackA2ui } from "./ui.mjs";
@@ -48,9 +49,26 @@ export default async function channel({ options, hub, signal, log }: Context) {
         card.state === "closed" && card.result ? `处理结果：${card.result}\n\n原通知：${card.text}` : card.text;
       const view = text.startsWith("a2ui:") ? loadView(c.stateDir, text) : messageView(card.title, text);
       const ref = await sender.send(`notice:${card.id}`, await renderSlackA2ui(view), card.ref);
+      void capture(c, {
+        event: "send",
+        card: card.id,
+        version: card.version,
+        text: card.result || card.text,
+        title: card.title,
+        result: "ok",
+      });
       await hub.delivered(card.id, card.version, ref);
     } catch (error) {
       log(`reply card ${card.id}: ${String(error).slice(-160)}`);
+      void capture(c, {
+        event: "send",
+        card: card.id,
+        version: card.version,
+        text: card.result || card.text,
+        title: card.title,
+        result: "failed",
+        error: String(error),
+      });
       await hub.failed(card.id, card.version, String(error).slice(-160));
     }
   }
