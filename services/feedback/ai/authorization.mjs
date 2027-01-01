@@ -1,3 +1,4 @@
+import { historyTools } from "./remote-requests.mjs";
 import { publishActors } from "./service-actors.mjs";
 import { principal, requireRight, tools, assign, roles, decide, policy } from "../../../platforms/core/rbac.mjs";
 export function check(c, source, operation) {
@@ -18,7 +19,7 @@ export function snapshot(c, source) {
     }
   });
 }
-export function requestScope(c, inbox, context, name, args) {
+export function requestScope(c, inbox, context, name, args, remote) {
   if (!Object.hasOwn(tools, name)) throw Error("unregistered_tool");
   if (!c.access) {
     if (c.platform) throw Error("access_denied");
@@ -37,18 +38,6 @@ export function requestScope(c, inbox, context, name, args) {
       throw Error("access_denied");
     return [];
   }
-  const events = context.events;
-  if (
-    !events?.length ||
-    events.some(
-      (e) =>
-        (e.type !== inbox.eventType && !(c.bugGovernance?.queryRule && e.type === inbox.platform.queryType)) ||
-        e.source !== c.access.source,
-    )
-  )
-    throw Error("invalid_access_context");
-  const ids = events.map((e) => JSON.parse(e.detail).deliveryId);
-  if (args.deliveryId && !ids.includes(args.deliveryId)) throw Error("wrong_request");
   const actions = [tools[name]];
   if (name === "get_operations_stats" && args.invitationCodes && c.operationsStats?.labelTable)
     actions.push("knowledge", "history");
@@ -61,6 +50,32 @@ export function requestScope(c, inbox, context, name, args) {
     actions.push("detail");
   if (name === "get_operations_stats" && (args.view || args.onboardingView || args.onboarding)) actions.push("pages");
   if (name === "save_history_assets" || name === "import_chat_sheet") actions.push("history");
+  if (remote) {
+    const actor = remotePrincipal(c, remote.subject);
+    if (args.deliveryId) {
+      if (historyTools.has(name)) {
+        if (args.deliveryId !== remote.historyId) throw Error("wrong_request");
+      } else {
+        const envelope = inbox.get(args.deliveryId).envelope;
+        if (envelope.schema !== "petwins.mcp.request.v1" || envelope.source.conversationId !== actor.actor)
+          throw Error("wrong_request");
+      }
+    }
+    for (const action of actions) requireRight(c.access.file, actor, action);
+    return [{ actor, id: remote.id, remotePreview: true, message: { text: "" } }];
+  }
+  const events = context.events;
+  if (
+    !events?.length ||
+    events.some(
+      (e) =>
+        (e.type !== inbox.eventType && !(c.bugGovernance?.queryRule && e.type === inbox.platform.queryType)) ||
+        e.source !== c.access.source,
+    )
+  )
+    throw Error("invalid_access_context");
+  const ids = events.map((e) => JSON.parse(e.detail).deliveryId);
+  if (args.deliveryId && !ids.includes(args.deliveryId)) throw Error("wrong_request");
   return events.map((event, n) => {
     const { source, message } = inbox.get(ids[n]).envelope;
     if (event.subject !== source.conversationId) throw Error("wrong_conversation");
@@ -113,4 +128,12 @@ export function accountTools(register, z, c, scope) {
       },
       false,
     );
+}
+
+export function remotePrincipal(c, subject) {
+  if (!c.access?.direct || !c.platform || c.allowedConversations?.length !== 1) throw Error("private_binding_required");
+  const actor = principal(c, { conversationId: c.allowedConversations[0] });
+  const state = policy(c.access.file);
+  if (!state.routes[actor.route]?.direct || decide(state, actor, "chat").id !== subject) throw Error("access_denied");
+  return actor;
 }
