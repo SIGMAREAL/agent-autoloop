@@ -175,3 +175,55 @@ test("personal hooks bind the key, repository and owner; only new PRs wake the r
   ])
     assert.throws(() => asEvent({ ...item, ...change }, catalog, personal));
 });
+
+test("only opted-in repositories can signal bug changes, without issue text or extra PR notifications", async () => {
+  const hook = { owner: 21, repo: "dev/app", key: "b".repeat(64), bugBase: "main" };
+  const rows = [];
+  const cfg = {
+    ...env,
+    PERSONAL_HOOKS: JSON.stringify({ 73: hook }),
+    INBOX: {
+      idFromName: () => 1,
+      get: () => ({
+        fetch: async (r) => {
+          rows.push(await r.json());
+          return new Response(null, { status: 202 });
+        },
+      }),
+    },
+  };
+  const repository = { id: 73, full_name: hook.repo, owner: { id: 21 } };
+  const send = async (event, body) =>
+    (
+      await worker.fetch(
+        new Request("https://watch.test/events/73", request({ repository, ...body }, event, hook.key)),
+        cfg,
+      )
+    ).status;
+  assert.equal(await send("issues", { action: "closed", issue: { number: 3, title: "private" } }), 202);
+  assert.deepEqual(rows.at(-1).bug, { issues: [3] });
+  assert.equal(
+    await send("pull_request", { action: "opened", pull_request: { ...obj.pull_request, body: "fixes #3 private" } }),
+    202,
+  );
+  assert.equal(rows.at(-1).type, "watch.pull_request.opened");
+  assert.deepEqual(rows.at(-1).bug.issues, [3]);
+  assert.equal(await send("pull_request_review", { action: "submitted", pull_request: obj.pull_request }), 202);
+  assert.equal(rows.at(-1).bug.pr, 4);
+  assert.equal(await send("check_suite", { action: "completed", check_suite: { head_sha: "a".repeat(40) } }), 202);
+  assert.equal(rows.at(-1).bug.sha, "a".repeat(40));
+  assert.equal(await send("push", { ref: "refs/heads/not-main", commits: [{ message: "fix: #3" }] }), 204);
+  assert.equal(await send("push", { ref: "refs/heads/main", commits: [{ message: "fix: #3 private" }] }), 202);
+  assert.deepEqual(rows.at(-1).bug.issues, [3]);
+  assert.equal(await send("push", { ref: "refs/heads/main", commits: [{ message: "chores" }] }), 204);
+  assert.ok(!JSON.stringify(rows).includes("private"));
+});
+
+test("a GitHub bug event cannot select a different recipient or cause cross-owner access", async () => {
+  const { bugTarget } = await import("../connector.mjs");
+  const item = { repositoryId: 73, owner: 21, repo: "dev/app", id };
+  const personal = { 73: { owner: 21, repo: "dev/app", bugConfig: "/configured/path" } };
+  assert.equal(bugTarget({ ...item, bugConfig: "/untrusted" }, personal), "/configured/path");
+  for (const v of [{ repositoryId: 74 }, { org: 21 }, { owner: 45 }, { repo: "dev/lib" }])
+    assert.throws(() => bugTarget({ ...item, ...v }, personal));
+});

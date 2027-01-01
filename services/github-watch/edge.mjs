@@ -1,3 +1,4 @@
+import { change } from "./bug-change.mjs";
 // Only signed, bounded, scope-checked metadata is allowed into durable storage.
 const reply = (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const delivery = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,10 +95,21 @@ export default {
         r.full_name !== hook.repo
       )
         return reply(403);
-      if (kind !== "pull_request" || body.action !== "opened") return reply(204);
-      const item = metadata(body, kind, id);
-      if (!item) return reply(400);
-      return push(box(), { ...item, owner: hook.owner });
+      const bug = hook.bugBase ? change(body, kind, hook.bugBase) : undefined;
+      if (kind === "pull_request" && body.action === "opened") {
+        const item = metadata(body, kind, id);
+        if (!item) return reply(400);
+        return push(box(), { ...item, owner: hook.owner, bug });
+      }
+      if (!bug) return reply(204);
+      return push(box(), {
+        id,
+        owner: hook.owner,
+        repo: hook.repo,
+        repositoryId: r.id,
+        type: "watch.bug.changed",
+        bug,
+      });
     }
     const org = Number(env.ORG_ID);
     if (kind === "ping" && org && Number.isSafeInteger(body?.hook_id)) {

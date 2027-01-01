@@ -89,8 +89,22 @@ export async function accept(config, item, send = fetch, persist = globalThis.au
   await persist?.();
   return ack.event;
 }
+export function bugTarget(item, personal) {
+  const target = personal?.[item.repositoryId];
+  if (
+    !target?.bugConfig ||
+    target.repo !== item.repo ||
+    target.owner !== item.owner ||
+    !Number.isSafeInteger(item.repositoryId) ||
+    !Number.isSafeInteger(item.owner) ||
+    !/^[0-9a-f-]{36}$/i.test(item.id) ||
+    item.org !== undefined
+  )
+    throw Error("invalid_bug_scope");
+  return target.bugConfig;
+}
 export function listen(file) {
-  const { url, secret, config, personal } = read(file);
+  const { url, secret, config } = read(file);
   const agent = process.env.NODE_USE_ENV_PROXY === "1" ? new Agent({ proxyEnv: process.env }) : undefined;
   if (!/^wss:\/\/[a-zA-Z0-9.-]+\/stream$/.test(url) || !/^[0-9a-f]{64}$/.test(secret)) throw Error("invalid_stream");
   let delay = 1000;
@@ -134,8 +148,18 @@ export function listen(file) {
         const item = JSON.parse(String(bytes));
         if (item) {
           jobFile(config, "pr", "pulls");
-          const receipt = await accept({ ...read(config), personal }, item);
-          console.log("accepted", item.type, receipt);
+          const { personal } = read(file);
+          if (item.type !== "watch.bug.changed") {
+            const receipt = await accept({ ...read(config), personal }, item);
+            console.log("accepted", item.type, receipt);
+          }
+          if (item.bug) {
+            const path = bugTarget(item, personal);
+            jobFile(path, "bugs", "bugs");
+            const { forwardChange } = await import("../feedback/ai/bug-events.mjs");
+            const receipt = await forwardChange(read(path), item);
+            if (receipt) console.log("accepted", "watch.bug.changed", receipt);
+          }
           if (ws.readyState === 1) ws.send("ack:" + item.id);
         }
         delay = 1000;
