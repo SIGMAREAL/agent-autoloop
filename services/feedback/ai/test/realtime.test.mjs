@@ -314,3 +314,42 @@ test("a forged public marker cannot authorize editing another person's issue", a
   }).catch(() => {});
   assert.equal(writes, 0);
 });
+test("out of order import never supplies a later follow-up or its answer as background", async () => {
+  const db = store(":memory:");
+  accept(db, { ...input("later"), at: now + 10 });
+  accept(db, input("earlier"));
+  accept(db, { ...input("earlier"), at: now + 90, event: "send", text: "delayed" });
+  const seen = {};
+  await judge(db, async ({ current, previous }) => {
+    seen[current.id] = previous.map((p) => [p.id, p.sent.length]);
+    return { verdict: "normal" };
+  });
+  assert.deepEqual(seen, { earlier: [], later: [["earlier", 0]] });
+});
+test("WeCom respects the five minute retry interval, a later recovery corrects the owned issue", async () => {
+  const db = store(":memory:");
+  let body,
+    calls = 0;
+  const api = async (m, p, d) => {
+    if (p === "user") return { id: 1 };
+    if (p === "search/issues") return { items: [], total_count: 0 };
+    if (d) {
+      body = d.body;
+      calls++;
+    }
+    return { user: { id: 1 }, body, number: 17, state: "open" };
+  };
+  const e = { id: "w", scope: "notify", platform: "wecom", event: "send", at: now, card: "a", result: "failed" };
+  accept(db, e);
+  const model = async () => ({ ...result, reason: "delivery", scenario: "notifications" });
+  assert.equal(await judge(db, model, { ready: now + 295000 }), 0);
+  assert.equal(await judge(db, model, { ready: now + 650000 }), 1);
+  await follow(db, api);
+  assert.match(body, /1 次/);
+  accept(db, { ...e, at: now + 670000, card: "b", result: "ok" });
+  await judge(db, model, { ready: now + 700000 });
+  await follow(db, api);
+  assert.equal(calls, 2);
+  assert.match(body, /0 次/);
+  assert.equal(db.prepare("select count(*) n from review_hits").get().n, 0);
+});

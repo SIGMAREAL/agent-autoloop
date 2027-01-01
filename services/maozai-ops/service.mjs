@@ -188,7 +188,7 @@ export function connect(cfg) {
   }
   start();
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
   process.umask(0o077);
   connect(read(process.argv[2]));
 }

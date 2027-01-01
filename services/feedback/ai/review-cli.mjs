@@ -123,7 +123,9 @@ async function main() {
         return ghRequest(...args);
       });
     const cases = db
-      .prepare("select * from cases")
+      .prepare(
+        "SELECT c.* FROM cases c LEFT JOIN review_sync s ON s.id=c.id WHERE coalesce(s.reason,'')='' OR EXISTS(SELECT 1 FROM review_hits h WHERE h.id=c.id)",
+      )
       .all()
       .map((r) => ({ ...r, comparison: comparison(db, r.kind, r.changed) }));
     const view = report(date, stats, cases, list.length);

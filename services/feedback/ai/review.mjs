@@ -126,7 +126,7 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
       .get(row.id);
     if (
       row.reason &&
-      (!hits.n ||
+      ((!hits.n && !row.issue) ||
         db
           .prepare(
             "SELECT 1 FROM review_hits h JOIN review_stream s ON s.ref=h.ref JOIN review_decisions d ON h.ref=d.ref WHERE h.id=? AND s.rowid>d.revision LIMIT 1",
@@ -179,8 +179,8 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
         "### 助手回归 · " + label,
         "- 脱敏需求示例　" + sample,
         "- 实际表现　" + actual,
-        "- 预期　" + expected,
-        "- 证据　" + stats + samples + "。",
+        "- 预期　" + (row.reason === "timeout" ? "60 秒内给出结果或说明进度。" : "") + expected,
+        "- 证据　" + stats + (samples ? samples + "。" : "当前没有仍符合判据的记录。"),
         "- 验证方式　在隔离环境重放上述同类请求，核对结果、授权范围和投递回执。",
         "- 修复建议　" + fix + "。",
         "根因尚未核实。原始记录仅保留在私有环境。",
@@ -189,7 +189,7 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
       let issue,
         created = false;
       const related = db.prepare("SELECT * FROM review_related WHERE id=?").get(row.id);
-      if (related && automated && hits.n) {
+      if (related && automated && (hits.n || related.comment > 0)) {
         issue = await comment(db, api, "repos/" + repo + "/issues", row, related, start, end, details);
       } else if (row.issue) issue = await api("GET", "repos/" + repo + "/issues/" + row.issue);
       else {
@@ -214,7 +214,7 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
           try {
             issue = await api("POST", "repos/" + repo + "/issues", {
               title: automated
-                ? "助手回归 · " + actual + " · " + row.scenario
+                ? "助手回归 · " + actual + " · " + (row.scenario === "invitations" ? "邀请码" : row.scenario)
                 : "助手回归 · " + label + " · " + row.scenario,
               body: automated
                 ? details
@@ -239,7 +239,7 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
         }
       }
       if (!Number.isSafeInteger(issue?.number)) throw Error("missing_issue");
-      if (!related && automated && !created && row.digest !== digest && hits.n) {
+      if (!related && automated && !created && row.digest !== digest) {
         const me = await api("GET", "user");
         if (!Number.isSafeInteger(me?.id) || me.id !== issue.user?.id) throw Error("unowned_issue");
         const body = issue.body || "",

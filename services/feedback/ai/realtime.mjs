@@ -35,10 +35,10 @@ export function prune(db, now = Date.now()) {
   for (const table of ["review_stream", "review_decisions", "review_hits"])
     db.prepare("DELETE FROM " + table + " WHERE at<?").run(cutoff);
 }
-export function conversation(db, ref) {
+export function conversation(db, ref, until = Number.MAX_SAFE_INTEGER) {
   const events = db
-    .prepare("SELECT data FROM review_stream WHERE ref=? ORDER BY at,rowid")
-    .all(ref)
+    .prepare("SELECT data FROM review_stream WHERE ref=? AND at<=? ORDER BY at,rowid")
+    .all(ref, until)
     .map((r) => JSON.parse(r.data));
   const request = events.find((e) => e.event === "receive") || events[0];
   const tools = events.filter((e) => e.event === "tool" && e.result !== "legacy"),
@@ -48,7 +48,7 @@ export function conversation(db, ref) {
     ...request,
     tools,
     sent,
-    failed: events.some((e) => e.result === "failed"),
+    failed: request.platform === "wecom" ? sent.at(-1)?.result === "failed" : events.some((e) => e.result === "failed"),
     elapsed: Math.max(0, end.at + (end.elapsed || 0) - request.at),
     errors: events.filter((e) => e.error).map((e) => e.error),
   };
@@ -78,16 +78,21 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
     if (count >= limit) break;
     const current = conversation(db, ref);
     if (!authorized(current)) continue;
-    if (Number.isFinite(ready) && current.sent.at(-1)?.result !== "ok" && ready - at < 90000) continue;
+    if (
+      Number.isFinite(ready) &&
+      current.sent.at(-1)?.result !== "ok" &&
+      ready - at < (current.platform === "wecom" ? 600000 : 90000)
+    )
+      continue;
     const previous = !current.actor
       ? []
       : db
           .prepare(
-            "SELECT ref FROM review_stream WHERE scope=? AND actor=? AND at>=? AND rowid<? AND ref<>? GROUP BY ref ORDER BY min(rowid) DESC LIMIT 4",
+            "SELECT ref FROM review_stream WHERE scope=? AND actor=? AND at>=? AND (at<? OR (at=? AND rowid<?)) AND ref<>? GROUP BY ref ORDER BY min(at) DESC,min(rowid) DESC LIMIT 4",
           )
-          .all(current.scope, current.actor, at - 86400000, first, ref)
+          .all(current.scope, current.actor, at - 86400000, at, at, first, ref)
           .reverse()
-          .map((v) => conversation(db, v.ref))
+          .map((v) => conversation(db, v.ref, at))
           .filter(authorized);
     const lock = db
       .prepare(
@@ -145,9 +150,7 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
       db.exec("BEGIN IMMEDIATE");
       try {
         if (!problem) {
-          db.prepare(
-            "DELETE FROM review_hits WHERE ref=? AND id IN (SELECT id FROM cases WHERE issue IS NULL AND state='new')",
-          ).run(ref);
+          db.prepare("DELETE FROM review_hits WHERE ref=?").run(ref);
         }
         if (problem && !db.prepare("SELECT 1 FROM review_hits WHERE ref=?").get(ref)) {
           db.prepare("INSERT OR IGNORE INTO evidence VALUES(?,?,?,?)").run(day(at), kind, ref, current.elapsed);
