@@ -2,7 +2,7 @@
 import { logStore, authorized } from "./log.mjs";
 export const ttl = 60000;
 const sha = (x) => /^[0-9a-f]{40}$/.test(x);
-export function step(last, r, now) {
+export function step(last, r, now, tip = r.cursor, bootstrap) {
   const { node, session, running, ready, epoch } = r;
   if (
     !["book", "mini"].includes(node) ||
@@ -15,19 +15,26 @@ export function step(last, r, now) {
   const s = structuredClone(last ?? { epoch: 0, owner: null, release: running, peers: {}, expires: 0 });
   const other = node === "book" ? "mini" : "book";
   const peer = s.peers[other];
-  if (s.expires <= now) s.owner = null;
+  if (s.expires <= now) {
+    s.owner = null;
+    s.drain = false;
+    delete s.target;
+  }
   s.peers[node] = { running, ready, at: now, epoch, cursor: r.cursor };
   if (!s.owner && running === s.release && epoch === s.epoch && !r.failed && !r.observe) {
     if (s.last !== node || s.epoch === 0) s.epoch++;
     s.owner = s.last = node;
+    s.acquired = now;
     s.session = session;
   }
   if (s.owner === node && s.session === session && s.release === running) {
+    s.acquired ??= now;
     s.expires = now + ttl;
     const stop = () => {
       s.owner = null;
       s.expires = now;
       s.drain = false;
+      delete s.target;
     };
     if (r.failed) {
       if (s.previous && now < s.probation) {
@@ -37,14 +44,25 @@ export function step(last, r, now) {
       }
       stop();
     } else {
+      // A drain receipt belongs to one live lease and one exact revision.
+      const confirmed = s.drain && s.target === ready && r.drained === true;
+      const paired = peer?.ready === ready && peer.epoch === s.epoch && now - peer.at < ttl;
+      const absent = now - (peer?.at ?? s.acquired) >= 2 * ttl;
+      // The first upgrade from a legacy publisher is pinned by the operator.
+      const forward = r.forwardFrom === running || (r.forwardFrom === undefined && bootstrap === ready);
+      const solo = absent && forward && Number.isSafeInteger(tip) && tip > 0 && r.cursor === tip;
       s.drain = Boolean(
+        (!r.drained || confirmed) &&
+        !(s.previous && now < s.probation) &&
+        !r.observe &&
         ready !== running &&
         ready !== s.rejected &&
-        peer?.ready === ready &&
-        peer.epoch === s.epoch &&
-        now - peer.at < ttl,
+        ready !== s.previous &&
+        (paired || solo),
       );
-      if (s.drain && r.drained) {
+      if (s.drain) s.target = ready;
+      else delete s.target;
+      if (s.drain && confirmed && r.cursor === tip) {
         s.previous = s.release;
         s.release = ready;
         s.probation = now + 180000;
@@ -55,7 +73,8 @@ export function step(last, r, now) {
   return s;
 }
 export class Election {
-  constructor(ctx) {
+  constructor(ctx, env) {
+    this.bootstrap = env?.FLEET_BOOTSTRAP;
     this.ctx = ctx;
   }
   async fetch(req) {
@@ -111,7 +130,7 @@ export class Election {
           input.observe = true;
         if (!tip && input.cursor === 0 && old?.last && old.last !== input.node) input.observe = true;
         if (tip && input.cursor === tip && old) input.epoch = old.epoch;
-        state = step(old, input, Date.now());
+        state = step(old, input, Date.now(), tip, this.bootstrap);
       } catch {
         return new Response(null, { status: 400 });
       }
