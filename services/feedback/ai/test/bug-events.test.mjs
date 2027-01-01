@@ -86,3 +86,28 @@ test(
     assert.deepEqual(await promise, ["feedback", "f", "", 5]);
   },
 );
+test("completed proposal notifications survive a disconnected hub without retriggering the model", async () => {
+  const { queueProgress } = await import("../bug-events.mjs");
+  const db = new DatabaseSync(":memory:");
+  db.exec(
+    "CREATE TABLE feedback(id,decision,issue,reason);CREATE TABLE feedback_actions(feedback_id,action_key,decision,issue,reason);CREATE TABLE feedback_plans(feedback_id)",
+  );
+  const sent = [];
+  let offline = true;
+  const drain = watchDecisions(db, c, async (_, key) => {
+    sent.push(key);
+    if (offline) throw Error("offline");
+  });
+  const work = { stage: "proposed", plan: "new", attempts: 2 };
+  await queueProgress(db, c.repo, 550, work);
+  await assert.rejects(drain(), /offline/);
+  await queueProgress(db, c.repo, 550, work);
+  offline = false;
+  assert.equal(await drain(), true);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(await drain(), undefined);
+  await queueProgress(db, "org/other", 550, work);
+  assert.equal(await drain(), true);
+  assert.notDeepEqual(sent[0], sent[2]);
+  db.close();
+});

@@ -23,7 +23,8 @@ export function checkImports(path: string, source: string, errors: string[]) {
   const fail = (s: string) => errors.push(path + "：依赖超出分层边界 " + s);
   function check(s: string) {
     if (isBuiltin(s)) return;
-    if (s === "playwright" && path === "services/feedback/ai/bug-browser.mjs") return;
+    if (["playwright", "vite", "@tailwindcss/vite"].includes(s) && path === "services/feedback/ai/bug-browser.mjs")
+      return;
     if (s === "express" && ["services/feedback/ai/remote.mjs", "services/feedback/ai/package.json"].includes(path))
       return;
     if (

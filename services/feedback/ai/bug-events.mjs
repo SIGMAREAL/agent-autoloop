@@ -13,6 +13,13 @@ export function signal(c, key, send = fetch) {
 export function dispatchDevelopment(c, n, attempt = 0, stage = "new", send = fetch) {
   return emit(c, ["develop", n, attempt, stage], send, c.bugGovernance.delivery.rule, "bug.develop", n);
 }
+// A long-running model turn may outlive the first HTTP connection. The existing decision
+// outbox drains these wakeups on its own connection and replays the same key after a lost ACK.
+export async function queueProgress(db, repo, number, work) {
+  const key = digest([repo, number, work.stage, work.attempts, work.pr, work.plan]);
+  db.prepare("INSERT OR IGNORE INTO bug_pending(feedback,action,issue) VALUES(?,?,?)").run("work", key, number);
+  await globalThis.autoloopPersist?.();
+}
 export function validMode(g) {
   return (
     (g?.mode === "tracking" && g.live === false) ||
