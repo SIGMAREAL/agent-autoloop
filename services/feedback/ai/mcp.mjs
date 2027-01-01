@@ -84,6 +84,7 @@ export async function openTools(path, contextPath, remote) {
       server.registerTool(
         name,
         {
+          ...(remote ? { title: name.replaceAll("_", " ") } : {}),
           description,
           inputSchema,
           annotations: {
@@ -745,7 +746,7 @@ export async function openTools(path, contextPath, remote) {
       register(
         "get_operations_stats",
         (config.onboardingKeyFile && config.viewStore
-          ? "For onboarding pages, paths, abandonment, or funnel use onboarding=true and optional onboardingView (new for photo creation, existing for syncing, public for adoption, issues for errors and recovery), days or from/to. Includes pre-login and non-creators. Do not pass view or invitationCodes in this mode. "
+          ? "For onboarding paths and drop-offs use onboarding=true and optional onboardingView (new for photo creation, existing for syncing, public for adoption, issues for errors and recovery), days or from/to. Includes pre-login and non-creators. Do not pass view or invitationCodes in this mode. "
           : "") +
           (config.viewStore
             ? "For each question provide view with the requested metric, group and blocks. Combine invitationCodes with view.metric=withoutDrag or withDrag to filter a school cohort. The card has a stable live link. Do not construct a URL. "
