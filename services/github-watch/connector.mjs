@@ -1,9 +1,10 @@
 // Only a hub receipt removes a delivery. The local policy controls which job can use this source.
 import { readFileSync, statSync } from "node:fs";
+import { Agent } from "node:https";
 import WebSocket from "ws";
 import { jobFile } from "../../platforms/core/rbac.mjs";
 
-export function asEvent(item, catalog) {
+export function asEvent(item, catalog, personal) {
   const { org, repo, id, type, repositoryId, number, sha } = item;
   if (
     type === "watch.ping" &&
@@ -14,13 +15,10 @@ export function asEvent(item, catalog) {
   )
     return { id: "watch:" + id, type, subject: "org:" + org, summary: "GitHub 组织连接检查" };
   if (
-    !Number.isSafeInteger(org) ||
-    org !== catalog.id ||
     !Number.isSafeInteger(repositoryId) ||
     repositoryId < 1 ||
     typeof repo !== "string" ||
     !/^[\w-]+\/[a-zA-Z0-9_.-]{1,100}$/.test(repo) ||
-    repo.split("/")[0].toLowerCase() !== catalog.organization.toLowerCase() ||
     typeof type !== "string" ||
     !/^watch\.(repository|push|pull_request|pull_request_review|pull_request_review_comment|issue_comment)\.[a-z_]{1,24}$/.test(
       type,
@@ -31,8 +29,26 @@ export function asEvent(item, catalog) {
     (sha !== undefined && (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)))
   )
     throw Error("bad_event");
+  const scoped = item.owner !== undefined;
+  if (scoped) {
+    const allowed = personal?.[repositoryId];
+    if (
+      org !== undefined ||
+      !Number.isSafeInteger(item.owner) ||
+      allowed?.owner !== item.owner ||
+      allowed.repo !== repo ||
+      type !== "watch.pull_request.opened" ||
+      !number
+    )
+      throw Error("bad_event");
+  } else if (
+    !Number.isSafeInteger(org) ||
+    org !== catalog.id ||
+    repo.split("/")[0].toLowerCase() !== catalog.organization.toLowerCase()
+  )
+    throw Error("bad_event");
   return {
-    id: "watch:" + id,
+    id: scoped ? "watch:pr:" + repositoryId + ":" + number : "watch:" + id,
     type,
     subject: "repo:" + repositoryId + (number ? "#" + number : ""),
     summary: repo + (number ? " #" + number : ""),
@@ -45,7 +61,7 @@ function read(file) {
   if (statSync(file).mode & 0o077) throw Error("private_file_required");
   return JSON.parse(readFileSync(file, "utf8"));
 }
-export async function accept(config, item, send = fetch) {
+export async function accept(config, item, send = fetch, persist = globalThis.autoloopPersist) {
   if (
     !config.enabled ||
     !config.catalog ||
@@ -53,7 +69,7 @@ export async function accept(config, item, send = fetch) {
     !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(config.hubUrl)
   )
     throw Error("invalid_target");
-  const event = asEvent(item, config.catalog);
+  const event = asEvent(item, config.catalog, config.personal);
   const res = await send(new URL("/v1/events", config.hubUrl), {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.sourceKey },
@@ -70,14 +86,17 @@ export async function accept(config, item, send = fetch) {
     !Array.isArray(ack.routed)
   )
     throw Error("missing_receipt");
+  await persist?.();
   return ack.event;
 }
 export function listen(file) {
-  const { url, secret, config } = read(file);
+  const { url, secret, config, personal } = read(file);
+  const agent = process.env.NODE_USE_ENV_PROXY === "1" ? new Agent({ proxyEnv: process.env }) : undefined;
   if (!/^wss:\/\/[a-zA-Z0-9.-]+\/stream$/.test(url) || !/^[0-9a-f]{64}$/.test(secret)) throw Error("invalid_stream");
   let delay = 1000;
   function start() {
     const ws = new WebSocket(url, {
+      agent,
       headers: { Authorization: "Bearer " + secret },
       handshakeTimeout: 15000,
       maxPayload: 2048,
@@ -115,7 +134,7 @@ export function listen(file) {
         const item = JSON.parse(String(bytes));
         if (item) {
           jobFile(config, "pr", "pulls");
-          const receipt = await accept(read(config), item);
+          const receipt = await accept({ ...read(config), personal }, item);
           console.log("accepted", item.type, receipt);
           if (ws.readyState === 1) ws.send("ack:" + item.id);
         }

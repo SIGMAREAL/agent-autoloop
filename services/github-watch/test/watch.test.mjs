@@ -112,4 +112,66 @@ test("a bad hub receipt, disabled scope or external address never acknowledges d
   await assert.rejects(accept({ ...c, enabled: false }, data, ok), /invalid_target/);
   await assert.rejects(accept({ ...c, hubUrl: "http://elsewhere:3350" }, data, ok), /invalid_target/);
   assert.equal(await accept(c, data, ok), 5);
+  await assert.rejects(
+    accept(c, data, ok, async () => {
+      throw Error("checkpoint_failed");
+    }),
+    /checkpoint_failed/,
+  );
+});
+
+test("personal hooks bind the key, repository and owner; only new PRs wake the reconciler", async () => {
+  const rows = [];
+  const personal = { 73: { owner: 21, repo: "dev/app" } };
+  const hooks = {
+    73: { ...personal[73], key: "a".repeat(64) },
+    74: { owner: 21, repo: "dev/lib", key: "b".repeat(64) },
+  };
+  const cfg = {
+    ...env,
+    PERSONAL_HOOKS: JSON.stringify(hooks),
+    INBOX: {
+      idFromName: () => 1,
+      get: () => ({
+        fetch: async (req) => {
+          rows.push(await req.json());
+          return new Response(null, { status: 202 });
+        },
+      }),
+    },
+  };
+  const repository = { id: 73, full_name: "dev/app", owner: { id: 21 } };
+  const pr = { repository, action: "opened", pull_request: obj.pull_request };
+  async function status(body, event = "pull_request", secret = hooks[73].key, path = "73") {
+    const req = new Request("https://watch.test/events/" + path, request(body, event, secret));
+    return (await worker.fetch(req, cfg)).status;
+  }
+  assert.equal(await status(pr, "pull_request", hooks[74].key), 401);
+  assert.equal(await status(pr, "pull_request", env.SIGNING_KEY), 401);
+  assert.equal(await status(pr, "pull_request", hooks[73].key, "75"), 404);
+  for (const change of [{ id: 74 }, { owner: { id: 45 } }, { full_name: "dev/lib" }])
+    assert.equal(await status({ ...pr, repository: { ...repository, ...change } }), 403);
+  assert.equal(await status({ hook_id: 8, repository }, "ping"), 204);
+  assert.equal(await status(pr, "push"), 204);
+  assert.equal(await status({ ...pr, action: "synchronize" }), 204);
+  assert.equal(await status({ ...pr, action: "closed" }), 204);
+  assert.equal(rows.length, 0);
+  assert.equal(await status(pr), 202);
+  assert.equal(rows.length, 1);
+  assert.ok(!JSON.stringify(rows).includes("private"));
+  const catalog = { organization: "acme", id: 42 };
+  const item = rows[0];
+  const event = asEvent(item, catalog, personal);
+  assert.equal(event.type, "watch.pull_request.opened");
+  assert.equal(event.link, "https://github.com/dev/app/pull/4");
+  assert.equal(asEvent({ ...item, id: crypto.randomUUID() }, catalog, personal).id, event.id);
+  assert.throws(() => asEvent(item, catalog));
+  for (const change of [
+    { repo: "dev/lib" },
+    { repositoryId: 74 },
+    { owner: 42 },
+    { type: "watch.push.updated" },
+    { number: undefined },
+  ])
+    assert.throws(() => asEvent({ ...item, ...change }, catalog, personal));
 });

@@ -1,10 +1,12 @@
 # 新 PR 发到飞书群
 
-每分钟检查指定仓库；新建 PR 由已有应用机器人发一张群卡片，包含标题、作者、草稿状态和 GitHub 按钮。不调用模型，不读 PR 代码，不创建飞书事件监听。
+由 GitHub Webhook 唤醒检查，每天补查一次；新建 PR 由已有应用机器人发一张群卡片，包含标题、作者、草稿状态和 GitHub 按钮。不调用模型，不读 PR 代码，不创建飞书事件监听。
 
 ```mermaid
 flowchart LR
-  C[定时规则] --> P[命令 Agent: poll]
+  W[组织和个人仓库 Webhook] --> B[验签和持久队列]
+  B --> P[命令 Agent: poll]
+  C[每日对账] --> P
   G[GitHub API / gh] --> P
   P -->|稳定事件编号| H[中台持久队列]
   H --> N[命令 Agent: notify]
@@ -12,7 +14,7 @@ flowchart LR
   F -->|lark-cli / bot| L[指定飞书群]
 ```
 
-首次成功读取每个仓库只建立基线，不补发历史 PR。此后包括草稿、轮询间已关闭的 PR；重新打开、推送、评论不发。暂时故障保留游标，下次接着查；来源确认已持久化才推进游标。中台仍用自己的队列、重派和卡片送达记录；飞书发送使用同一卡片编号的幂等键，不能承诺跨外部平台故障的绝对一次送达。
+首次成功读取每个仓库只建立基线，不补发历史 PR。此后包括草稿、两次检查之间已关闭的 PR；重新打开、推送、评论不发。暂时故障保留游标，下次接着查；来源确认已持久化才推进游标。中台仍用自己的队列、重派和卡片送达记录；飞书发送使用同一卡片编号的幂等键，不能承诺跨外部平台故障的绝对一次送达。
 
 ## 安装与配置
 
@@ -68,8 +70,12 @@ agent-autoloop key new channel local
   "defaultChannels": ["local"],
   "rules": [
     {
-      "name": "检查新 PR", "when": { "cron": "* * * * *" }, "to": "pr-poll",
+      "name": "检查新 PR", "when": { "cron": "17 4 * * *" }, "to": "pr-poll",
       "cwd": "/已有工作目录", "group": "pr-notify", "parallel": 1, "maxActive": 1, "tell": "never", "prompt": "检查新 PR"
+    },
+    {
+      "name": "GitHub 仓库事件检查", "when": { "source": "github-pr", "types": ["watch.ping", "watch.repository.*", "watch.pull_request.opened"] },
+      "to": "pr-poll", "cwd": "/已有工作目录", "group": "pr-notify", "parallel": 1, "maxActive": 1, "tell": "never", "prompt": "检查新 PR"
     },
     {
       "name": "PR 群通知", "when": { "source": "github-pr", "types": ["pull_request.opened"] },
@@ -109,7 +115,7 @@ agent-autoloop resume '检查新 PR'
 
 只暂停检查规则时，尚未投递的 PR 会在恢复后补发，因为来源游标未变。不要同时暂停通知规则后继续检查：中台对暂停规则不排队，恢复时需按提示 replay。要立即阻止发送，把私有配置 `enabled` 设为 false；已领取事件和卡片会报告失败，不会被当成已处理。恢复后中台在其重试预算内重派；超过预算的记录需人工从 `status`、`why` 核对并重新触发，不能保证长期停用后自动补发。长期停用宜先暂停检查规则、待通知队列清空再拔掉通道。移除两条规则、两个 Agent、来源及 PR 通道配置并重启，即可拔掉插件；本机默认通道及业务游标按需保留。
 
-这台电脑休眠或离线时不会轮询；恢复后补读新增范围。每仓库通常每分钟一次 API 请求，仍受当前 GitHub 登录额度和权限限制。通知耗时是轮询间隔加上本机队列与外部 API 耗时，不保证一分钟内送达。
+先完成[事件接入](../../services/github-watch/README.md)，再应用每日检查。示例在所配置时区的 04:17 补查。未配置 Webhook 的仓库只能等定时补查。
 
 ## 验证
 
@@ -119,4 +125,4 @@ agent-autoloop resume '检查新 PR'
 
 在私有通知配置添加可选的 catalog 对象。organization 为组织账号，id 为 GitHub 组织数字 ID，since 为开始接入的 UTC 时间，file 指向私聊助手 prRepositoriesFile 使用的绝对路径。文件必须事先存在且权限为 0600，内容是已授权仓库名数组。repositories 中组织外的仓库仍逐项指定。已配置组织的名单按 GitHub 完整分页更新，通知和查询共用同一份本机文件。给读取账号授予该组织所有目标仓库的读取权限。
 
-每轮先批量查最新 PR 编号，只为有新编号的仓库分页读取明细。组织身份或分页不符时保留上次清单，按仓库重查。识别改名使用仓库编号。已存在仓库只建基线，之后新建的组织仓库从首条 PR 开始。保留原有定时规则。即时触发见[组织事件接入](../../services/github-watch/README.md)。
+每轮先批量查最新 PR 编号，只为有新编号的仓库分页读取明细。组织身份或分页不符时保留上次清单，按仓库重查。识别改名使用仓库编号。已存在仓库只建基线，之后新建的组织仓库从首条 PR 开始。保留每日补查。即时触发见[组织和个人仓库事件接入](../../services/github-watch/README.md)。
