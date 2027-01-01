@@ -74,7 +74,8 @@ test("one send, in-place appends across repos, restart, exact half-open boundary
   );
   assert.equal(calls.length, 5);
   assert.equal(calls.at(-1).ref, "om_1");
-  assert.match(JSON.stringify(calls.at(-1).content), /已合并/);
+  assert.doesNotMatch(JSON.stringify(calls.at(-1).content), /已合并|api\/pull\/1\)/);
+  assert.match(JSON.stringify(calls.at(-1).content), /app\/pull\/1\)/);
 });
 test("overflow stays in the same window and failure retries update the original message", async (t) => {
   const { calls, c, open } = setup(t);
@@ -117,16 +118,42 @@ test("a poll can deliver another repository's earlier PR last without splitting 
 });
 test("mobile titles use the full card width and wrap without truncation or Markdown", async (t) => {
   const { open, calls } = setup(t);
-  const item = { ...pr(102, 0), author: "SIGMAREAL", state: "closed", mergedAt: new Date(at).toISOString() };
+  const item = { ...pr(102, 0), author: "SIGMAREAL", state: "closed" };
   await open().add(item, 1, at);
   assert.deepEqual(
     calls[0].content.body.elements.map((e: any) => e.tag),
     ["column_set", "div", "button"],
   );
   const [metadata, subject] = calls[0].content.body.elements;
-  assert.match(JSON.stringify(metadata), /已合并/);
+  assert.match(JSON.stringify(metadata), /已关闭/);
   assert.equal(subject.tag, "div");
   assert.equal(subject.text.tag, "plain_text");
   assert.equal(subject.text.content, item.title);
   assert.equal(subject.text.lines, undefined);
+});
+test("new and draft PRs immediately show native status tags above the title", async (t) => {
+  const { open, calls } = setup(t);
+  await open().add(pr(1, 0), 1, at);
+  await open().add({ ...pr(2, 1), draft: true }, 2, at + 60000);
+  const tags = calls
+    .at(-1)
+    .content.body.elements.filter((e: any) => e.tag === "column_set")
+    .map((e: any) => e.columns.at(-1).elements[0].content);
+  assert.deepEqual(tags, ["<text_tag color='blue'>草稿</text_tag>", "<text_tag color='green'>待合并</text_tag>"]);
+});
+test("merged catch-up stays in history and the last merge clears the existing card without sending another", async (t) => {
+  const { open, calls } = setup(t);
+  const mergedAt = new Date(at + 60000).toISOString();
+  const old = { ...pr(1, 0), state: "closed", mergedAt };
+  assert.equal(await open().add(old, 1, at + 60000), null);
+  assert.equal(await open().add(old, 1, at + 60000), null);
+  assert.equal(calls.length, 0);
+  await open().add(pr(2, 2), 2, at + 120000);
+  assert.equal(calls.length, 1);
+  await open().refresh(async (rows) => rows.map((p) => ({ ...p, state: "closed" as const, mergedAt })), at + 180000);
+  assert.equal(calls[1].ref, "om_1");
+  assert.doesNotMatch(JSON.stringify(calls[1].content), /已合并|column_set|pull\/2/);
+  assert.equal(open().state.history?.length, 1);
+  await open().add(pr(3, 4), 3, at + 240000);
+  assert.equal(calls[2].ref, "om_1");
 });

@@ -11,6 +11,17 @@ const column = (width, element) => ({
 });
 const label = (content) => ({ tag: "div", text: { tag: "plain_text", content, text_size: "notation" } });
 
+const statusTags = new Map([
+  ["待合并", "green"],
+  ["草稿", "blue"],
+  ["已关闭", "grey"],
+]);
+function statusTag(status) {
+  const color = statusTags.get(status);
+  if (!color) throw Error("invalid_pr_status");
+  return { tag: "markdown", content: `<text_tag color='${color}'>${status}</text_tag>` };
+}
+
 export async function digestCard(title, { items, digest }, image) {
   const rows = await Promise.all(
     items.map(async (item) => {
@@ -35,7 +46,7 @@ export async function digestCard(title, { items, digest }, image) {
             : label("👤"),
         ),
         column("weighted", label(item.login)),
-        column("auto", label(item.status)),
+        column("auto", statusTag(item.status)),
       ];
       // A trailing column loses the entire subject on narrow Feishu clients.
       return [
@@ -56,7 +67,10 @@ export async function digestCard(title, { items, digest }, image) {
   const card = {
     schema: "2.0",
     config: { wide_screen_mode: true, update_multi: true, enable_forward: false },
-    header: { template: "blue", title: { tag: "plain_text", content: title } },
+    header: {
+      template: "blue",
+      title: { tag: "plain_text", content: rows.length ? title : "开发动态 · 本批 PR 已全部合并" },
+    },
     body: {
       vertical_spacing: "6px",
       elements: [...rows.flatMap((row, i) => (i ? [{ tag: "hr" }, ...row] : row)), footer],
