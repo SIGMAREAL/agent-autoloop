@@ -1,13 +1,10 @@
+import { resourceIndex } from "../../../platforms/core/integrations.mjs";
 // Only server-owned providers can supply endpoints, payloads and permission names.
 import { hash, requireRight } from "../../../platforms/core/rbac.mjs";
 import { posthog } from "./posthog.mjs";
 import { z } from "zod";
 const providers = { posthog };
-const actions = new Map(
-  Object.entries(providers).flatMap(([name, p]) =>
-    Object.entries(p.resources).map(([key, resource]) => [name + "." + key, { name, p, resource }]),
-  ),
-);
+const actions = resourceIndex(providers);
 const query = z
   .object({
     action: z.enum([...actions.keys()]),
@@ -121,4 +118,20 @@ export function registerServices(register, c, inbox, controls) {
       },
       false,
     );
+}
+
+export function serviceCatalog(c, r) {
+  return [...actions.keys()].flatMap((id) => {
+    function permitted(write) {
+      try {
+        authorizeService(c, r, id, write);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return permitted(false)
+      ? [{ id, read: "service_query", ...(permitted(true) ? { write: "service_change" } : {}) }]
+      : [];
+  });
 }

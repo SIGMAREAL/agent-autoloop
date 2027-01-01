@@ -13,3 +13,7 @@ class_name = "OpsBridge"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["OpsBridge"]
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "maozai-report-evidence"

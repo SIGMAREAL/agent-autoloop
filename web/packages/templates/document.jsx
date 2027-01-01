@@ -6,7 +6,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Header, Share } from "@maozai/ui";
 import { templateFor } from "@maozai/a2ui";
-import { RichText } from "./messages/rich-text.jsx";
+import { RichText, Attachments } from "./messages/rich-text.jsx";
 import { ArticleIcon, GitBranchIcon, ClipboardTextIcon, ChartBarIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
 import { Entity, VisualBlock } from "./components/blocks.jsx";
 import { reportSummary } from "./components/summary.mjs";
@@ -66,7 +66,15 @@ export function Document({ embedded, screen, theme, logout, busy, submit, author
             {n.text}
           </p>
         ) : (
-          <RichText key={id} text={n.text} authorizeExport={screen.live ? authorizeExport : undefined} />
+          <div key={id}>
+            <RichText text={n.text} authorizeExport={screen.live ? authorizeExport : undefined} />
+            {id === screen.mediaAfter && (
+              <>
+                <Attachments files={screen.attachments} />
+                {screen.mediaPending && <p>附件正在同步，稍后刷新即可查看。</p>}
+              </>
+            )}
+          </div>
         );
       case "Divider":
         return <hr key={id} />;

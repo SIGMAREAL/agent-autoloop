@@ -21,6 +21,15 @@ export function checkImports(path: string, source: string, errors: string[]) {
   if (!["services", "packages", "platforms", "web", "plugins"].includes(layer)) return;
   if (layer === "web" && !/\.[cm]?[jt]sx?$/.test(path)) return;
   const fail = (s: string) => errors.push(path + "：依赖超出分层边界 " + s);
+  if (layer === "services" && !path.includes("/test/")) {
+    if (path !== "services/maozai-ops/report-media.mjs" && /\bREPORTS\s*\.\s*(?:put|get|list|delete)\s*\(/.test(source))
+      fail("报告附件须走统一存储");
+    if (
+      !["services/maozai-ops/edge.mjs", "services/feedback/ai/report-archive.mjs"].includes(path) &&
+      /["']\/archive\//.test(source)
+    )
+      fail("报告归档须校验后再清理");
+  }
   function check(s: string) {
     if (isBuiltin(s)) return;
     if (["playwright", "vite", "@tailwindcss/vite"].includes(s) && path === "services/feedback/ai/bug-browser.mjs")
@@ -41,6 +50,11 @@ export function checkImports(path: string, source: string, errors: string[]) {
       return;
     }
     if (layer === "web") {
+      if (
+        /^(marked|mermaid|dompurify|highlight\.js)(?:\/|$)/.test(s) &&
+        !path.startsWith("web/packages/templates/messages/")
+      )
+        fail("报告富文本只能在共用模板渲染");
       if (/^@cloudflare\/kumo(?:\/index)?$/.test(s)) fail("A2UI 请从 Kumo 子模块导入");
       if (
         /^@cloudflare\/kumo\/components\/table(?:[./]|$)/.test(s) &&

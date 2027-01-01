@@ -51,3 +51,16 @@ for (const [file, guard] of Object.entries({
 }
 for (const name of Object.keys(tools)) if (!names.has(name)) throw Error("Stale tool permission: " + name);
 console.log("权限登记检查通过", names.size);
+for (const [path, gates] of Object.entries({
+  "services/feedback/ai/mcp.mjs": ["capability(name)", "maozai.dev/capability", "requestScope(", "list_integrations"],
+  "services/feedback/ai/business.mjs": ["actionIndex("],
+  "services/feedback/ai/services.mjs": ["resourceIndex("],
+  "services/feedback/ai/incident-context.mjs": ["invokeJob("],
+  "services/feedback/ai/report-archive.mjs": ["invokeJob(", "result.digest !== digest", "flush: true"],
+  "services/maozai-ops/report-media.mjs": ["bucket.head(", "sha256: digest"],
+  "services/maozai-ops/edge.mjs": ["mediaResponse(", "listMedia(", "inspection === true"],
+})) {
+  const contents = readFileSync(new URL("../" + path, import.meta.url), "utf8").replace(/\s/g, "");
+  for (const gate of gates)
+    if (!contents.includes(gate.replace(/\s/g, ""))) throw Error("Missing integration gate " + path + " " + gate);
+}

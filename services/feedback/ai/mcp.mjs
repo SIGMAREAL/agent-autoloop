@@ -1,3 +1,4 @@
+import { capability, permitted } from "../../../platforms/core/integrations.mjs";
 import { routeGuide } from "./bug-repositories.mjs";
 import { destinations } from "./issue-routes.mjs";
 import { registerInteraction, presentation, readableCards } from "../../../platforms/core/interaction.mjs";
@@ -11,7 +12,7 @@ import { controlNotice } from "./controls.mjs";
 import { managementTool } from "./manage-access.mjs";
 import { decide, policy, hash, tools as rights } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
-import { registerServices } from "./services.mjs";
+import { registerServices, serviceCatalog } from "./services.mjs";
 import { businessTools } from "./business.mjs";
 import { requestScope, remotePrincipal, accountTools, snapshot } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
@@ -67,7 +68,9 @@ export async function openTools(path, contextPath, remote) {
       .string()
       .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
       .optional();
+    const available = [];
     function register(name, description, inputSchema, handler, readOnly, openWorld = !readOnly) {
+      const integration = capability(name);
       if (remote) {
         if (["read_context", "read_request", "assign_role"].includes(name)) return;
         if (remote.listing) {
@@ -104,11 +107,15 @@ export async function openTools(path, contextPath, remote) {
               ? "Use historyId from open_request for the linked private chat. "
               : "Use deliveryId from open_request, never a platform message ID. ") + description;
       }
+      available.push({ ...integration, readOnly });
+      const info =
+        remote && config.viewStore && config.mcpGrantFile ? presentation(name, description) : { description };
       server.registerTool(
         name,
         {
           ...(remote ? { title: name.replaceAll("_", " ") } : {}),
-          ...(remote && config.viewStore && config.mcpGrantFile ? presentation(name, description) : { description }),
+          ...info,
+          _meta: { ...info._meta, "maozai.dev/capability": integration.id },
           inputSchema,
           annotations: {
             readOnlyHint: readOnly,
@@ -263,6 +270,11 @@ export async function openTools(path, contextPath, remote) {
                   at: new Date().toISOString(),
                   action: "tool_result",
                   tool: name,
+                  capability: integration.id,
+                  resource:
+                    name === "business_operation" && /^[a-z0-9_.-]{1,90}$/i.test(args.action)
+                      ? "petwins." + args.action
+                      : undefined,
                   service: ["service_change", "service_query"].includes(name) ? args.action : undefined,
                   route: config.access.route,
                   client: remote ? "oauth" : "worker",
@@ -1016,6 +1028,22 @@ export async function openTools(path, contextPath, remote) {
     }
     workspaceTools(register, config, api, remote?.cache);
     developmentTool(register, z, config);
+    if (config.access)
+      register(
+        "list_integrations",
+        "Discover configured integration capabilities available to this caller. Use business_catalog for administrative actions. The invoking chat channel is independent of the tool provider.",
+        {},
+        (_, extra, events) => {
+          if (events.length !== 1) throw Error("single_delivery_required");
+          const actor = events[0].actor,
+            p = policy(config.access.file);
+          const entries = permitted(available, (right) => decide(p, actor, right));
+          const services = entries.some((e) => e.name === "service_query") ? serviceCatalog(config, actor) : [];
+          const result = { channel: config.platform, tools: entries, resources: services };
+          return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        },
+        true,
+      );
     accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}, remote));
     return {
       server,

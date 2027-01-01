@@ -57,53 +57,8 @@ const rights = {
   admin: [...member, ...ops, ...dev, ...admin, ...analytics, ...managers],
   superadmin: all,
 };
-export const tools = {
-  open_request: "chat",
-  operation_status: "pages",
-  pair_browser: "pages",
-  operate: "pages",
-  read_context: "chat",
-  show_component_library: "pages",
-  compose_answer: "pages",
-  reply_settings: "self",
-  find_evidence: "knowledge",
-  read_table: "knowledge",
-  maintain_table: "maintain",
-  read_request: "chat",
-  read_feedback: "chat",
-  record_decision: "chat",
-  plan_actions: "chat",
-  search_assets: "assets",
-  read_asset: "assets",
-  save_asset: "assets",
-  save_history_assets: "assets",
-  search_chat_history: "history",
-  read_history_image: "history",
-  import_chat_sheet: "sheets",
-  read_video_frames: "media",
-  find_issues: "issues",
-  read_issue: "issues",
-  inspect_bug: "bugs",
-  prepare_bug: "bugs",
-  create_issue: "issues",
-  read_shared_document: "documents",
-  read_shared_document_image: "documents",
-  list_pull_requests: "pulls",
-  bind_invitation_labels: "labels",
-  get_operations_stats: "statistics",
-  get_new_user_drag_report: "detail",
-  query_production_data: "raw",
-  my_permissions: "self",
-  assign_role: "roles",
-  develop_assistant: "develop",
-  manage_access: "configuration",
-  create_invitations: "invite",
-  invitation_workspace: "invite",
-  service_query: "chat",
-  service_change: "pages",
-  business_catalog: "business",
-  business_operation: "business",
-};
+import { jobs, internal } from "./integrations.mjs";
+export { tools } from "./integrations.mjs";
 export function principal(c, s) {
   const { route, realm, direct } = c.access;
   const actor = direct ? s.conversationId : s.actorKey || (c.slack && s.actorId ? hash(s.actorId) : null);
@@ -234,7 +189,7 @@ export function assign(file, r, target, role, publish) {
 
 // The creator and job are pinned in operator-owned files, never parameters of AI calls.
 export function jobRight(binding, job, operation) {
-  if (!binding || binding.job !== job) deny();
+  if (!binding || binding.job !== job || jobs[job]?.right !== operation) deny();
   const { file } = binding,
     p = policy(file);
   const task = Object.hasOwn(p.jobs, job) && p.jobs[job];
@@ -245,4 +200,29 @@ export function jobRight(binding, job, operation) {
 export function jobFile(path, name, action) {
   const config = JSON.parse(readFileSync(path, "utf8"));
   jobRight(config.authority, name, action);
+}
+
+export async function invokeJob(binding, id, ref, operation) {
+  const job = internal[id];
+  if (!job) deny();
+  jobRight(binding, job, jobs[job].right);
+  let status = "failed";
+  try {
+    const result = await operation();
+    status = result?.state ?? (result && result.length !== 0 ? "matched" : "missing");
+    return result;
+  } finally {
+    appendFileSync(
+      binding.file + ".audit",
+      JSON.stringify({
+        at: new Date().toISOString(),
+        action: "capability_result",
+        job,
+        ref,
+        capability: id,
+        result: status,
+      }) + "\n",
+      { mode: 0o600 },
+    );
+  }
 }

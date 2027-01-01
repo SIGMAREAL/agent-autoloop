@@ -1,3 +1,5 @@
+import { collectIncident } from "./incident-context.mjs";
+import { queueOriginal } from "./report-archive.mjs";
 import { mkdirSync, rmSync, lstatSync, writeFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { branchFor, checkout, modelCase, prepareDependencies, run } from "./bug-case.mjs";
@@ -21,14 +23,24 @@ export async function investigate(c, issue, related, review, api, beforePush, fe
   const { dir, root, git, remote, base, branch } = workspace;
   try {
     if (review && (!planId || !authorize?.(base))) throw Error("approval_required");
+    let originals;
+    const incident = review
+      ? undefined
+      : await collectIncident(c, issue, (files) => {
+          originals = files;
+        });
     const {
       answer,
       tokens,
       runtime: record,
       patch,
-    } = preferredCase(c, { repo: c.repo, base, issue, related, feedback, planId }, (host, config) =>
-      modelCase(config, workspace, issue, related, review, feedback, host),
+    } = preferredCase(c, { repo: c.repo, base, issue, related, feedback, planId, incident }, (host, config) =>
+      modelCase(config, workspace, issue, related, review, feedback, host, incident),
     );
+    if (!review && incident && record) {
+      record.incident = incident.facts;
+      if (originals) queueOriginal(c, record.evidenceId, issue.number, originals);
+    }
     if (review && tokens !== null) onUsage?.(tokens);
     if (!review)
       return {

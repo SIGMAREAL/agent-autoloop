@@ -32,7 +32,18 @@ function review(config, id, actor, op, edits) {
     }
     const canAnswer = plans.actionable(p, actor);
     const { title, messages } = planView(p, { edit: canAnswer });
-    return { status: 200, data: { title, document: true, surface: messages[0], canAnswer } };
+    return {
+      status: 200,
+      data: {
+        title,
+        document: true,
+        surface: messages[0],
+        canAnswer,
+        ...(p.analysis.runtime?.evidenceId
+          ? { evidenceId: p.analysis.runtime.evidenceId, mediaAfter: "reproduction" }
+          : {}),
+      },
+    };
   } finally {
     db.close();
   }
