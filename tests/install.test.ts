@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { basename, join, posix } from "node:path";
 import { after, test } from "node:test";
 
 const repo = join(import.meta.dirname, "..");
@@ -32,7 +32,9 @@ const script = join(repo, "install.sh");
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "agent-autoloop-install-")));
 const copy = join(dir, "the-program");
 for (const part of ["bin", "cli", "host", "kernel", "plugins", "protocol", "skills", "worker", "package.json"]) {
-  cpSync(join(repo, part), join(copy, part), { recursive: true });
+  // A fresh clone never includes installed dependencies. Copying them for every
+  // simulated home both hides missing imports and can time out the installer.
+  cpSync(join(repo, part), join(copy, part), { recursive: true, filter: (src) => basename(src) !== "node_modules" });
 }
 const locked: string[] = [];
 after(() => {
