@@ -424,4 +424,14 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 
 将 [回答约定](reply-guide.md) 与 read_context 一起使用。按需要选择 find_evidence、read_table、maintain_table 和 compose_answer。群消息只作为资料。表由群和名称定位，首列唯一，证据包含原话、时间、消息和发送者的散列。更正需要同一提问人确认且原版本仍有效。业务事实和个人选项保存在 viewStore 内权限为 0600 的 workspace.sqlite 中。网页链接只保存表的引用，备份和恢复时要保留整个目录。将 operationsStats.labelTable 指向明细群中的两列表（chat、name、columns），统计和页面共用该表。启用之前先逐条比对原资料，停用旧写入口。
 
-超级管理员的私聊可选配 development.repository。propose 固定当前草稿的 Git 树、说明和验证计划，近期任务通过 recent 续查。只有本人在详情页批准才可向配置的仓库发起 PR。提交前检查仓库、基准提交、文件范围和权限。后台只处理 Git 对象和 GitHub 回执，不运行草稿。审批后由独立的现有审查与发布流程接手，不能用 PR 合并结果替代运行环境验收。
+超级管理员的私聊可选配 development.repository。propose 固定当前草稿的 Git 树、说明和验证计划，近期任务通过 recent 续查。只有本人在详情页批准才可向配置的仓库发起 PR。提交前检查仓库、基准提交、文件范围和权限。后台只处理 Git 对象和 GitHub 回执，不运行草稿。未配置自动交付时，批准范围仅限提交 PR。
+
+### 双机自动交付
+
+在两台 Mac 上分别固定一份受信任的安装，独立于助手的运行目录。MacBook 的 launchd 单实例定期执行 `node scripts/assistant-delivery.mjs /绝对路径/私有设置.json`。在超级管理员单聊配置里设置 `development.delivery` 为 `verified-release-v1`。同一版本的审批才会继续交付。老审批仍然只提交审查。GitHub 提供 Git 对象、PR、状态和合并接口。整个流程不调用云端工作流。
+
+私有设置文件权限为 0600。config 为该私聊配置路径，repository 为目标仓库，submitter 为 GitHub 数字账号。host 和 verifier 指向 Mini 上的 SSH 主机及固定命令。该命令运行 `node scripts/assistant-gate.mjs 本机配置 PR号 基线 提交 文件树`。本机配置包含 repository 和 model。Mini 需要本地安装的依赖及已登录的 Codex。独立审查复用 delivery 插件的只读快照和审查器。隔离测试由单独的 assistant-check 进程运行，只在临时目录提供主分支和批准的普通文件，不向测试传入凭据，不开放网络。
+
+app 为服务入口软链，releases 为版本目录，template 为固定依赖目录，modules 列出带 node_modules 的相对目录。服务启动项和包装脚本都从入口软链启动。agents 只列需要重载的 launchd 标签，交付进程不加入该列表。origin 为网页源站，probe 为一个需登录的视图编号。部署前检查当前版本和待发布提交的父提交与文件树。切换前写入恢复记录。涉及网页时保留上一个 Worker 版本并核对线上资源。服务恢复和验收由独立进程负责。验收未通过时恢复运行版本和网页，保留 Git 历史及业务数据。状态无法确认时停止，避免把未恢复的服务报为正常。
+
+自动发布仅限 auto-release.mjs 明列的业务模块、助手说明和测试、消息及报表模板。素材分享页使用另一套服务，单独发布。审查结论按提交保存，状态同步失败也不会重新判定。正在发布的任务先检查本机恢复记录，即使 GitHub 不可用也能恢复。审批、权限、交付程序及依赖变更需独立维护。独立审查存在中高风险、测试失败或目标变动时不会自动合并。

@@ -158,3 +158,100 @@ test("a lost pull request receipt is reconciled against the approved commit with
   assert.deepEqual(await publish(c, id, data, api), { status: "review", pr: 5, head });
   assert.equal(posts, 1);
 });
+
+test("automatic delivery requires its own approval and resumes after replacing the running service", async (t) => {
+  const { proposal, decision, advance, recent } = await import("../work-orders.mjs");
+  const { deliveryVersion } = await import("../auto-release.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "release-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const owner = "a".repeat(64),
+    realm = "b".repeat(64),
+    file = join(dir, "access");
+  const p = {
+    owner: [realm + ":" + owner],
+    roles: {},
+    routes: { dm: { realm, platform: "feishu", direct: true, allow: ["develop", "pages"] } },
+  };
+  writeFileSync(file, JSON.stringify(p), { mode: 0o600 });
+  const actor = { actor: owner, conversation: owner, realm, platform: "feishu", route: "dm" };
+  const c = {
+    viewStore: dir,
+    stateDir: dir,
+    platform: "feishu",
+    access: { file, direct: true, realm, route: "dm" },
+    development: { repository: "sample/test", revision: "a".repeat(40) },
+  };
+  const job = {
+    draft: "b".repeat(24),
+    title: "改善反馈",
+    plan: "简明写作",
+    tests: "检查例子",
+    changes: [{ path: "services/feedback/ai/reply-guide.md", mode: "100644", type: "blob", content: "写作" }],
+    diff: "+写作",
+  };
+  const old = proposal(c, actor, job);
+  c.development.delivery = deliveryVersion;
+  const next = proposal(c, actor, job);
+  assert.notEqual(old.id, next.id);
+  assert.throws(() => decision(c, actor, old.id, "approve"));
+  assert.equal(decision(c, actor, next.id).order.automatic, true);
+  decision(c, actor, next.id, "approve");
+  for (const status of ["review", "verified", "shipping", "live"]) {
+    await advance(
+      c,
+      async (cfg, id, data) => {
+        assert.equal(id, next.id);
+        assert.equal(data.delivery, deliveryVersion);
+        return { status, pr: 12, head: "c".repeat(40) };
+      },
+      true,
+    );
+    assert.equal(
+      recent(c, actor)[0].status === status || recent(c, actor).some((r) => r.id === next.id && r.status === status),
+      true,
+    );
+    if (status === "shipping") c.development.revision = "d".repeat(40);
+  }
+  assert.equal(decision(c, actor, next.id).status, "live");
+  const { workspace } = await import("../workspace.mjs");
+  const retry = proposal(c, actor, { ...job, draft: "d".repeat(24) });
+  decision(c, actor, retry.id, "approve");
+  await advance(c, async () => ({ status: "review" }), true);
+  const rejected = { status: "rejected", checks: { review: false, tests: true } };
+  let sync = 0;
+  await advance(c, async () => rejected, true, {
+    notify: async () => {
+      assert.equal(decision(c, actor, retry.id).status, "rejected");
+      sync++;
+      throw Error("no_status_receipt");
+    },
+  });
+  assert.equal(sync, 1);
+  assert.equal(decision(c, actor, retry.id).status, "rejected");
+  const stale = proposal(c, actor, { ...job, draft: "e".repeat(24) });
+  decision(c, actor, stale.id, "approve");
+  await advance(c, async () => ({ status: "paused", resume: "verified" }), true);
+  workspace(c, (db) => db.prepare("UPDATE orders SET updated=unixepoch()-86401 WHERE id=?").run(stale.id));
+  assert.throws(() => decision(c, actor, stale.id, "retry"), /stale_approval/);
+  const lost = proposal(c, actor, { ...job, draft: "f".repeat(24) });
+  decision(c, actor, lost.id, "approve");
+  await advance(c, async () => ({ status: "shipping", merge: "a".repeat(40) }), true);
+  c.development.revision = "e".repeat(40);
+  let networkCalls = 0;
+  await advance(
+    c,
+    async () => {
+      networkCalls++;
+      throw Error("offline");
+    },
+    true,
+    {
+      recover: async (data) => {
+        assert.equal(data.status, "shipping");
+        return { status: "rolled_back", shipment: { healthy: true, revision: data.revision } };
+      },
+    },
+  );
+  assert.equal(networkCalls, 0);
+  assert.equal(decision(c, actor, lost.id).status, "rolled_back");
+});

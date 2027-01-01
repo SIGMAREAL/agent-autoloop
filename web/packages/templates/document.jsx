@@ -184,7 +184,11 @@ export function Document({ screen, theme, logout, busy, submit, authorizeExport 
               <div className="doc-row">
                 {screen.order.choice && (
                   <Button variant="primary" disabled={busy} onClick={() => answerOrder(screen.order.choice)}>
-                    {screen.order.choice === "approve" ? "批准提交审查" : "核对后重试"}
+                    {screen.order.choice === "approve"
+                      ? screen.order.automatic
+                        ? "批准验证通过后上线"
+                        : "批准提交审查"
+                      : "核对后重试"}
                   </Button>
                 )}
                 {screen.order.cancel && (
