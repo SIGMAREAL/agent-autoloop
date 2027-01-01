@@ -59,3 +59,38 @@ export function pass(dir, id, op, value) {
     db.close();
   }
 }
+
+// Explicit client keys bind one user intent. Older clients may only share a still-open preview.
+export function requestIdentity(dir, remote, kind, input) {
+  const db = new DatabaseSync(join(dir, "controls.sqlite"));
+  try {
+    db.exec(
+      "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS operation_requests(k TEXT PRIMARY KEY,digest TEXT,request TEXT,plan TEXT);BEGIN IMMEDIATE",
+    );
+    const digest = hash(JSON.stringify(input));
+    const k = hash(
+      JSON.stringify([attachment(remote), kind, remote.requestKey || digest, remote.thread ? null : remote.id]),
+    );
+    const row = db.prepare("SELECT * FROM operation_requests WHERE k=?").get(k);
+    if (row && row.digest !== digest) throw Error("request_content_changed");
+    if (row) {
+      const prior = row.plan && db.prepare("SELECT data FROM controls WHERE id=?").get(row.plan);
+      const item = prior && JSON.parse(prior.data);
+      if (
+        remote.requestKey ||
+        !item ||
+        ["running", "uncertain"].includes(item.status) ||
+        (item.status === "pending" && item.expires > Date.now()) ||
+        item.status === "idle"
+      ) {
+        db.exec("COMMIT");
+        return { k, request: row.request };
+      }
+    }
+    db.prepare("INSERT OR REPLACE INTO operation_requests VALUES(?,?,?,NULL)").run(k, digest, remote.id);
+    db.exec("COMMIT");
+    return { k, request: remote.id };
+  } finally {
+    db.close();
+  }
+}

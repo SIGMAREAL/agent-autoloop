@@ -6,7 +6,8 @@ const uri = "ui://maozai/operation-v1.html";
 const previews = {
   create_invitations:
     "Preview an invitation batch. Use the exact requested count, per-code limit, prefix, note and batch label. Never invent a count or copy a note into the batch label.",
-  invitation_workspace: "Open invitation management or rehearsal.",
+  invitation_workspace:
+    "For isolated tests and demos use mode=rehearsal and set draft to the requested count, maxUses, prefix, note and batchLabel. Sandbox codes cannot be redeemed. Use manage only to view the real manager.",
   manage_access:
     "Preview a permission change. Get the current directory with {} first. Never guess the intended user. Do not supply confirm.",
   business_operation:
@@ -51,7 +52,13 @@ export function readableCards(data, dir) {
     const view = loadView(dir, card.text);
     const s = view.messages[0].createSurface,
       m = s.dataModel;
-    const val = (x) => (x?.["@path"] ? m[x["@path"].slice(1)] : x);
+    const val = (x) =>
+      x?.["@path"]
+        ? x["@path"]
+            .slice(1)
+            .split("/")
+            .reduce((v, k) => (v && Object.hasOwn(v, k) ? v[k] : undefined), m)
+        : x;
     texts.push(view.title);
     for (const part of s.components) {
       const p = val(part.payload);
@@ -64,6 +71,11 @@ export function readableCards(data, dir) {
       if (["MetricStrip", "Ranking", "Trend", "Funnel"].includes(part.component))
         for (const row of p.items || p.values || []) texts.push(row.label + " " + row.value + (row.unit || ""));
     }
+  }
+  if (texts.length) {
+    for (const file of data?.failed ?? []) texts.push("未保存　" + file.name + " · " + file.error);
+    for (const file of data?.saved ?? []) if (file.path) texts.push("已保存　" + file.path);
+    if (data?.shareError) texts.push("分享链接生成失败");
   }
   return texts.length ? texts.join("\n").replace(/a2ui:[a-f0-9]{64}/g, "") : null;
 }
@@ -186,6 +198,10 @@ function mount() {
   });
   window.addEventListener("openai:set_globals", (e) => show(e.detail?.globals?.toolResponseMetadata?.operation));
   show(window.openai?.toolResponseMetadata?.operation);
+  if (window.ResizeObserver)
+    new ResizeObserver(() =>
+      post("ui/notifications/size-changed", { height: document.body.scrollHeight + 32 }),
+    ).observe(document.body);
   if (window.parent !== window)
     post(
       "ui/initialize",
@@ -194,7 +210,7 @@ function mount() {
     );
 }
 const widget =
-  '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{color-scheme:light dark;font:14px/1.6 system-ui;margin:16px;color:CanvasText;overflow-wrap:anywhere}h3{margin:0;font-size:17px}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dd{margin:0;white-space:pre-wrap}dt,small,output{opacity:.76}div{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}button{font:inherit;cursor:pointer;color:inherit;border-radius:18px;background:none;border:1px solid #8886;padding:6px 14px}button[data-op=confirm]{background:CanvasText;color:Canvas}button[data-op=refresh]{border:0}button:disabled{opacity:.5}</style><body data-base="' +
+  '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{color-scheme:light dark;font:14px/1.6 system-ui;margin:16px;color:CanvasText;overflow-wrap:anywhere}h3{margin:0;font-size:17px}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dd{margin:0;white-space:pre-wrap}dt,small,output{opacity:.76}div{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}button{font:inherit;cursor:pointer;color:inherit;border-radius:18px;background:none;border:1px solid #8886;padding:6px 14px}button[data-op=confirm]{background:CanvasText;color:Canvas}button[data-op=refresh]{position:absolute;right:10px;top:13px;border:0;font-size:12px;padding:5px}h3{padding-right:40px}button:disabled{opacity:.5}</style><body data-base="' +
   origin +
   '"><main></main><output aria-live="polite"></output><script>(' +
   mount.toString() +

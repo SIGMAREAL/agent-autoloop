@@ -75,6 +75,21 @@ export async function openTools(path, contextPath, remote) {
             return;
           }
         }
+        if (
+          ["create_invitations", "invitation_workspace", "manage_access", "business_operation"].includes(name) &&
+          config.mcpGrantFile
+        ) {
+          inputSchema = {
+            ...inputSchema,
+            requestKey: z
+              .string()
+              .regex(/^[a-zA-Z0-9_-]{8,128}$/)
+              .describe(
+                "Choose a unique key per new user request, even with identical parameters. Reuse on network retries only.",
+              )
+              .optional(),
+          };
+        }
         if (inputSchema.deliveryId)
           description =
             (historyTools.has(name)
@@ -85,7 +100,7 @@ export async function openTools(path, contextPath, remote) {
         name,
         {
           ...(remote ? { title: name.replaceAll("_", " ") } : {}),
-          ...(remote ? presentation(name, description) : { description }),
+          ...(remote && config.viewStore && config.mcpGrantFile ? presentation(name, description) : { description }),
           inputSchema,
           annotations: {
             readOnlyHint: readOnly,
@@ -117,7 +132,11 @@ export async function openTools(path, contextPath, remote) {
               }
             }
             outcome = "denied";
-            if (remote) remote.current = args.deliveryId;
+            if (remote) {
+              remote.current = args.deliveryId;
+              remote.requestKey = args.requestKey;
+              delete args.requestKey;
+            }
             const scoped = requestScope(config, inbox, context, name, args, remote);
             subjects = Array.from(new Set(scoped.map((e) => e.actor.actor)));
             outcome = "failed";
@@ -910,8 +929,9 @@ export async function openTools(path, contextPath, remote) {
     }
     let controls = controlNotice;
     if (remote) {
-      controls = () => {
-        throw Error("confirmation_unavailable");
+      controls = (cfg, inbox, e, kind, args) => {
+        if (kind === "business") throw Error("confirmation_unavailable");
+        return controlNotice(cfg, inbox, e, kind, args);
       };
       if (config.viewStore && config.mcpGrantFile) {
         registerInteraction(server);

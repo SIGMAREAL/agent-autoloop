@@ -1,8 +1,7 @@
-import { hash } from "../../../platforms/core/rbac.mjs";
 import { loadPlan } from "../../../packages/a2ui/pages.mjs";
 import { operationResult } from "../../../platforms/core/interaction.mjs";
 import { openControl, controlRequest } from "./controls.mjs";
-import { attachment, pass } from "./operation-scope.mjs";
+import { attachment, pass, requestIdentity } from "./operation-scope.mjs";
 
 function canonical(_, v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return v;
@@ -19,6 +18,7 @@ export function remoteOperations(register, z, c, remote) {
     const plan = loadPlan(c.viewStore, args.id);
     if (plan.source !== "control" || plan.grant !== binding.grant || plan.thread !== binding.thread)
       throw Error("access_denied");
+    if (!remote.thread && !action) throw Error("access_denied");
     const edits = action && ["confirm", "cancel"].includes(args.op) ? { op: args.op, rev: args.rev } : null;
     const item = await controlRequest(c, events[0].actor, args.id, edits);
     if (action && args.op === "open") {
@@ -37,8 +37,8 @@ export function remoteOperations(register, z, c, remote) {
   );
   return async (cfg, inbox, event, kind, args) => {
     const input = JSON.parse(JSON.stringify(args, canonical));
-    const key = hash(JSON.stringify([binding, kind, input]));
-    const item = await openControl(cfg, { ...event, id: key, binding }, kind, input);
+    const { k, request } = requestIdentity(cfg.viewStore, remote, kind, input);
+    const item = await openControl(cfg, { ...event, id: request, binding, requestRef: k }, kind, input);
     const result = operationResult(item);
     if (kind === "access" && item.matrix && !item.preview) {
       result.content.push({

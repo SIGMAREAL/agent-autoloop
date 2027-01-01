@@ -198,3 +198,54 @@ test("administrative writes share the authorization and receipt path", async (t)
   assert.equal((await call("operate", { op: "confirm", id, rev }))._meta.operation.status, "complete");
   assert.deepEqual(calls, [{ name: "春日", enabled: false }]);
 });
+
+test("retries keep one receipt while a new request can use identical settings", async (t) => {
+  const { call, invite, calls } = await setup(t);
+  const args = { count: 1, maxUses: 50, note: "示例", requestKey: "request-P100" };
+  const a = (await call("create_invitations", args))._meta.operation;
+  await call("operate", { id: a.id, rev: a.rev, op: "confirm" });
+  assert.equal((await call("create_invitations", args))._meta.operation.status, "complete");
+  const b = (await call("create_invitations", { ...args, requestKey: "request-P101" }))._meta.operation;
+  assert.notEqual(a.id, b.id);
+  assert.equal(b.status, "pending");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].requestKey, undefined);
+  assert.ok((await call("create_invitations", { ...args, maxUses: 999 })).isError);
+  const c = (await invite())._meta.operation;
+  await call("operate", { id: c.id, rev: c.rev, op: "cancel" });
+  assert.notEqual(c.id, (await invite())._meta.operation.id);
+});
+test("a text client sees the PR author, status, title and link, without internal card IDs", async (t) => {
+  const { readableCards } = await import("../../../../platforms/core/interaction.mjs");
+  const { pullRequestViews, saveView } = await import("@agent-autoloop/a2ui");
+  const dir = mkdtempSync(join(tmpdir(), "cards-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const [view] = pullRequestViews({
+    complete: true,
+    repositories: [
+      {
+        repository: "org/repo",
+        complete: true,
+        pullRequests: [{ title: "调整表格", number: 30, author: "creator", draft: true }],
+      },
+    ],
+  });
+  const summary = readableCards({ uiCards: [{ text: saveView(dir, view) }] }, dir);
+  for (const s of ["调整表格", "creator", "草稿", "https://github.com/org/repo/pull/30"])
+    assert.ok(summary.includes(s));
+  assert.doesNotMatch(summary, /a2ui:/);
+});
+test("a rehearsal has an isolated receipt, can never submit production calls and has no private batch list", async (t) => {
+  const { call, web, calls } = await setup(t);
+  const { id, rev } = (
+    await call("invitation_workspace", { mode: "rehearsal", draft: { count: 1, maxUses: 50, note: "试填" } })
+  )._meta.operation;
+  const receipt = await call("operate", { id, rev, op: "confirm" });
+  assert.match(receipt.content[0].text, /测试/);
+  assert.match(receipt.content[0].text, /50/);
+  const { launch } = (await call("operate", { id, rev: receipt._meta.operation.rev, op: "open" }))._meta;
+  const { operationSession } = await web({ id, op: "exchange", edits: { launch } });
+  const result = await web({ op: "view", id, operationSession });
+  assert.doesNotMatch(JSON.stringify(result.data), /"history"/);
+  assert.equal(calls.length, 0);
+});

@@ -110,6 +110,8 @@ async function screen(item, c, r, db, deps) {
     kind,
     receipt: item.receipt,
     rehearsal: item.rehearsal,
+    sandbox: item.sandbox,
+    isolated: item.isolated,
     status: current,
     rev,
     body,
@@ -125,13 +127,14 @@ async function screen(item, c, r, db, deps) {
       .all(hash(r.realm + r.actor))
       .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
   }
-  if (kind === "invite" && !item.rehearsal)
+  if (kind === "invite" && !item.rehearsal && !item.isolated)
     result.history = db
       .prepare(
-        `SELECT id,json_extract(data,'$.body.batchLabel') AS label,json_extract(data,'$.body.count') AS count,json_extract(data,'$.createdAt') AS at FROM controls WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.status')='complete' ORDER BY at DESC LIMIT 100`,
+        `SELECT id,json_extract(data,'$.body.batchLabel') AS label,json_extract(data,'$.body.count') AS count,json_extract(data,'$.createdAt') AS at FROM controls WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.kind')='invite' AND json_extract(data,'$.isolated') IS NULL AND json_extract(data,'$.status')='complete' ORDER BY at DESC LIMIT 100`,
       )
       .all(hash(r.realm + r.actor));
-  if (item.codes) {
+  if (item.codes && item.sandbox) result.batch = { rows: item.codes, unavailable: true };
+  else if (item.codes) {
     try {
       result.batch = await (deps.usage || ((codes) => batchUsage(c.operationsStats, codes)))(item.codes);
     } catch {
@@ -158,7 +161,11 @@ export async function openControl(c, event, kind, args, deps = {}) {
     const admin = manager(c, r, db, deps);
     if (!db.prepare("SELECT 1 FROM controls WHERE id=?").get(id)) {
       const data = { kind, status: "idle", owner: hash(r.realm + r.actor) };
-      if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
+      if (event.binding) data.isolated = true;
+      if (kind === "invite" && event.binding && args.sandbox) {
+        data.sandbox = true;
+        Object.assign(data, await preview(kind, args.sandbox, admin));
+      } else if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
       else if (
         kind === "business" ||
         (kind === "invite" && args.count) ||
@@ -168,6 +175,8 @@ export async function openControl(c, event, kind, args, deps = {}) {
       else if (kind === "access" && args.target) data.focus = (await admin(args)).target.id;
       db.prepare("INSERT OR IGNORE INTO controls(id,rev,data) VALUES(?,?,?)").run(id, nonce(), JSON.stringify(data));
     }
+    if (event.requestRef)
+      db.prepare("UPDATE operation_requests SET plan=? WHERE k=? AND request=?").run(id, event.requestRef, event.id);
     const saved = read(db, id);
     record(db, saved, "preview", saved.status);
     return await screen(saved, c, r, db, deps);
@@ -234,12 +243,19 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
                 notice: change.after.name + " 的权限已更新",
               });
             } else {
-              const codes = deps.issue ? await deps.issue(item.body) : await issueConfirmed(db, c, r, id, item.body);
+              const codes = item.sandbox
+                ? Array.from({ length: item.body.count }, () => ({
+                    code: "测试-" + nonce().slice(0, 10),
+                    maxUses: item.body.maxUses,
+                  }))
+                : deps.issue
+                  ? await deps.issue(item.body)
+                  : await issueConfirmed(db, c, r, id, item.body);
               item = update(db, item, {
                 status: "complete",
                 createdAt: new Date().toISOString(),
                 codes: codeRows(codes),
-                notice: "创建成功",
+                notice: item.sandbox ? "已生成测试码，不能用于注册" : "创建成功",
               });
             }
           } catch (e) {

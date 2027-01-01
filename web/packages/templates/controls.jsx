@@ -39,6 +39,7 @@ const btn = (name, Icon, click, disabled = false, variant = "outline") => (
   </Button>
 );
 function History({ meta }) {
+  if (!meta.history) return null;
   return (
     <aside className="desk-side">
       <h2>最近批次</h2>
@@ -78,7 +79,7 @@ function InvitationDraft({ meta, draft, submit, busy }) {
       </LayerCard>
     );
   return (
-    <div className="desk-split">
+    <div className={meta.isolated ? "desk-single" : "desk-split"}>
       <LayerCard className="desk-panel">
         <div className="desk-line">
           <h2>{meta.rehearsal ? "试填邀请码" : ready ? "确认本次创建" : "创建邀请码"}</h2>
@@ -125,7 +126,7 @@ function InvitationDraft({ meta, draft, submit, busy }) {
           <div className="desk-actions">
             {meta.status === "pending" && btn("取消", null, () => submit("cancel"), busy, "ghost")}
             {btn(
-              meta.rehearsal ? "看示例" : ready ? "确认创建" : "预览",
+              meta.rehearsal ? "看示例" : ready ? (meta.sandbox ? "确认测试" : "确认创建") : "预览",
               ArrowRightIcon,
               () =>
                 ready
@@ -501,6 +502,7 @@ export default function Controls({ screen, theme, logout, busy, load, answer }) 
       />
       <main className={"canvas desk " + (batch ? "" : "document")}>
         <h1>{meta.detail ? meta.detail.title : matrix ? "权限管理" : batch ? "批次详情" : "邀请码管理"}</h1>
+        {meta.sandbox && <div className="desk-note">测试数据，仅用于核对流程，不能用于注册。</div>}
         {!batch && (meta.notice || meta.status === "expired") && (
           <div role="status" className="desk-note">
             {meta.status === "idle" && !meta.notice?.startsWith("未") && <CheckCircleIcon size={18} />}

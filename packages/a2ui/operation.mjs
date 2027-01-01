@@ -58,6 +58,7 @@ export function describe(item) {
       : item.rehearsal
         ? "试填邀请码"
         : "管理邀请码";
+    if (item.sandbox) title = "测试 · " + title + "（不能用于注册）";
     rows = fields(
       Object.fromEntries(Object.entries(body).filter(([k, v]) => !["maxUses", "count"].includes(k) && v !== "")),
     );
@@ -105,7 +106,7 @@ export function describe(item) {
     rows,
     note,
     status,
-    confirm: kind === "invite" ? "确认创建" : "确认变更",
+    confirm: item.sandbox ? "确认测试" : kind === "invite" ? "确认创建" : "确认变更",
     link: done ? "查看结果" : pending && kind === "invite" ? "查看或修改详情" : "查看详情",
   };
 }

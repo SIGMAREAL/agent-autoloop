@@ -228,11 +228,26 @@ export function businessTools(register, z, c, inbox, scope, controls) {
     register(
       "invitation_workspace",
       "Use rehearsal for any demo or trial. Use manage only to open the real private manager. Return uiCards verbatim.",
-      { mode: z.enum(["rehearsal", "manage"]).default("rehearsal") },
-      async ({ mode }) => {
+      {
+        mode: z.enum(["rehearsal", "manage"]).default("rehearsal"),
+        draft: z.object(invitationFields(z)).strict().optional(),
+      },
+      async ({ mode, draft }) => {
         const events = scope("invitation_workspace");
         if (events.length !== 1) throw Error("single_delivery_required");
-        return reply(await controls(c, inbox, events[0], "invite", mode === "manage" ? {} : { rehearsal: true }));
+        return reply(
+          await controls(
+            c,
+            inbox,
+            events[0],
+            "invite",
+            mode === "manage"
+              ? {}
+              : events[0].remotePreview && draft && c.mcpGrantFile
+                ? { sandbox: draft }
+                : { rehearsal: true },
+          ),
+        );
       },
       false,
     );
