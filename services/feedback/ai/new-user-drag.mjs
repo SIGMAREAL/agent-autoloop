@@ -1,3 +1,4 @@
+import { metrics } from "../../../packages/a2ui/design.mjs";
 import { createHash } from "node:crypto";
 import { readProduction } from "./production-data.mjs";
 
@@ -71,6 +72,11 @@ export function systemVersion(os, platform) {
         : os;
 }
 
+export const creationFields = ["newUsers", "withDrag", "withoutDrag"];
+export const creationSummary = (counts) =>
+  creationFields.map((key) => `${metrics[key]} ${counts[key]} 人`).join("，") + "。";
+export const creationResult = (n) => (n > 0 ? `是（拖拽 ${n} 次）` : metrics.withoutDrag);
+
 export function newUserDragReport(snapshot, args = {}) {
   const { petName = "", onlyWithoutDrag = false, channel } = args;
   const now = Date.parse(snapshot.at);
@@ -101,6 +107,7 @@ export function newUserDragReport(snapshot, args = {}) {
         (snapshot.drags || [])
           .filter(
             (e) =>
+              s.createdAt &&
               s.deviceId &&
               e.deviceId === s.deviceId &&
               Date.parse(e.receivedAt) > Date.parse(s.createdAt) &&
@@ -156,14 +163,14 @@ export function newUserDragReport(snapshot, args = {}) {
       ? `${local(start)} 至 ${local(end)}（结束不含）`
       : `${local(now).slice(0, 10)} 截至北京时间 ${local(now).slice(11, 16)}`;
   const text = [
-    `${period}${allChannels ? "" : "，渠道：" + channelName(channelCode(channel))}，新增创建用户 ${summary.newUsers} 人；已有拖拽 ${summary.withDrag} 人，尚无拖拽 ${summary.withoutDrag} 人。`,
-    "口径：所选时段有宠物创建记录的用户，排除标记测试用户，按用户去重；成功仅看对应设备在创建后、所选时段内的拖拽。渠道取时段内最近一次客户端明确上报。",
+    `${period}${allChannels ? "" : "，渠道：" + channelName(channelCode(channel))}，${creationSummary(summary)}`,
+    "口径：所选时段有宠物创建记录的用户，排除标记测试用户，按用户去重；同一设备在开始创建后、统计截止前有拖拽记录就算创建成功。渠道取时段内最近一次客户端明确上报。",
     "",
-    "| 宠物 | 系统版本 | APP | 渠道 | 是否成功拖拽 |",
+    `| 宠物 | 系统版本 | APP | 渠道 | ${metrics.withDrag} |`,
     "| --- | --- | --- | --- | --- |",
     ...selected.map(
       (r) =>
-        `| ${cell(r.pet)} | ${cell(r.os)} | ${cell(r.app)} | ${cell(r.channel)} | ${r.dragCount ? `有（${r.dragCount} 次）` : "无"} |`,
+        `| ${cell(r.pet)} | ${cell(r.os)} | ${cell(r.app)} | ${cell(r.channel)} | ${creationResult(r.dragCount)} |`,
     ),
     ...(selected.length ? [] : ["未找到匹配记录。"]),
     ...selected

@@ -2,8 +2,16 @@ import { validId } from "../../../platforms/core/policy.mjs";
 import { source as platformSource } from "../../../platforms/core/policy.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { saveView, reportView } from "@agent-autoloop/a2ui";
-import { channelCode, channelName, local, systemVersion } from "./new-user-drag.mjs";
+import { metrics, saveView, reportView } from "@agent-autoloop/a2ui";
+import {
+  creationResult,
+  creationSummary,
+  creationFields,
+  channelCode,
+  channelName,
+  local,
+  systemVersion,
+} from "./new-user-drag.mjs";
 
 // The operator pins the destination. Neither a tool argument nor a sender can opt in.
 export function detailDestination(config, readContext, inbox) {
@@ -35,7 +43,6 @@ const cell = (v) =>
     .replace(/\p{Cc}+/gu, " ");
 const row = (values) => "| " + values.map(cell).join(" | ") + " |";
 const when = (v) => (v ? local(v) : "无");
-const drag = (n) => (n ? "有（" + n + " 次）" : "无");
 
 export function reportTable(label, headers, rows) {
   return { label, header: [row(headers), row(headers.map(() => "---"))], lines: rows.map(row) };
@@ -50,18 +57,18 @@ function tables(stats, { accounts, sessions, devices }) {
   };
   add(
     "账号 · 按序号关联下表",
-    ["序号", "昵称", "所属人群", "创建后拖拽", "手机号", "邮箱", "注册时间", "登录方式", "用户 ID"],
+    ["序号", "昵称", "所属人群", metrics.withDrag, "手机号", "邮箱", "注册时间", "登录方式", "用户 ID"],
     accounts.map((a) => [
       numbers.get(a.id),
       a.name,
       a.creator
         ? a.registration
-          ? "新注册并创建"
-          : "此前注册并创建"
+          ? "新注册并开始创建"
+          : "此前注册并开始创建"
         : a.registration
-          ? "新注册未创建"
+          ? "新注册未开始创建"
           : "其他活跃或互动",
-      a.creator ? (a.dragged ? "有" : "无") : "未创建",
+      a.creator ? (a.dragged ? "是" : metrics.withoutDrag) : "未创建",
       a.phone,
       a.email,
       when(a.registered),
@@ -75,7 +82,7 @@ function tables(stats, { accounts, sessions, devices }) {
       "序号",
       "宠物",
       "创建时间",
-      "成功拖拽",
+      metrics.withDrag,
       "最后拖拽",
       "添粮次数",
       "种类",
@@ -89,7 +96,7 @@ function tables(stats, { accounts, sessions, devices }) {
       numbers.get(s.id),
       s.pet,
       when(s.created),
-      drag(s.drags),
+      creationResult(s.drags),
       when(s.lastDrag),
       s.feeds,
       s.species,
@@ -168,14 +175,14 @@ export function operationsCards(dir, stats, details) {
   const t = stats.totals;
   const period = "北京时间 " + local(stats.range.from) + " 至 " + local(stats.range.to) + "（不含结束时刻）";
   const summary = [
-    "新增创建用户 " + t.newUsers + " 人，已有拖拽 " + t.withDrag + " 人，尚无拖拽 " + t.withoutDrag + " 人。",
+    creationSummary(t),
     "同期新注册 " +
       t.registrations +
       " 人，其中 " +
       t.registeredCreators +
-      " 人也创建过宠物。按账号去重，排除测试和恢复记录。",
+      " 人开始创建宠物。按账号去重，排除测试和恢复记录。",
     ...(t.activeUsers === undefined ? [] : ["活跃 " + t.activeUsers + " 人，互动 " + t.interactingUsers + " 人。"]),
-    "仅按对应设备创建后是否拖拽判断成功。下表共 " +
+    "同一设备在开始创建后、统计截止前有拖拽记录就算创建成功。下表共 " +
       details.accounts.length +
       " 个账号、" +
       details.sessions.length +
@@ -198,11 +205,11 @@ export function reportCards(dir, heading, period, summary, sections, blocks) {
 }
 
 export function dailyTable(stats) {
-  const metrics = { newUsers: "新增用户", withDrag: "已拖拽", withoutDrag: "无拖拽", registrations: "新注册" };
-  if (stats.totals.activeUsers !== undefined) Object.assign(metrics, { activeUsers: "活跃", interactingUsers: "互动" });
-  const fields = Object.keys(metrics);
+  const fields = [...creationFields, "registrations"];
+  if (stats.totals.activeUsers !== undefined) fields.push("activeUsers", "interactingUsers");
+  const labels = { ...metrics, registrations: "新注册", activeUsers: "活跃", interactingUsers: "互动" };
   const row = (label, values) => "| " + [label, ...fields.map((k) => values[k])].join(" | ") + " |";
-  const header = [row("日期", metrics), "| --- |" + " ---: |".repeat(fields.length)];
+  const header = [row("日期", labels), "| --- |" + " ---: |".repeat(fields.length)];
   const total = row("时段去重", stats.totals);
   const fullYear = stats.daily[0].date.slice(0, 4) !== stats.daily.at(-1).date.slice(0, 4);
   const lines = stats.daily.map((day) => row(fullYear ? day.date : day.date.slice(5), day));

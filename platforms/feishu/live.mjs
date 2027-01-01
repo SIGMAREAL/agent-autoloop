@@ -26,7 +26,7 @@ const activity = {
   read_asset: "核对素材原件",
   save_asset: "保存素材",
   get_operations_stats: "汇总运营数据",
-  get_new_user_drag_report: "核对新增用户和拖拽数据",
+  get_new_user_drag_report: "核对开始创建和创建成功人数",
   query_production_data: "查询运营数据",
   read_shared_document: "阅读飞书资料",
   read_shared_document_image: "查看表格图片",

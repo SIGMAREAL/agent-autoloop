@@ -61,7 +61,7 @@ test("school activation follow-ups show the filtered drag cohort in Feishu as we
   });
   assert.equal(result.totals.withoutDrag, 1);
   const ui = JSON.stringify(loadView(dir, result.uiCards[0].text));
-  assert.match(ui, /尚无拖拽 1 人/);
+  assert.match(ui, /开始创建 3 人，创建成功 2 人，暂未确认 1 人/);
   assert.match(ui, /团团/);
   assert(!JSON.stringify(result).includes("团团"));
 });

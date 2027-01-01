@@ -122,7 +122,8 @@ test("native group tables show complete account, device and creation rows even f
     "官网",
     "2026-12-23 00:30:00",
     "未提供",
-    "有（1 次）",
+    "是（拖拽 1 次）",
+    "暂未确认",
     "无",
   ])
     assert.ok(

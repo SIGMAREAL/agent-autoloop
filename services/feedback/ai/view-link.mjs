@@ -13,16 +13,14 @@ import {
   reportView,
   withReportLink,
 } from "@agent-autoloop/a2ui";
-import { statsWindow } from "./new-user-drag.mjs";
+import { creationSummary, creationFields, statsWindow } from "./new-user-drag.mjs";
 
 export const onboardingNames = { new: "新用户", existing: "已有宠物", public: "公共宠物", issues: "异常" };
 export const onboardingView = z.enum(Object.keys(onboardingNames));
 
 export const invitationMetrics = ["signups", "uses", "accounts", "at_creation", "unverified"];
 export const activityMetrics = [
-  "newUsers",
-  "withDrag",
-  "withoutDrag",
+  ...creationFields,
   "registrations",
   "registeredCreators",
   "activeUsers",
@@ -66,7 +64,7 @@ export function viewPlan(args, scope, detail) {
       ? "day"
       : invitationMetrics.includes(metric)
         ? "school"
-        : !["newUsers", "withDrag", "withoutDrag"].includes(metric)
+        : !creationFields.includes(metric)
           ? "day"
           : layout.group === "system" && detail
             ? "system"
@@ -100,12 +98,7 @@ export function reportBlocks(plan, stats) {
   if (invite && Array.isArray(stats.invitations) && !stats.invitations.some((row) => row.found)) return [];
   const fields = isJourney
     ? Object.keys(labels)
-    : [
-        ...new Set([
-          metric,
-          ...(invite ? ["signups", "accounts", "uses"] : ["newUsers", "withDrag", "withoutDrag", "registrations"]),
-        ]),
-      ];
+    : [...new Set([metric, ...(invite ? ["signups", "accounts", "uses"] : [...creationFields, "registrations"])])];
   const items = fields
     .filter((k) => Number.isSafeInteger(totals[k]) && totals[k] >= 0)
     .slice(0, 3)
@@ -174,15 +167,7 @@ export function attachView(config, args, stats, detailDir) {
       ? stats.summary
       : plan.source === "invitations"
         ? t.signups + " 人在注册时填码。"
-        : "有效新注册 " +
-          t.registrations +
-          " 人，创建宠物 " +
-          t.newUsers +
-          " 人。已有拖拽 " +
-          t.withDrag +
-          " 人，尚无拖拽 " +
-          t.withoutDrag +
-          " 人。";
+        : "有效新注册 " + t.registrations + " 人，" + creationSummary(t);
   const view = first ? withReportLink(loadView(config.stateDir, first.text), url) : reportView(title, summary, url);
   if (first) delete view.messages[0].createSurface.dataModel.inline;
   compose(view, reportBlocks(plan, stats), 1);
@@ -201,7 +186,7 @@ export function activationReply(dir, { asOf, range, surface }) {
     Records,
     Ranking,
   } = surface.createSurface.dataModel;
-  const title = "邀请码注册用户 · 创建与拖拽";
+  const title = "邀请码注册用户 · 创建情况";
   const period = "北京时间 " + range.join(" 至 ") + "，查询于 " + asOf;
   if (Ranking) {
     const { group, metric, ranking } = Ranking;
@@ -209,26 +194,19 @@ export function activationReply(dir, { asOf, range, surface }) {
     return { totals, period, breakdown: { group, metric, rows } };
   }
   const { metric, headers, records } = Records;
-  const summary =
-    "仅看这些邀请码核实的注册账号。创建宠物 " +
-    totals.newUsers +
-    " 人，已有拖拽 " +
-    totals.withDrag +
-    " 人，尚无拖拽 " +
-    totals.withoutDrag +
-    " 人。";
-  const label = { newUsers: "创建明细", withDrag: "已有拖拽", withoutDrag: "尚无拖拽" }[metric];
-  const table = records.length
-    ? reportTable(label, headers, records)
-    : reportTable("统计", ["创建人数", "有拖拽", "无拖拽"], [[totals.newUsers, totals.withDrag, totals.withoutDrag]]);
+  const summary = "仅看这些邀请码核实的注册账号。" + creationSummary(totals);
+  const counts = reportTable(
+    "统计",
+    creationFields.map((key) => metrics[key]),
+    [creationFields.map((key) => totals[key])],
+  );
+  const table = records.length ? reportTable(metrics[metric] + "明细", headers, records) : counts;
   let uiCards;
   try {
     uiCards = reportCards(dir, title, period, summary, [table]);
   } catch (e) {
     if (e.message !== "operations_detail_range_too_large") throw e;
-    uiCards = reportCards(dir, title, period, summary + "请打开实时分析查看明细。", [
-      reportTable("统计", ["创建人数", "有拖拽", "无拖拽"], [[totals.newUsers, totals.withDrag, totals.withoutDrag]]),
-    ]);
+    uiCards = reportCards(dir, title, period, summary + "请打开实时分析查看明细。", [counts]);
   }
   return { totals, uiCards, period };
 }
