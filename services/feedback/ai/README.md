@@ -353,8 +353,16 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 3. 在 Agent Autoloop 配置两个 command Agent，参数依次为 Node、bug-worker.mjs、query 或 tick、配置路径。两条规则均设置 maxActive 为 1、tell 为 needed，channels 只选引用当前配置的 feishu-replies 实例。收集规则保持 tell 为 never。查询规则仅匹配专群来源的 feishu.bug.query，收集仅匹配 feishu.feedback。先更新中台规则和通道配置，在空闲时重载服务，再重启专群收件箱。查询复用报表与原生分页，单工单和最终提醒共用 GitHub 结果视图。回执只引用私有 A2UI 文件，重试由中台负责。可问「现在有哪些一直在反馈的 BUG」「列出历史所有 Bug 的处理进度」「#123 谁在处理」。答案限跟踪清单，读取实时 GitHub 状态，分开显示关联记录和报障次数。无优先级标签时，按影响与近 14 天核实的独立反馈建议排期，权重逐次翻倍，最高 16 倍。
 4. 同一 tick 命令处理实时变更和每日漏单对账。给专群配置 bugGovernance.changeRule，在中台用同名规则订阅专群来源的 `bug.changed`，与 trackingRule 共用组、Agent 和原卡片通道，组并发为 1。原 trackingRule 改为北京时间每天 04:47（`47 4 * * *`）。变更和对账跨规则核对同一张卡片的回执。收件箱事务内记录新建和重复反馈，监听 SQLite 文件变化，重启补送，草稿和查询不触发。GitHub 侧按[仓库事件](../../github-watch/README.md)配置，核验事件进入新规则后再关闭高频检查。
 
-   tick 更新本地排期与改进建议，仅为专群新建工单补默认负责人和 bug 标签。运行入口不调用开发、推送分支或创建 PR。直接关联修复 PR 退出草稿并通过检查后按提交提醒一次。人工核实版本和渠道后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`，下一轮发送验收提醒。复测通过后以相同参数运行 accept。普通进度、合并、关单、验收完成均静默。
+   tick 更新本地排期与改进建议，仅为专群新建工单补默认负责人和 bug 标签。tracking 模式不调用开发、推送分支或创建 PR。直接关联修复 PR 退出草稿并通过检查后按提交提醒一次。人工核实版本和渠道后运行 `node bug-worker.mjs release 配置路径 工单号 版本 渠道`，下一轮发送验收提醒。复测通过后以相同参数运行 accept。普通进度、合并、关单、验收完成均静默。
 5. 回放使用 `node bug-replay.mjs 配置路径 评审清单 源码目录 基准分支 负责人 输出目录`。清单是包含 number 和 analysis 的 JSON 数组，analysis 使用脱敏评审结论。只读核对收件箱、原消息、GitHub 来源标记和本地提交，使用内存替身拦截工单、通知、开发，连续执行两遍检查幂等性。不要将回放结果写回线上队列。
+
+### 专群自动建单和草稿 PR
+
+每个受理群绑定一个仓库和基线。要从只跟踪切到自动交付，保留来源、权限、查询、实时变更和每日对账。先新增只订阅该来源 `bug.develop` 的独立命令规则，设置独立组、并发 1、超时 55 分钟、tell 为 never。工作目录为工作区根目录，命令为 `~/.local/bin/petwins-storage run PEtwinsMacOS -- /绝对路径/node /绝对路径/bug-worker.mjs develop 配置路径`，依赖 Node 26、本地源码对象、离线 npm 缓存、已授权的 Codex 和 GitHub 登录。桌面端测试用的 Node 目录使用原有 nodeBin。
+
+收集规则使用 bug-policy.md，关闭 resume，AI 配置启用 multiIssue。移除 confirmation，将已授权的只读诊断设置移至 diagnostics。设置 bugGovernance 的 mode 为 delivery、live 为 true、delivery 为 `{"since":启用时的毫秒时间戳,"include":[],"rule":"企业 Bug 自动修复"}`，rule 与新增规则同名。先在两台主机执行 check 再启用。需要停用时恢复 tracking 和 live 为 false。确认卡演练与自动交付互斥。
+
+仅对启用后新建的 Bug 排查。历史工单必须已在跟踪清单内且编号明确列入 include，可用同一隔离命令把 develop 换为 `pilot 配置路径 工单号` 单独验证。重复、已修复或他人接手的工单不启动修改。证据不够、紧急情况和人工标签转人工判断。只在隔离目录执行小范围修改，要求相同 Vitest 在原版失败、修复后通过，保留验证记录。只推送 bug-feedback/编号 并开草稿，不合并、不发布、不关闭工单。回执不明时先对照已有 PR 和推送前记录的提交，禁止重推或强推。验收范围以草稿中的证据和待核对项为准。
 
 ### 运营转发的确认卡演练
 

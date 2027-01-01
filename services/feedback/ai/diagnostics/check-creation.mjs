@@ -15,7 +15,8 @@ if (
   ![from, to].every((s) => /^\d{4}-\d{2}-\d{2}T\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.test(s))
 )
   throw Error("expected trusted config, desktop root and two ISO dates with zones in a managed workspace");
-const { reader } = JSON.parse(readFileSync(config)).bugGovernance.confirmation;
+const { bugGovernance } = JSON.parse(readFileSync(config));
+const { reader } = bugGovernance.confirmation ?? bugGovernance.diagnostics;
 const driver = await desktopDriver(root, version);
 const revision = driver.revision,
   versions = version ? [version] : [];

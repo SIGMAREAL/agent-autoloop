@@ -359,3 +359,45 @@ test("a pending feedback card cannot be confirmed after the group loses bug perm
   save();
   assert.equal(restricted.answer("om_card", "ou_sender", "confirm"), true);
 });
+test("live bug intake queues one new redacted issue without uploading raw chat artifacts", async (t) => {
+  const { inbox, tools, calls } = fixture(t);
+  const { watchDecisions } = await import("../bug-events.mjs");
+  const { readInbox } = await import("../bug-inbox.mjs");
+  const { enqueue } = await import("../bug-delivery.mjs");
+  const c = {
+    ...cfg,
+    stateDir: inbox.dir,
+    bugGovernance: {
+      mode: "delivery",
+      live: true,
+      changeRule: "changes",
+      since: 1,
+      delivery: { rule: "repair", include: [], since: 2 },
+    },
+    github: tools.github,
+    multiIssue: true,
+  };
+  const live = new FeedbackTools(inbox, c);
+  const events = [];
+  const emit = watchDecisions(inbox.db, c, async (_, key) => events.push(key.at(-1)));
+  const input = { deliveryId: id, title: "bug(app): 礼物打不开", body: "打开礼物显示未知错误" };
+  await assert.rejects(
+    live.createIssue({ ...input, attachments: [{ deliveryId: id, index: 0 }] }),
+    /redaction_required/,
+  );
+  await live.createIssue(input);
+  await live.createIssue(input);
+  await emit();
+  await emit();
+  assert.deepEqual(calls, ["POST"]);
+  assert.deepEqual(events, [41]);
+  const sent = [];
+  await enqueue({
+    c,
+    rows: [{ number: 41, created: true }],
+    events: readInbox(c, 1),
+    state: new Map(),
+    dispatch: async (_, number) => sent.push(number),
+  });
+  assert.deepEqual(sent, [41]);
+});

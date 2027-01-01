@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
-import { deny } from "./access.mjs";
+import { deny, hash } from "./access.mjs";
 import { confirmationView, BugConfirmations, isReporter } from "../feedback/ai/bug-confirm.mjs";
 const submission = z
   .object({
@@ -14,14 +14,19 @@ const submission = z
 export function openConfirmation(config, plan, actor, op, edits) {
   if (!config || plan.scope !== config.bugGovernance.target) deny();
   if (op !== "view" && op !== "answer") deny(400);
-  const db = new DatabaseSync(join(config.stateDir, "feedback.sqlite"));
+  const archived = config.bugGovernance.mode === "delivery" && config.bugGovernance.live === true;
+  if (archived) {
+    if (config.allowedConversations.length !== 1 || config.allowedConversations[0] !== hash(plan.scope)) deny();
+    if (op !== "view") deny(409);
+  }
+  const db = new DatabaseSync(join(config.stateDir, "feedback.sqlite"), { readOnly: archived });
   try {
-    const records = new BugConfirmations({ db }, config);
+    const records = archived ? null : new BugConfirmations({ db }, config);
     const read = db.prepare("SELECT * FROM bug_drafts WHERE id=?");
     let row = read.get(plan.draft);
     if (!row) deny(404);
     const reporter = isReporter(config, row, actor);
-    const expired = Date.now() - row.created > 86400000;
+    const expired = archived || Date.now() - row.created > 86400000;
     const draft = JSON.parse(row.draft);
     if (op === "answer") {
       if (!reporter) deny();

@@ -120,6 +120,9 @@ test("web and Feishu share the same reporter, expiry and single decision", async
   const expired = "e".repeat(64);
   insert(expired, 86400001);
   await assert.rejects(run({ ...answer, session, id: await link(expired) }), { status: 409 });
+  cfg.bugGovernance = { target: scope, mode: "delivery", live: true };
+  assert.equal((await run({ ...read, session })).data.canAnswer, false);
+  await assert.rejects(run({ ...answer, session }), { status: 409 });
   db.close();
 });
 

@@ -503,7 +503,7 @@ export async function openTools(path, contextPath, remote) {
       { issueNumber, ...choice },
       async (args) => {
         const issue = await tools.readIssue(args);
-        if (!config.bugGovernance?.confirmation) return issue;
+        if (!config.bugGovernance?.confirmation && !config.bugGovernance?.diagnostics) return issue;
         const { historyEvidence } = await import("./bug-investigation.mjs");
         if (!histories.has(issue.number)) {
           try {
@@ -529,9 +529,10 @@ export async function openTools(path, contextPath, remote) {
       },
       true,
     );
-    if (config.bugGovernance?.confirmation) {
+    const diagnostics = config.bugGovernance?.confirmation ?? config.bugGovernance?.diagnostics;
+    if (diagnostics) {
       const { BugConfirmations, draftFields } = await import("./bug-confirm.mjs");
-      const drafts = new BugConfirmations(inbox, config);
+      const drafts = config.bugGovernance.confirmation ? new BugConfirmations(inbox, config) : null;
       const { signals, scopes } = await import("./bug-signals.mjs");
       const { creationEvidence, inspectSource, traceSymbol, relatedChanges, historyEvidence, nearbyIncidents } =
         await import("./bug-investigation.mjs");
@@ -578,10 +579,10 @@ export async function openTools(path, contextPath, remote) {
           const env = currentBug(id);
           const g = config.bugGovernance;
           const at = Number(env.source.createdAt);
-          const backend = g.confirmation.backend;
+          const backend = diagnostics.backend;
           let investigation = investigations.get(id);
           if (!investigation) {
-            const reader = g.confirmation.reader;
+            const reader = diagnostics.reader;
             let device = await resolveDevice(env.message.text, reader, queryProductionData, at);
             if (
               device.state === "unknown" &&
@@ -594,7 +595,7 @@ export async function openTools(path, contextPath, remote) {
                 { petName, at: Number(env.source.createdAt) },
                 reader,
                 queryProductionData,
-                g.confirmation.mechanismFile,
+                diagnostics.mechanismFile,
               );
             }
             const reportedVersion =
@@ -636,7 +637,7 @@ export async function openTools(path, contextPath, remote) {
                   platform: investigation.platform,
                   petName: investigation.petName,
                 },
-                g.confirmation,
+                diagnostics,
               );
               investigation.signals.push({ scope: group, action, ...result });
             }
@@ -681,20 +682,22 @@ export async function openTools(path, contextPath, remote) {
         },
         true,
       );
-      register(
-        "prepare_bug",
-        "Prepare a redacted confirmation. Rate severity 8 for blocked primary task, 3 for impaired or uncertain, 1 for cosmetic. Set confidence unknown, hypothesis or confirmed based on causal evidence. Include a short title, summary of observable facts, module, a cause distinguishing evidence from inference and the next missing check (next). Supply a verified similar bug number as issue. Infer impact from the task, screenshot, telemetry and code. State the specific consequence at the time even if the user did not spell it out. Use 待核实 only if no consequence can be determined. Only include user-provided environment. Never include names, codes or identifiers.",
-        draftFields,
-        async (args) => {
-          currentBug(args.deliveryId);
-          const evidence = investigations.get(args.deliveryId);
-          if (!evidence || (!evidence.references.length && args.cause)) throw Error("inspect_source_before_draft");
-          if (!args.cause && !args.next) throw Error("investigation_required");
-          return drafts.prepare(args, tools, { ...evidence, history: histories.get(args.issue) });
-        },
-        false,
-      );
-    } else if (granted(config, "issues"))
+      if (drafts)
+        register(
+          "prepare_bug",
+          "Prepare a redacted confirmation. Rate severity 8 for blocked primary task, 3 for impaired or uncertain, 1 for cosmetic. Set confidence unknown, hypothesis or confirmed based on causal evidence. Include a short title, summary of observable facts, module, a cause distinguishing evidence from inference and the next missing check (next). Supply a verified similar bug number as issue. Infer impact from the task, screenshot, telemetry and code. State the specific consequence at the time even if the user did not spell it out. Use 待核实 only if no consequence can be determined. Only include user-provided environment. Never include names, codes or identifiers.",
+          draftFields,
+          async (args) => {
+            currentBug(args.deliveryId);
+            const evidence = investigations.get(args.deliveryId);
+            if (!evidence || (!evidence.references.length && args.cause)) throw Error("inspect_source_before_draft");
+            if (!args.cause && !args.next) throw Error("investigation_required");
+            return drafts.prepare(args, tools, { ...evidence, history: histories.get(args.issue) });
+          },
+          false,
+        );
+    }
+    if (!config.bugGovernance?.confirmation && granted(config, "issues"))
       register(
         "create_issue",
         "Create one redacted feedback Issue after duplicate search. No code, PR, merge, deployment or group-message capability.",

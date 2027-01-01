@@ -1,4 +1,6 @@
-import { signal, trackingRules } from "./bug-events.mjs";
+import { deliveryStage, develop, enabled, enqueue, requestedCases } from "./bug-delivery.mjs";
+import { investigate } from "./bug-repair.mjs";
+import { signal, trackingRules, validMode } from "./bug-events.mjs";
 import { jobFile } from "../../../platforms/core/rbac.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { bindConfig } from "../../../platforms/core/policy.mjs";
@@ -18,8 +20,9 @@ const c = bindConfig(JSON.parse(readFileSync(path, "utf8"))),
   g = c.bugGovernance;
 if (
   !g ||
-  g.live !== false ||
-  g.mode !== "tracking" ||
+  !validMode(g) ||
+  (g.live &&
+    (!enabled(c) || !g.changeRule || [g.changeRule, g.trackingRule, g.queryRule, c.rule].includes(g.delivery.rule))) ||
   !g.eventSource ||
   !g.queryRule ||
   g.queryRule === c.rule ||
@@ -63,6 +66,7 @@ if (command === "check") {
 } else {
   mkdirSync(g.work, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(g.work, "queue.sqlite"));
+  db.exec("PRAGMA busy_timeout=5000");
   db.exec("CREATE TABLE IF NOT EXISTS facts(k TEXT PRIMARY KEY,v TEXT NOT NULL)");
   const get = db.prepare("SELECT v FROM facts WHERE k=?");
   const set = db.prepare("INSERT OR REPLACE INTO facts VALUES(?,?)");
@@ -93,14 +97,43 @@ if (command === "check") {
       return [...cases.values()].map((row) => {
         const issue = issues.get(row.number);
         const pr = linkedFix(issue, c.repo, g.base);
+        const status = describe({
+          ...row,
+          issue,
+          pr,
+          commit: commits.get(row.number),
+          ...state.get("release:" + row.number),
+        });
         return {
-          ...describe({ ...row, issue, pr, commit: commits.get(row.number), ...state.get("release:" + row.number) }),
+          ...status,
+          stage: deliveryStage(status, state.get("delivery:" + row.number)),
           historical: !!row.historical,
           created: !!row.created,
         };
       });
     }
-    if (command === "query") {
+    if (command === "develop" || command === "pilot") {
+      if (!enabled(c) || !process.env.PETWINS_SCRATCH_DIR) throw Error("isolated_delivery_required");
+      await checkTarget(c);
+      let numbers;
+      if (command === "pilot") {
+        if (!g.delivery.include.includes(Number(number))) throw Error("explicit_case_required");
+        numbers = [Number(number)];
+      } else {
+        const context = realpathSync(process.env.AGENT_AUTOLOOP_CONTEXT || "");
+        if (!context.startsWith(realpathSync(c.contextRoot) + sep) || statSync(context).size > 1024 * 1024)
+          throw Error("invalid_context");
+        numbers = requestedCases(c, JSON.parse(readFileSync(context, "utf8")).events);
+      }
+      const api = github(c);
+      const rows = await snapshot();
+      const events = readInbox(c, g.since);
+      for (const n of numbers) {
+        const result = await develop({ c, state, api, events, rows, number: n, investigate });
+        console.log("Bug", n, result.stage, result.pr || result.reason || "");
+        if (result.stage === "draft" && command === "develop") await signal(c, ["draft", n, result.pr]);
+      }
+    } else if (command === "query") {
       const context = realpathSync(process.env.AGENT_AUTOLOOP_CONTEXT || "");
       if (!context.startsWith(realpathSync(c.contextRoot) + sep) || statSync(context).size > 1024 * 1024)
         throw Error("invalid_context");
@@ -133,6 +166,7 @@ if (command === "check") {
         }
         state.set("queue", rows);
         state.set("improvements", systemic(rows));
+        if (command === "tick" && enabled(c)) await enqueue({ c, state, rows, events: readInbox(c, g.since) });
         const cards = finalNotices(c, rows, known);
         if (command === "baseline") for (const card of cards) state.set(card.key, true);
         await submit("已核对 " + rows.length + " 张 Bug。", command === "baseline" ? [] : cards.slice(0, 10));
@@ -150,6 +184,24 @@ if (command === "check") {
       if (g.changeRule) await signal(c, [command, p.number, release, at]);
     } else throw Error("invalid_command");
   } catch (e) {
+    if (process.env.PETWINS_EVIDENCE_DIR && ["develop", "pilot"].includes(command)) {
+      const { writeFileSync } = await import("node:fs");
+      const detail = String(e.stderr || e.stdout || "");
+      const tags =
+        detail.match(
+          /ENOTCACHED|authentication required|unsupported model|not supported|not logged in|No such file|Permission denied|failed to connect|error: unexpected argument|rate limit|401 Unauthorized|npm error code [A-Z0-9]+/gi,
+        ) || [];
+      writeFileSync(
+        join(process.env.PETWINS_EVIDENCE_DIR, "repair-error.json"),
+        JSON.stringify({
+          stage: e.stage,
+          reason: /^[a-z0-9_]+$/.test(e.message) ? e.message : e.code || e.name,
+          status: e.status,
+          signal: e.signal,
+          tags: tags.slice(-4),
+        }),
+      );
+    }
     console.error("Bug 任务未完成", e.errors?.map((x) => x.code || x.name) || e.code || e.name);
     process.exitCode = 1;
   } finally {
