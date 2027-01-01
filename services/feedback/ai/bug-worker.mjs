@@ -159,7 +159,18 @@ if (command === "check") {
       }
       return rows;
     }
-    if (command === "develop" || command === "pilot") {
+    if (command === "recheck") {
+      if (
+        !enabled(c) ||
+        !g.delivery.include.includes(Number(number)) ||
+        state.get("delivery:" + number)?.plan !== version
+      )
+        throw Error("explicit_case_required");
+      await checkTarget(c);
+      contexts.get(c.repo).plans.recheck(version, Number(number));
+      await globalThis.autoloopPersist?.();
+      console.log("Bug", number, "recheck requested");
+    } else if (command === "develop" || command === "pilot") {
       if (!enabled(c) || !process.env.PETWINS_SCRATCH_DIR) throw Error("isolated_delivery_required");
       await checkTarget(c);
       let groups;

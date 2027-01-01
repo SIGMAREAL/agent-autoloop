@@ -20,6 +20,21 @@ export function planView(p, { url, edit = false } = {}) {
   if (p.result === "stale" || p.result === "failed") line("failed", "修复未提交，需人工复核。");
   line("summary", a.symptom);
   line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
+  if (a.runtime) {
+    const { host, unit, browser, video, failed, model } = a.runtime;
+    const node = host === "mini" ? "Mac mini" : host === "book" ? "MacBook" : "本机";
+    const details = Number.isInteger(browser)
+      ? " · 单测 " +
+        unit +
+        " 组 · 浏览器 " +
+        browser +
+        " 次 · 录像 " +
+        video +
+        " 段" +
+        (failed ? " · 失败尝试 " + failed + " 次" : "")
+      : "";
+    line("environment", "排查环境 · " + node + (model ? " · " + model : "") + details, "caption");
+  }
   line("reason", (a.ready && !a.gap ? "原因" : "初步判断") + " · " + (a.root || "尚未定位"));
   line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
   if (a.gap || a.emergency) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);

@@ -4,6 +4,7 @@ import { parse } from "@babel/parser";
 import { tools } from "../platforms/core/rbac.mjs";
 const base = new URL("../services/feedback/ai/", import.meta.url);
 const names = new Set();
+const probes = new Set(["unit", "browser"]);
 for (const file of readdirSync(base).filter((f) => f.endsWith(".mjs"))) {
   const source = readFileSync(new URL(file, base), "utf8");
   const visit = (n) => {
@@ -17,7 +18,10 @@ for (const file of readdirSync(base).filter((f) => f.endsWith(".mjs"))) {
         names.add(name);
       }
       const method = callee.property?.name || callee.property?.value;
-      if (
+      if (file === "bug-probe.mjs" && method === "registerTool") {
+        if (!probes.delete(n.arguments[0]?.value) || n.arguments[2]?.body?.callee?.name !== "runProbe")
+          throw Error("Unregistered or unguarded reproduction tool");
+      } else if (
         ["registerTool", "tool"].includes(method) &&
         (file !== "mcp.mjs" || method !== "registerTool" || n.arguments[0].name !== "name")
       )
@@ -27,6 +31,7 @@ for (const file of readdirSync(base).filter((f) => f.endsWith(".mjs"))) {
   };
   visit(parse(source, { sourceType: "module" }).program);
 }
+if (probes.size) throw Error("Missing reproduction tools");
 for (const [file, guard] of Object.entries({
   "services/feedback/ai/mcp.mjs": "requestScope(",
   "services/feedback/ai/intake.mjs": "check(config,",
@@ -34,6 +39,8 @@ for (const [file, guard] of Object.entries({
   "services/maozai-ops/access.mjs": "requireRight(",
   "plugins/github-pr-notify/main.ts": "jobFile(",
   "plugins/ithaca-results/main.ts": "jobFile(",
+  "services/feedback/ai/bug-probe.mjs": "jobRight(config.authority,",
+  "services/feedback/ai/bug-node.mjs": "jobFile(runner.config,",
   "services/feedback/ai/bug-worker.mjs": "jobFile(",
   "services/notifications/relay.mjs": "jobRight(",
   "services/notifications/creation/main.mjs": "jobFile(",
