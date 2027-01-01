@@ -22,6 +22,7 @@ export type Config = {
   chatId: string;
 };
 type PR = {
+  identity?: string;
   repo: string;
   number: number;
   title: string;
@@ -42,7 +43,10 @@ const text = (value: unknown, limit: number) => {
   return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
 };
 const link = (pr: PR) => `https://github.com/${pr.repo}/pull/${pr.number}`;
-const key = (pr: PR) => createHash("sha256").update(`${pr.repo.toLowerCase()}#${pr.number}`).digest("hex");
+const key = (pr: PR) =>
+  createHash("sha256")
+    .update(`${pr.identity ?? pr.repo.toLowerCase()}#${pr.number}`)
+    .digest("hex");
 
 export function readConfig(file: string): Config {
   const c = JSON.parse(readFileSync(file, "utf8"));
@@ -151,6 +155,9 @@ function validatePR(c: Config, data: any): PR {
     throw new Error("PR 资料不属于授权仓库，或格式不正确");
   }
   return {
+    ...(typeof data.identity === "string" && (/^id:\d+$/.test(data.identity) || REPO.test(data.identity))
+      ? { identity: data.identity }
+      : {}),
     repo: data.repo.toLowerCase(),
     number: data.number,
     title: text(data.title, 300),
@@ -227,8 +234,17 @@ export async function poll(
       const name = repo.toLowerCase();
       const info = snapshot?.known.get(name);
       let cursor: number | undefined = state.repos[name];
+      const stableId = info?.id ?? ids[name];
       if (info) {
+        state.filters ??= {};
+        const branchChanged = c.privateBranches?.[name] && state.filters[info.id] !== name;
+        if (branchChanged) state.filters[info.id] = name;
         if (ids[name] !== info.id) {
+          // Adopt the event keys of already-monitored repositories on first migration.
+          if (ids[name] === undefined && prior[name] !== undefined && !byId.has(info.id)) {
+            state.legacy ??= {};
+            state.legacy[info.id] = name;
+          }
           cursor = byId.get(info.id) ?? (ids[name] === undefined ? cursor : undefined);
           cursor ??= info.fresh ? 0 : info.latest;
           if (!info.fresh && byId.get(info.id) === undefined && prior[name] === undefined) result.baselined++;
@@ -242,7 +258,7 @@ export async function poll(
           state.ids[name] = info.id;
           state.repos[name] = cursor;
           save();
-        }
+        } else if (branchChanged) save();
         if (cursor !== undefined && info.latest <= cursor) continue;
       }
       const excluded = new Set<number>();
@@ -252,14 +268,20 @@ export async function poll(
         if (!Array.isArray(data)) throw new Error("GitHub 未返回 PR 清单");
         if (
           c.catalog &&
-          data.some((p: any) => p.base?.repo?.full_name?.toLowerCase() !== name || (info && p.base.repo.id !== info.id))
+          data.some(
+            (p: any) =>
+              p.base?.repo?.full_name?.toLowerCase() !== name ||
+              (stableId !== undefined && p.base.repo.id !== stableId),
+          )
         )
           throw Error("仓库身份已变更，请刷新清单");
-        const prefix = c.privateBranches?.[name];
+        const policyName = stableId === undefined ? name : (state.filters?.[stableId] ?? name);
+        const prefix = c.privateBranches?.[name] ?? c.privateBranches?.[policyName];
         if (prefix) for (const p of data as any[]) if (p.head?.ref?.startsWith(prefix)) excluded.add(p.number);
         const items = data.map((p: any) =>
           validatePR(c, {
             repo,
+            identity: stableId === undefined ? undefined : (state.legacy?.[stableId] ?? "id:" + stableId),
             number: p.number,
             title: p.title,
             author: p.user?.login,

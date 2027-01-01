@@ -661,3 +661,62 @@ test("organization discovery follows pagination, preserves fixed choices and cat
   assert.ok((await poll(readConfig(path), io)).errors.length);
   assert.equal(readFileSync(file, "utf8"), list);
 });
+
+test("a renamed project retains its branch exclusions and a replacement project has distinct delivery keys", async () => {
+  const { poll, readConfig, notices } = await load("core");
+  const dir = mkdtempSync(join(scratch, "rename-")),
+    file = join(dir, "list.json"),
+    path = join(dir, "config.json");
+  const c = {
+    ...config("same-name"),
+    repositories: ["acme/app"],
+    privateBranches: { "acme/app": "private/" },
+    catalog: { organization: "acme", id: 42, since: "2026-11-19T00:00:00Z", file },
+  };
+  writeFileSync(file, JSON.stringify(["acme/app"]), { mode: 0o600 });
+  writeFileSync(path, JSON.stringify(c), { mode: 0o600 });
+  let name = "acme/app",
+    id = 12,
+    n = 1;
+  const events: any[] = [];
+  const io = {
+    graphql: async () => ({
+      organization: {
+        login: "acme",
+        databaseId: 42,
+        repositories: {
+          totalCount: 1,
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              databaseId: id,
+              nameWithOwner: name,
+              createdAt: "2026-11-21T00:00:00Z",
+              pullRequests: { nodes: [{ number: n }] },
+            },
+          ],
+        },
+      },
+    }),
+    list: async () => [
+      { ...pr(n), base: { repo: { id, full_name: name } }, head: { ref: n === 2 ? "private/fix" : "public" } },
+    ],
+    emit: async (e: any) => {
+      events.push({ ...e, source: c.sourceName });
+      return accepted();
+    },
+  };
+  const tick = async () => assert.equal((await poll(readConfig(path), io)).errors.length, 0);
+  await tick();
+  name = "acme/next";
+  n = 2;
+  await tick();
+  assert.equal(events.length, 1);
+  name = "acme/app";
+  id = 40;
+  n = 1;
+  await tick();
+  assert.equal(events.length, 2);
+  assert.notEqual(events[0].id, events[1].id);
+  assert.equal(notices(readConfig(path), { events }).length, 2);
+});
