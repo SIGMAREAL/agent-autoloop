@@ -3,7 +3,7 @@ import { catalog, repoConfig, repoState, splitRequests, verifyRepository } from 
 import { progressNotices } from "./bug-progress.mjs";
 import { deliveryStage, develop, enabled, enqueue, requestedCases } from "./bug-delivery.mjs";
 import { investigate } from "./bug-repair.mjs";
-import { signal, trackingRules, validMode } from "./bug-events.mjs";
+import { queueProgress, signal, trackingRules, validMode } from "./bug-events.mjs";
 import { jobFile } from "../../../platforms/core/rbac.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { bindConfig } from "../../../platforms/core/policy.mjs";
@@ -192,10 +192,7 @@ if (command === "check") {
         const ctx = contexts.get(repo);
         const rows = await snapshot(repo);
         for (const n of numbers) {
-          const onChange =
-            command === "develop"
-              ? (work) => signal(ctx.c, ["work", n, work.stage, work.attempts, work.pr, work.plan])
-              : undefined;
+          const onChange = command === "develop" ? (work) => queueProgress(planDb, repo, n, work) : undefined;
           const result = await develop({ ...ctx, rows, number: n, investigate, onChange });
           console.log("Bug", repo, n, result.stage, result.pr || result.reason || "");
         }
