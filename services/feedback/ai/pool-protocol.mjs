@@ -8,10 +8,13 @@ export const endpoint = "/v1/executors";
 export const maxFrame = 32 * 1024 * 1024;
 export const validId = (id) => typeof id === "string" && /^[a-z][a-z0-9-]{0,47}$/.test(id);
 export const validKey = (key) => typeof key === "string" && /^[a-f0-9]{64}$/.test(key);
-export function settings(file) {
+export function privateFile(file) {
   const s = lstatSync(file);
   if (!s.isFile() || s.uid !== process.getuid() || s.mode & 0o077) throw Error("private_settings_required");
-  return JSON.parse(readFileSync(file, "utf8"));
+  return readFileSync(file, "utf8");
+}
+export function settings(file) {
+  return JSON.parse(privateFile(file));
 }
 export function privateSocket(path) {
   const s = lstatSync(dirname(path));

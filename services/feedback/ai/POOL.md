@@ -49,7 +49,9 @@ node services/feedback/ai/pool-server.mjs /srv/private/pool.json
 node services/feedback/ai/pool-server.mjs /srv/private/pool.json status
 ```
 
-第二条命令在另一个终端执行。它从本机私有 socket 显示空闲、运行中、暂停接单、离线的节点以及等候数。日志按 run、节点和本次分配编号关联，不记录任务内容。服务只监听 127.0.0.1。反向代理只允许精确路径 `/v1/executors`，提供 TLS，转发 WebSocket Upgrade、Authorization 和 X-Node-Id，空闲超时至少 60 秒。不要暴露调度端的 Unix socket 或中台管理接口。
+第二条命令在另一个终端执行。它从本机私有 socket 显示空闲、运行中、暂停接单、离线的节点以及等候数。日志按 run、节点和本次分配编号关联，不记录任务内容。默认只监听 127.0.0.1。反向代理只允许精确路径 `/v1/executors`，提供 TLS，转发 WebSocket Upgrade、Authorization 和 X-Node-Id，空闲超时至少 60 秒。不要暴露调度端的 Unix socket 或中台管理接口。
+
+也可直接在调度机的 Tailscale 地址提供 TLS。此时无需反向代理。在调度端 pool.json 增加 `"tls":{"address":"100.64.0.10","certFile":"/srv/private/pool.crt","keyFile":"/srv/private/pool.key"}`，用本机实际的 Tailscale IPv4 地址和包含该 IP 的证书。监听地址仅允许 100.64.0.0/10 内的单个地址。节点使用 `wss://100.64.0.10:3381/v1/executors`，私有证书需在节点设置 `caFile` 指向受信任的证书文件。只分发公开证书，私钥始终留在中心。文件权限均为 0600。证书轮换时需同步更新节点信任文件。
 
 每台 Mac 的 `node.json` 示例，另一台改为 book 和它自己的密钥。首次验证负载分流前可以省略 maxLoadPerCore。
 

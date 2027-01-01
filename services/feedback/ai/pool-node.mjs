@@ -5,8 +5,18 @@ import { loadavg, availableParallelism } from "node:os";
 import { accessSync, constants } from "node:fs";
 import { isAbsolute } from "node:path";
 import WebSocket from "ws";
-import { checkTurn, endpoint, lines, maxFrame, send, settings, validId, validKey } from "./pool-protocol.mjs";
-export function joinPool({ url, id, token, peerFile, maxLoadPerCore }) {
+import {
+  checkTurn,
+  endpoint,
+  lines,
+  maxFrame,
+  privateFile,
+  send,
+  settings,
+  validId,
+  validKey,
+} from "./pool-protocol.mjs";
+export function joinPool({ url, id, token, peerFile, caFile, maxLoadPerCore }) {
   const u = new URL(url);
   if (
     !validId(id) ||
@@ -21,6 +31,7 @@ export function joinPool({ url, id, token, peerFile, maxLoadPerCore }) {
     (maxLoadPerCore !== undefined && (!Number.isFinite(maxLoadPerCore) || maxLoadPerCore <= 0))
   )
     throw Error("invalid_node");
+  const ca = caFile === undefined ? undefined : privateFile(caFile);
   const config = settings(peerFile);
   if (!isAbsolute(config.cwd) || !isAbsolute(config.codexProgram)) throw Error("invalid_peer");
   accessSync(config.codexProgram, constants.X_OK);
@@ -33,6 +44,8 @@ export function joinPool({ url, id, token, peerFile, maxLoadPerCore }) {
   function open() {
     if (stopped) return;
     const ws = (current = new WebSocket(url, {
+      ca,
+      rejectUnauthorized: true,
       headers: { authorization: "Bearer " + token, "x-node-id": id },
       maxPayload: maxFrame,
       perMessageDeflate: false,

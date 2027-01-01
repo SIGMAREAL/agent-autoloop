@@ -209,3 +209,14 @@ test("an overloaded node stays connected but new turns go to its sibling", optio
   assert.equal(await r.closed, 0);
   assert.match(r.text, /pool.book.book-thread/);
 });
+
+test("direct TLS never listens on a wildcard or LAN address", options, async (t) => {
+  const { params, pool } = await fixture(t);
+  for (const address of ["0.0.0.0", "192.168.1.1", "100.128.1.1", "100.63.0.1", "example.org"]) {
+    await assert.rejects(
+      startPool({ ...params, socket: params.socket + "other", tls: { address } }),
+      /invalid_pool_tls/,
+    );
+  }
+  assert.deepEqual(pool.status().offline, ["mini", "book"]);
+});

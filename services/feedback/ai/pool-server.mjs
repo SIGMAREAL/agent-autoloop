@@ -1,6 +1,7 @@
 // The hub owns durable jobs. This service only leases a live executor for the current attempt.
 import { createServer } from "node:http";
-import { createServer as localServer } from "node:net";
+import { createServer as secureServer } from "node:https";
+import { isIPv4, createServer as localServer } from "node:net";
 import { lstatSync, unlinkSync } from "node:fs";
 import { once } from "node:events";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -10,6 +11,7 @@ import {
   endpoint,
   lines,
   maxFrame,
+  privateFile,
   privateSocket,
   send,
   settings,
@@ -38,7 +40,7 @@ async function recoverSocket(socket) {
   }
   throw Error("pool_socket_busy");
 }
-export async function startPool({ port, socket, nodes, waitMs = 30000 }, audit = () => {}) {
+export async function startPool({ port, socket, nodes, tls, waitMs = 30000 }, audit = () => {}) {
   privateSocket(socket);
   if (
     !Number.isInteger(port) ||
@@ -54,6 +56,11 @@ export async function startPool({ port, socket, nodes, waitMs = 30000 }, audit =
     new Set(nodes.map((n) => n.token)).size !== nodes.length
   )
     throw Error("invalid_pool");
+  const address = tls === undefined ? "127.0.0.1" : tls?.address;
+  const network = Number(address?.split?.(".")[1]);
+  if (tls !== undefined && (!isIPv4(address) || !address.startsWith("100.") || network < 64 || network > 127))
+    throw Error("invalid_pool_tls");
+  const credentials = tls && { cert: privateFile(tls.certFile), key: privateFile(tls.keyFile) };
   await recoverSocket(socket);
   const peers = new Map(),
     queue = new Set(),
@@ -137,7 +144,8 @@ export async function startPool({ port, socket, nodes, waitMs = 30000 }, audit =
     );
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxFrame, perMessageDeflate: false });
-  const server = createServer((_, res) => res.writeHead(404).end());
+  const deny = (_, res) => res.writeHead(404).end();
+  const server = credentials ? secureServer(credentials, deny) : createServer(deny);
   server.on("upgrade", (req, tcp, head) => {
     const id = req.headers["x-node-id"];
     const node = nodes.find((n) => n.id === id);
@@ -198,7 +206,7 @@ export async function startPool({ port, socket, nodes, waitMs = 30000 }, audit =
       });
     });
   });
-  server.listen(port, "127.0.0.1");
+  server.listen(port, address);
   await once(server, "listening");
   try {
     local.listen(socket);
