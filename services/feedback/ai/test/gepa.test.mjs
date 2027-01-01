@@ -165,3 +165,20 @@ test("newly admitted failures become de-identified replay inputs with measured c
   assert.ok(!c.refs.includes(a.refs[0]));
   db.close();
 });
+test("offline evaluator inherits the approved local relay without passing other environment or proxy credentials", async () => {
+  const { reviewEnv } = await import("../review-model.mjs");
+  const secure = { HOME: "/home", PATH: "/bin", LANG: "en_US.UTF-8" };
+  const relay = { HTTPS_PROXY: "http://127.0.0.1:7897", HTTP_PROXY: "http://127.0.0.1:7897" };
+  assert.deepEqual(reviewEnv({ ...secure, ...relay, ADMIN_KEY: "private", NODE_OPTIONS: "--import=x" }), {
+    ...secure,
+    ...relay,
+  });
+  for (const HTTPS_PROXY of [
+    "http://user@127.0.0.1:8000",
+    "https://external.example:8080",
+    "http://127.0.0.1:65536",
+    "http://127.0.0.1:9000/other",
+  ]) {
+    assert.deepEqual(reviewEnv({ ...secure, HTTPS_PROXY }), secure);
+  }
+});
