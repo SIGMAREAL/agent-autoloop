@@ -25,3 +25,9 @@ test("a lost acknowledgement after a write blocks retries even on a quota error"
   assert.ok(seen.uncertain);
   assert.equal(seen.limitedUntil, undefined);
 });
+test("a crashed bridge with a write in flight remains uncertain even if it cannot publish its exit code", () => {
+  const pending = '{"type":"bridge.guard"}\n';
+  assert.equal(agent.read(pending, 1, "").uncertain, true);
+  assert.equal(agent.read(pending, null, "").uncertain, true);
+  assert.equal(agent.read(pending + '{"type":"bridge.verified"}\n', 0, "").uncertain, undefined);
+});

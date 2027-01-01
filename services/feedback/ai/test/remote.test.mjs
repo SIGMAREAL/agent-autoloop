@@ -251,3 +251,68 @@ test("ChatGPT discovery preserves every tool without nonportable patterns or sch
   assert.ok(inputSchema.properties.name.pattern);
   assert.throws(() => catalog([{ inputSchema: { $ref: "https://invalid.example" } }]), /external_reference/);
 });
+
+test("cloud origin is fixed, authenticated and never follows redirects or falls back on a failed write", async (t) => {
+  const env = { ORIGIN: "https://edge.example", MCP_ORIGIN: "https://origin.example", ORIGIN_SECRET: "c".repeat(64) };
+  const request = () =>
+    new Request(env.ORIGIN + "/mcp", {
+      method: "POST",
+      body: "{}",
+      headers: { "content-length": "2", "x-origin-key": "fake", authorization: "Bearer test" },
+    });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, init });
+    return new Response("{}", { status: 201, headers: { "x-origin-key": "leak" } });
+  });
+  const response = await edge.fetch(request(), env);
+  assert.equal(response.status, 201);
+  assert.equal(response.headers.has("x-origin-key"), false);
+  assert.equal(calls.length, 1);
+  assert.equal(String(calls[0].url), env.MCP_ORIGIN + "/mcp");
+  assert.equal(calls[0].init.redirect, "manual");
+  const headers = new Headers(calls[0].init.headers);
+  assert.equal(headers.get("x-origin-key"), env.ORIGIN_SECRET);
+  assert.equal(headers.get("authorization"), "Bearer test");
+  assert.equal((await edge.fetch(request(), { ...env, MCP_ORIGIN: "http://example.com" })).status, 503);
+  assert.equal((await edge.fetch(request(), { ...env, ORIGIN_SECRET: "" })).status, 503);
+  assert.equal(calls.length, 1);
+  const dir = mkdtempSync(join(tmpdir(), "origin-test-"));
+  const { app, db } = gateway({
+    origin: env.ORIGIN,
+    originSecret: env.ORIGIN_SECRET,
+    db: join(dir, "db"),
+    subject: "a".repeat(64) + ":" + "b".repeat(64),
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  t.mock.restoreAll();
+  const url = "http://127.0.0.1:" + server.address().port + "/health";
+  assert.equal((await fetch(url)).status, 403);
+  assert.equal((await fetch(url, { headers: { "x-origin-key": env.ORIGIN_SECRET } })).status, 200);
+});
+
+test("origin failure never sends a second copy through the old connector", async (t) => {
+  const env = {
+    ORIGIN: "https://edge.example",
+    MCP_ORIGIN: "https://origin.example",
+    ORIGIN_SECRET: "c".repeat(64),
+    CONNECTOR: "test",
+    BRIDGE: {
+      get() {
+        assert.fail("connector reused");
+      },
+    },
+  };
+  const mock = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("offline");
+  });
+  const req = new Request(env.ORIGIN + "/mcp", { method: "POST", body: "{}", headers: { "content-length": "2" } });
+  assert.equal((await edge.fetch(req, env)).status, 503);
+  assert.equal(mock.mock.callCount(), 1);
+});

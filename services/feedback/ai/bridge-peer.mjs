@@ -12,7 +12,7 @@ if (process.argv[2] === "mcp") {
   process.stdin.pipe(socket).pipe(process.stdout);
   socket.on("close", () => process.exit());
 } else {
-  const file = new URL("./peer.private", import.meta.url);
+  const file = process.argv[2] === "node" ? process.argv[3] : new URL("./peer.private", import.meta.url);
   const stat = lstatSync(file);
   if (!stat.isFile() || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error("private_peer_required");
   const config = JSON.parse(readFileSync(file, "utf8"));
@@ -29,8 +29,10 @@ if (process.argv[2] === "mcp") {
   server.listen(socketPath);
   await once(server, "listening");
   const stop = () => {
-    if (child) child.kill();
-    else process.exit(1);
+    if (child) {
+      child.kill();
+      setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+    } else process.exit(1);
   };
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
   for (const signal of ["SIGHUP", "SIGTERM", "SIGINT"]) process.on(signal, stop);

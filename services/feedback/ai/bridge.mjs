@@ -1,4 +1,4 @@
-// One SSH stdio stream per turn. The only MCP server is a child on the worker that owns the inbox.
+// One private pool or SSH stdio stream per turn. The only MCP server is a child on the worker that owns the inbox.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -68,10 +68,18 @@ export function safeToRepeat(line) {
 }
 export function launch(peer, args, configPath, ssh = "/usr/bin/ssh") {
   const stdout = new PassThrough();
-  const child = spawn(ssh, command(peer), { stdio: ["pipe", "pipe", "inherit"] });
+  const child = peer.socket
+    ? spawn(process.execPath, [fileURLToPath(new URL("./pool-link.mjs", import.meta.url)), peer.socket], {
+        stdio: ["pipe", "pipe", "inherit"],
+      })
+    : spawn(ssh, command(peer), { stdio: ["pipe", "pipe", "inherit"] });
   child.stdin.on("error", () => {});
   child.stdin.write(
-    JSON.stringify({ args: remoteArgs(args), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) + "\n",
+    JSON.stringify({
+      ...(peer.socket && { run: Number(process.env.AGENT_AUTOLOOP_RUN) }),
+      args: remoteArgs(args),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }) + "\n",
   );
   let mcp,
     risky = false,
@@ -84,6 +92,7 @@ export function launch(peer, args, configPath, ssh = "/usr/bin/ssh") {
       const frame = JSON.parse(line);
       if (typeof frame.output === "string") {
         const event = JSON.parse(frame.output);
+        if (event.type?.startsWith("bridge.")) throw Error("reserved_frame");
         if (event.type === "turn.completed") completed = true;
         if (event.type === "turn.failed") completed = false;
         stdout.write(frame.output + "\n");
@@ -101,6 +110,7 @@ export function launch(peer, args, configPath, ssh = "/usr/bin/ssh") {
             if (!completed) child.kill();
           });
         }
+        if (completed) throw Error("late_request");
         if (!safeToRepeat(frame.request)) risky = true;
         mcp.stdin.write(frame.request + "\n");
       }
@@ -120,5 +130,12 @@ export function launch(peer, args, configPath, ssh = "/usr/bin/ssh") {
       mcp?.stdin.end();
       mcp?.kill();
     });
-  return { child, closed, stdout };
+  return {
+    child,
+    closed,
+    stdout,
+    get pending() {
+      return risky;
+    },
+  };
 }

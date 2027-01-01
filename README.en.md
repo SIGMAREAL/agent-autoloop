@@ -12,6 +12,8 @@ For Feishu and Slack business replies, see [Feishu](plugins/feishu-replies/) · 
 
 ![Architecture](docs/architecture.en.svg)
 
+The feedback service supports [central scheduling and outbound Codex executors](services/feedback/ai/POOL.md). Business tools run on the service host.
+
 ## What problem does it solve?
 
 Most of us use command-line agents like Claude Code or Codex by babysitting a terminal: you type a prompt, watch it run, and answer its questions. Close the window or walk away, and the work stops.
