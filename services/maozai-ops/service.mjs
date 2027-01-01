@@ -1,3 +1,5 @@
+import { decision } from "../feedback/ai/work-orders.mjs";
+import { libraryPage } from "../feedback/ai/workspace.mjs";
 import { permissions, source } from "../../platforms/core/policy.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -78,7 +80,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     inFlight++;
     try {
       const actor = await authorize(user, plan, policy, member);
-      if (plan.source === "control") {
+      if (plan.source === "control" || plan.source === "order") {
         if (
           !c.controlFiles ||
           !c.ai?.access ||
@@ -100,6 +102,11 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         const cfg = read(file),
           r = controlActor(cfg, subject);
         try {
+          if (plan.source === "order") {
+            if (op === "answer" && (!edits || Object.keys(edits).length !== 1 || typeof edits.choice !== "string"))
+              deny(400);
+            return { status: 200, data: decision(cfg, r, id, op === "answer" ? edits.choice : undefined) };
+          }
           const item = await controlRequest(cfg, r, id, op === "answer" ? edits : null, {
             patch: await patcher(cfg, file, r),
           });
@@ -112,6 +119,10 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         }
       }
       if (confirmation) return openConfirmation(c.bugs, plan, actor, op, edits);
+      if (plan.source === "library") {
+        if (op !== "view" || (edits && Object.keys(edits).length) || c.ai?.viewStore !== store) deny(400);
+        return { status: 200, data: libraryPage(c.ai, plan) };
+      }
       if (document) {
         if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);
         return { status: 200, data: { title: plan.title, surface: plan.surface, document: true } };

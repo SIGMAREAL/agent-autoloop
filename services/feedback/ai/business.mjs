@@ -154,8 +154,19 @@ export function businessTools(register, z, c, inbox, scope, controls) {
   const run = async (name, request) => {
     const events = scope(name);
     if (events.length !== 1) throw Error("single_delivery_required");
-    if (request.action === invite && controls && c.viewStore && !events[0].message.text.trim().startsWith("确认操作 "))
-      return reply(await controls(c, inbox, events[0], "invite", request.body));
+    if (
+      request.action === invite &&
+      controls &&
+      c.viewStore &&
+      !events[0].message.text.trim().startsWith("确认操作 ")
+    ) {
+      const message = events[0].message.text;
+      const explicit = message
+        .replace(/@_user_\d+/g, "")
+        .match(/\d+/g)
+        ?.some((v) => Number(v) === request.body.count);
+      return reply(await controls(c, inbox, events[0], "invite", explicit ? request.body : { rehearsal: true }));
+    }
     const service = load(c.businessFile);
     const result = await execute(inbox.db, service, events[0], request);
     if (request.action !== invite || result.confirm) return reply(result);
@@ -166,18 +177,18 @@ export function businessTools(register, z, c, inbox, scope, controls) {
   if (controls && c.viewStore)
     register(
       "invitation_workspace",
-      "Open the private invitation manager to fill a new form. Return uiCards verbatim.",
-      {},
-      async () => {
+      "Use rehearsal for any demo or trial. Use manage only to open the real private manager. Return uiCards verbatim.",
+      { mode: z.enum(["rehearsal", "manage"]).default("rehearsal") },
+      async ({ mode }) => {
         const events = scope("invitation_workspace");
         if (events.length !== 1) throw Error("single_delivery_required");
-        return reply(await controls(c, inbox, events[0], "invite", {}));
+        return reply(await controls(c, inbox, events[0], "invite", mode === "manage" ? {} : { rehearsal: true }));
       },
       false,
     );
   register(
     "create_invitations",
-    "Only for the current sender's explicit invitation creation request. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
+    "Only for the current sender's explicit real invitation creation request with an exact count. Never invent a count. For a demo call invitation_workspace in rehearsal mode. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
     invitationFields(z),
     (body) => run("create_invitations", { action: invite, body }),
     false,

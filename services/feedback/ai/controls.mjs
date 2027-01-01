@@ -98,7 +98,7 @@ function codeRows(rows) {
 async function screen(item, c, r, db, deps) {
   const { id, kind, status, rev, body, expires, preview, focus, notice } = item;
   const current = status === "pending" && Date.now() > expires ? "expired" : status;
-  const result = { id, kind, status: current, rev, body, expires, preview, notice, focus };
+  const result = { id, kind, rehearsal: item.rehearsal, status: current, rev, body, expires, preview, notice, focus };
   if (kind === "access") {
     result.matrix = await manager(c, r, db, deps)({});
     result.matrix.log = db
@@ -106,7 +106,7 @@ async function screen(item, c, r, db, deps) {
       .all(hash(r.realm + r.actor))
       .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
   }
-  if (kind === "invite")
+  if (kind === "invite" && !item.rehearsal)
     result.history = db
       .prepare(
         `SELECT id,json_extract(data,'$.body.batchLabel') AS label,json_extract(data,'$.body.count') AS count,json_extract(data,'$.createdAt') AS at FROM controls WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.status')='complete' ORDER BY at DESC LIMIT 100`,
@@ -137,7 +137,8 @@ export async function openControl(c, event, kind, args, deps = {}) {
     const admin = manager(c, r, db, deps);
     if (!db.prepare("SELECT 1 FROM controls WHERE id=?").get(id)) {
       const data = { kind, status: "idle", owner: hash(r.realm + r.actor) };
-      if ((kind === "invite" && args.count) || (kind === "access" && (args.role || args.permission)))
+      if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
+      else if ((kind === "invite" && args.count) || (kind === "access" && (args.role || args.permission)))
         Object.assign(data, await preview(kind, args, admin));
       else if (kind === "access" && args.target) data.focus = (await admin(args)).target.id;
       db.prepare("INSERT OR IGNORE INTO controls(id,rev,data) VALUES(?,?,?)").run(id, nonce(), JSON.stringify(data));
@@ -163,9 +164,16 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
       if (op === "preview") {
         const next = await preview(item.kind, body, admin);
         check(c, r, item.kind);
-        item = update(db, item, { ...next, notice: null });
+        item = update(
+          db,
+          item,
+          item.rehearsal
+            ? { status: "sample", body: next.body, notice: "下面是样例，不能用于注册。" }
+            : { ...next, notice: null },
+        );
       } else {
-        if (body !== undefined || item.status !== "pending" || Date.now() > item.expires) throw Error("stale_control");
+        if (item.rehearsal || body !== undefined || item.status !== "pending" || Date.now() > item.expires)
+          throw Error("stale_control");
         if (op === "cancel")
           item = update(db, item, { status: "cancelled", confirm: null, preview: null, notice: "已取消，未执行变更" });
         else {
@@ -237,6 +245,14 @@ export function controlPage(item) {
 }
 export function controlCard(item) {
   const { kind, status, body = {}, matrix, preview, batch, id, rev } = item;
+  if (item.rehearsal) {
+    const card = cardLayout("reply", "试填邀请码");
+    card.children.push(
+      card.text("intro", "填个数量和前缀，就能看到示例。示例不能用于注册。"),
+      card.link("open_report", "试一试", origin + "/v/" + id, true),
+    );
+    return card.view();
+  }
   const pending = status === "pending",
     invite = kind === "invite";
   const title = invite

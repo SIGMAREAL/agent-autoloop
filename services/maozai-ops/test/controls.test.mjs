@@ -168,3 +168,46 @@ test("shutdown drains accepted actions without delaying the platform acknowledge
   await draining;
   assert.equal(closed, true);
 });
+test("a rehearsal never issues a batch, even when a client forges confirmation", async (t) => {
+  const { open, run, count } = setup(t);
+  const item = await open("invite", { rehearsal: true });
+  assert.equal(item.rehearsal, true);
+  const next = await run(item.id, { op: "preview", rev: item.rev, body: { count: 7, maxUses: 2 } });
+  assert.equal(next.status, "sample");
+  await assert.rejects(run(item.id, { op: "confirm", rev: next.rev }));
+  assert.equal(count(), 0);
+});
+test("revoking a group permission invalidates the existing live table and export session", async (t) => {
+  const { library } = await import("../../feedback/ai/workspace.mjs");
+  const { c, p, save, dir } = setup(t),
+    chat = "oc_example",
+    group = { name: "物流", chat };
+  p.routes.group = {
+    platform: "feishu",
+    realm: org,
+    conversation: hash(chat),
+    allow: ["pages", "history", "knowledge"],
+  };
+  save();
+  c.library = { groups: [group] };
+  const { url } = library(
+    c,
+    group,
+    { name: "库存", columns: ["物品", "数量"], rows: [{ values: ["椅子", "三件"], quote: "椅子三件" }] },
+    { text: "椅子三件", id: hash("source"), at: 30, sender: actor },
+  );
+  const id = url.split("/").pop();
+  let member = true;
+  const run = service({ tenant: "corp", appId: "cli_test", chats: [chat], ai: c }, dir, {
+    login: { poll: async () => ({ open_id: "ou_test", tenant_key: "corp" }) },
+    member: async () => member,
+  });
+  const { session } = await run({ op: "poll", id });
+  assert.match(JSON.stringify((await run({ op: "view", id, session })).data), /椅子/);
+  member = false;
+  await assert.rejects(run({ op: "view", id, session }));
+  member = true;
+  p.routes.group.disabled = ["knowledge"];
+  save();
+  await assert.rejects(run({ op: "view", id, session }));
+});

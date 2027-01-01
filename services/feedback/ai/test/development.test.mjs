@@ -52,3 +52,57 @@ test("edits are isolated, conflict checked and exportable without a shell", (t) 
   writeFileSync(file, JSON.stringify(p));
   assert.throws(() => run({ action: "check", draft }), /access_denied/);
 });
+
+test("approval pins the reviewed patch, survives a lost response and never confuses review with deployment", async (t) => {
+  const { proposal, decision, advance } = await import("../work-orders.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "work-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const owner = "a".repeat(64),
+    realm = "b".repeat(64),
+    file = join(dir, "access");
+  const p = {
+    owner: [realm + ":" + owner],
+    roles: {},
+    routes: { dm: { realm, platform: "feishu", direct: true, allow: ["develop", "pages"] } },
+  };
+  writeFileSync(file, JSON.stringify(p), { mode: 0o600 });
+  const actor = { actor: owner, conversation: owner, realm, platform: "feishu", route: "dm" };
+  const c = {
+    viewStore: dir,
+    stateDir: dir,
+    platform: "feishu",
+    access: { file, direct: true, realm, route: "dm" },
+    development: { repository: "sample/test", revision: "a".repeat(40) },
+  };
+  const job = {
+    draft: "a".repeat(24),
+    title: "提升可读性",
+    plan: "减少重复表达",
+    tests: "回答要有明确动作",
+    changes: [{ path: "services/feedback/ai/reply-guide.md", mode: "100644", type: "blob", content: "规则" }],
+    diff: "+规则",
+  };
+  const a = proposal(c, actor, job);
+  const b = proposal(c, actor, { ...job, plan: "新范围" });
+  assert.throws(() => decision(c, actor, a.id, "approve"));
+  assert.throws(() => decision(c, { ...actor, actor: "d".repeat(64) }, b.id, "approve"));
+  assert.equal(decision(c, actor, b.id, "approve").status, "approved");
+  assert.throws(() => decision(c, actor, b.id, "approve"));
+  let calls = 0;
+  await advance(c, async () => {
+    calls++;
+    throw Error("unavailable");
+  });
+  assert.equal(decision(c, actor, b.id).status, "blocked");
+  assert.equal(calls, 1);
+  decision(c, actor, b.id, "retry");
+  await advance(c, async () => ({ status: "review", pr: 3, head: "d".repeat(40) }));
+  assert.equal(decision(c, actor, b.id).status, "review");
+  assert.throws(() => decision(c, actor, b.id, "retry"));
+  p.routes.dm.disabled = ["develop"];
+  writeFileSync(file, JSON.stringify(p));
+  await advance(c, async () => {
+    calls++;
+  });
+  assert.equal(calls, 1);
+});

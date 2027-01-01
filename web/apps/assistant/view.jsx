@@ -62,7 +62,7 @@ export function View({ request }) {
       if (!document.hidden && screenReady()) load();
     };
     const screenReady = () =>
-      document.querySelector("main.canvas:not(.document)") && !document.querySelector(".loading");
+      document.querySelector("main.canvas:not(.document), main[data-live]") && !document.querySelector(".loading");
     const iv = setInterval(tick, 120000);
     const hide = () => {
       if (document.hidden) return;
@@ -213,6 +213,17 @@ export function View({ request }) {
         theme={theme}
         logout={logout}
         busy={busy}
+        authorizeExport={async () => {
+          try {
+            const fresh = await request("view", {});
+            if (JSON.stringify(fresh.surface) === JSON.stringify(screen.surface)) return true;
+            await load();
+            return false;
+          } catch (e) {
+            problem(e);
+            return false;
+          }
+        }}
         submit={async (edits) => {
           const n = ++seq.current;
           setBusy(true);

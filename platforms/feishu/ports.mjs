@@ -7,7 +7,7 @@ import { createCardSender } from "./sender.mjs";
 export { binding, renderReply } from "./channel.ts";
 export { Documents } from "./documents.mjs";
 export { sheetDrive } from "./sheet-drive.mjs";
-export { historyClient, lookupSender } from "./history.mjs";
+export { historyClient, lookupSender, groupEvidence } from "./history.mjs";
 export { renderA2ui as render };
 export function room(data) {
   return { owner: data.owner_id, name: data.name, external: data.external, type: data.chat_type };

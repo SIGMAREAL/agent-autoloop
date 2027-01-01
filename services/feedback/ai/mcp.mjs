@@ -1,7 +1,9 @@
+import { workspaceTools, evidencePort } from "./context-work.mjs";
+import { projection, preferences } from "./workspace.mjs";
 import { developmentTool } from "./development.mjs";
 import { controlNotice } from "./controls.mjs";
 import { managementTool } from "./manage-access.mjs";
-import { decide, policy } from "../../../platforms/core/rbac.mjs";
+import { decide, policy, hash } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
 import { businessTools } from "./business.mjs";
 import { requestScope, accountTools } from "./authorization.mjs";
@@ -144,7 +146,26 @@ register(
   "read_context",
   "Read only the current Autoloop task context supplied by the trusted worker, not arbitrary paths.",
   {},
-  readContext,
+  (args, _, events) => {
+    const context = readContext();
+    if (!config.library || !events.length) return context;
+    const same = events.every((e) => e.actor.actor === events[0].actor.actor);
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ...context,
+            replyGuide: readFileSync(new URL("./reply-guide.md", import.meta.url), "utf8"),
+            settings: same && config.access.direct ? preferences(config, events[0].actor.actor) : undefined,
+            groups: config.library.groups
+              .filter((g) => config.access.direct || config.allowedConversations.includes(hash(g.chat)))
+              .map((g) => g.name),
+          }),
+        },
+      ],
+    };
+  },
   true,
 );
 function readContext() {
@@ -582,9 +603,11 @@ if (prQueries) {
 if (config.operationsStats) {
   const invitationConfig = () => ({
     ...config.operationsStats,
-    invitationLabels: schoolLabels(inbox.db, config.operationsStats.invitationLabels),
+    invitationLabels: config.operationsStats.labelTable
+      ? projection(config, config.operationsStats.labelTable)
+      : schoolLabels(inbox.db, config.operationsStats.invitationLabels),
   });
-  if (config.operationsDetailChatId && config.operationsStats.localSchoolLabels) {
+  if (config.operationsDetailChatId && config.operationsStats.localSchoolLabels && !config.operationsStats.labelTable) {
     register(
       "bind_invitation_labels",
       "Only on explicit request to bind school names to codes in the current message. Save literal pairs to this group's private labels, never modify production. Return fresh deduplicated statistics and uiCards, no second query needed. Use get_operations_stats for already bound schools.",
@@ -764,6 +787,7 @@ managementTool(
   () => requestScope(config, inbox, readContext(), "manage_access", {}),
   controlNotice,
 );
+workspaceTools(register, config, await evidencePort(config, inbox));
 developmentTool(register, z, config);
 accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}));
 await server.connect(new StdioServerTransport());

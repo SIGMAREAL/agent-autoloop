@@ -43,6 +43,8 @@ export function command({ host, node, peer }) {
 }
 const reads = new Set([
   "read_context",
+  "find_evidence",
+  "read_table",
   "read_feedback",
   "read_request",
   "find_issues",

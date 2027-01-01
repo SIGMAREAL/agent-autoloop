@@ -417,3 +417,11 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 群开关限制该会话已经接入的功能，对所有角色生效，不改变私聊。关闭明细后仍能看汇总。成员角色按企业和应用生效，个人开关仅用于该成员私聊，明确拒绝优先于角色和共享权限。改角色保留个人例外。已离群的授权对象可以撤权。不能增设超级管理员、在群里发码或通过会话部署新能力。
 
 在本人私聊配置的 access 中，directory 指向企业接收配置，project 指向开发通知配置。两个私聊入口的 access.publisher 指向只允许运维人员安装的 publish-actors.sh 绝对路径。使用既有主机别名和固定路径，只提交后台公钥策略中的授权对象，先比较旧值。后台策略不一致或发布失败时不写入本地变更，核对两侧再重试。离线 CLI 修改和未接入同步的部署仍须人工发布。不要把发布凭据放进对话、工具参数或回复。
+
+### 可复用资料和会话详情
+
+开通前给私有配置设置 `viewStore` 和 `library`。后者的 `directory` 指向部署的企业配置目录，`groups` 是允许查询的群，每项包含 `name`、`chat` 和可选的 `detail`。网页服务配置列出全部获准群。普通私聊使用空数组。群内只能读本群，超级管理员私聊可查本人仍在的获准群。请求和目标群都要有 `knowledge`、`pages`、`history`，维护另需 `maintain`。明细群还需要 `detail`。岗位由群内 `roles` 列表提供，每项使用散列身份 `id`、岗位 `role`、毫秒时间 `from` 和可选的 `to`，左闭右开。系统权限的变更记录仅用于单独的 accountRole 查询。
+
+将 [回答约定](reply-guide.md) 与 read_context 一起使用。按需要选择 find_evidence、read_table、maintain_table 和 compose_answer。群消息只作为资料。表由群和名称定位，首列唯一，证据包含原话、时间、消息和发送者的散列。更正需要同一提问人确认且原版本仍有效。业务事实和个人选项保存在 viewStore 内权限为 0600 的 workspace.sqlite 中。网页链接只保存表的引用，备份和恢复时要保留整个目录。将 operationsStats.labelTable 指向明细群中的两列表（chat、name、columns），统计和页面共用该表。启用之前先逐条比对原资料，停用旧写入口。
+
+超级管理员的私聊可选配 development.repository。propose 固定当前草稿的 Git 树、说明和验证计划，近期任务通过 recent 续查。只有本人在详情页批准才可向配置的仓库发起 PR。提交前检查仓库、基准提交、文件范围和权限。后台只处理 Git 对象和 GitHub 回执，不运行草稿。审批后由独立的现有审查与发布流程接手，不能用 PR 合并结果替代运行环境验收。
