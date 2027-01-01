@@ -34,6 +34,16 @@ export async function evaluate(cfg, { current, previous }, existing = []) {
   if (!existing.some((i) => i.number === choice.existing)) choice.existing = 0;
   return choice;
 }
+// The headless reviewer uses the host's existing loopback egress. Never inherit application secrets or command options.
+export function reviewEnv(host) {
+  const env = { HOME: host.HOME, PATH: host.PATH, LANG: "en_US.UTF-8" };
+  for (const key of ["HTTP_PROXY", "HTTPS_PROXY"]) {
+    const value = host[key];
+    const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/?$/.exec(value ?? "")?.[1];
+    if (port && Number(port) <= 65535) env[key] = value;
+  }
+  return env;
+}
 export async function structured(cfg, task, schema, input, timeout = 150000, meter) {
   const payload = clean(input);
   const dir = mkdtempSync(join(cfg.feed, "analysis-"));
@@ -76,7 +86,7 @@ export async function structured(cfg, task, schema, input, timeout = 150000, met
     const output = await new Promise((resolve, reject) => {
       const child = spawn(cfg.codex, args, {
         cwd: dir,
-        env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: "en_US.UTF-8" },
+        env: reviewEnv(process.env),
         stdio: ["pipe", "pipe", "ignore"],
         timeout,
         killSignal: "SIGKILL",
