@@ -167,6 +167,15 @@ test("web authorization is one use, bound to one operation and dies with its OAu
   await assert.rejects(get());
   assert.equal(calls.length, 0);
 });
+test("a refreshed client can discover the separate browser approval as a model-visible write", async (t) => {
+  const { rpc } = await setup(t);
+  const { tools } = await rpc("tools/list", {});
+  const pair = tools.find((tool) => tool.name === "pair_browser");
+  assert.equal(pair.annotations.readOnlyHint, false);
+  assert.deepEqual(pair.inputSchema.required, ["code"]);
+  assert.ok(!pair._meta?.ui?.visibility || pair._meta.ui.visibility.includes("model"));
+});
+
 test("a plain Dot link pairs once, resumes after closing the page and never confirms on open", async (t) => {
   const { web, call, invite, calls, alt, db, save } = await setup(t);
   const message = await invite();
@@ -297,6 +306,30 @@ test("a text client sees the PR author, status, title and link, without internal
     assert.ok(summary.includes(s));
   assert.doesNotMatch(summary, /a2ui:/);
 });
+test("a paired browser can re-preview an expired rehearsal and read the next link without issuing codes", async (t) => {
+  const { call, web, calls, dir } = await setup(t);
+  const draft = { count: 1, maxUses: 50, note: "示例备注" };
+  const preview = async (body) =>
+    (await call("invitation_workspace", { mode: "rehearsal", draft: body }))._meta.operation;
+  const { id, rev } = await preview(draft);
+  const db = new DatabaseSync(join(dir, "controls.sqlite"));
+  db.prepare("update controls set data=json_set(data,'$.expires',0) where id=?").run(id);
+  db.close();
+  const { pair, data } = await web({ op: "pair", id });
+  assert.ok(!(await call("pair_browser", { code: data.code })).isError);
+  const { device } = await web({ op: "pair_poll", id, pair });
+  const read = async (id) => JSON.stringify((await web({ op: "view", id, device })).data);
+  const expired = await read(id);
+  assert.match(expired, /示例备注/);
+  assert.match(expired, /expired/);
+  const result = await web({ op: "answer", id, device, edits: { op: "preview", rev, body: draft } });
+  assert.match(JSON.stringify(result.data), /pending/);
+  const next = await preview({ ...draft, note: "第二份草稿" });
+  assert.notEqual(next.id, id);
+  assert.match(await read(next.id), /第二份草稿/);
+  assert.equal(calls.length, 0);
+});
+
 test("a rehearsal has an isolated receipt, can never submit production calls and has no private batch list", async (t) => {
   const { call, web, calls } = await setup(t);
   const { id, rev } = (

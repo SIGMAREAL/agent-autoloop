@@ -66,7 +66,7 @@ export function PairBrowser({ request, onReady }) {
       await navigator.clipboard.writeText(
         "请用猫在助手的 pair_browser 配对我当前的浏览器，配对码 " + code + "。只配对，不提交业务操作。",
       );
-      setMessage("已复制，发给 Dot 即可");
+      setMessage("已复制，发到 Dot 原对话");
     } catch {
       setMessage("请长按复制配对码");
     }
@@ -75,7 +75,9 @@ export function PairBrowser({ request, onReady }) {
     <PageState
       name="助手"
       title="配对这台浏览器"
-      description={problem || "把配对码发到给你链接的 Dot 对话里。配对后，本页会自动显示详情。"}
+      description={
+        problem || "回到发出链接的 Dot 原对话，选中「猫在助手」并发送配对消息。完成后切回本页，详情会自动打开。"
+      }
     >
       {problem ? (
         <Button variant="primary" onClick={() => restart((n) => n + 1)}>
@@ -89,12 +91,26 @@ export function PairBrowser({ request, onReady }) {
             <span aria-live="polite">{message || "复制配对消息"}</span>
           </Button>
           <p className="copy">
-            配对码 5 分钟内有效。仅在自己的设备上配对，浏览器会记住你 30 天。配对不会提交任何操作。
+            配对码 5 分钟内有效，请勿转发。仅在自己的设备上配对，浏览器最多记住你 30 天。配对不会提交业务操作。
           </p>
         </>
       ) : (
         <p>正在获取配对码…</p>
       )}
+      <details className="pair-help">
+        <summary>Dot 找不到 pair_browser？</summary>
+        <p>
+          用同一账号和工作区打开
+          <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">
+            ChatGPT 插件
+          </a>
+          ，进入「猫在助手」的设置，点「刷新工具」。无需断开连接。
+        </p>
+        <p>
+          重新加载插件详情，确认写操作里有 pair_browser。回到 Dot
+          原对话，选中「猫在助手」，发送本页最新的配对消息。码过期后请重新获取。
+        </p>
+      </details>
     </PageState>
   );
 }
