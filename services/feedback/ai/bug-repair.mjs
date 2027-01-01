@@ -214,29 +214,30 @@ export async function investigate(c, issue, related, review, api, beforePush) {
     rmSync(root, { recursive: true, force: true });
   }
 }
+export function draftBody(n, a, proof) {
+  if (proof?.red !== true || proof.green !== true || !proof.specs?.length) throw Error("unverified_fix");
+  return [
+    "Refs #" + n,
+    a.root,
+    a.evidence,
+    "## 回归验证",
+    "相同的回归用例在基线 \u0060" +
+      proof.base.slice(0, 10) +
+      "\u0060 上失败，在修复版 \u0060" +
+      proof.sha.slice(0, 10) +
+      "\u0060 上通过。",
+    proof.specs.map((s) => "- " + s).join("\n"),
+    "## 排查阶段的建议和待核实项",
+    a.next,
+    "请人工审核、合并和决定发布。",
+  ].join("\n\n");
+}
 export async function openDraft(c, n, a, proof) {
   return ghRequest("POST", "repos/" + c.repo + "/pulls", {
     head: branchFor(n),
     base: c.bugGovernance.base,
     draft: true,
     title: "fix: 反馈 #" + n + " 的回归修复",
-    body:
-      "Refs #" +
-      n +
-      "\n\n" +
-      a.root +
-      "\n\n" +
-      a.evidence +
-      "\n\n回归验证（原版失败，修改后通过）\n" +
-      a.test +
-      "\n\n范围与后续核验\n" +
-      a.next +
-      "\n\n基线 \u0060" +
-      proof.base.slice(0, 10) +
-      "\u0060，修复 \u0060" +
-      proof.sha.slice(0, 10) +
-      "\u0060。相同用例已先失败、后通过。\n" +
-      proof.specs.map((s) => "- " + s).join("\n") +
-      "\n\n请人工审核、合并和决定发布。",
+    body: draftBody(n, a, proof),
   });
 }

@@ -192,3 +192,13 @@ test("verifier metadata stays outside both the patch and temporary files", async
     rmSync(root, { recursive: true, force: true });
   }
 });
+test("the draft reports executed regression proof without repeating an obsolete test plan", async () => {
+  const { draftBody } = await import("../bug-repair.mjs");
+  const a = { root: "view", evidence: "file", test: "未编写、未运行", next: "实机待核" };
+  const proof = { base: "a".repeat(40), sha: "b".repeat(40), specs: ["tests/example.test.ts"], red: true, green: true };
+  const body = draftBody(41, a, proof);
+  assert.ok(
+    body.includes(proof.specs[0]) && body.includes("Refs #41") && body.includes(a.next) && !body.includes(a.test),
+  );
+  assert.throws(() => draftBody(41, a, { ...proof, green: false }), /unverified_fix/);
+});
