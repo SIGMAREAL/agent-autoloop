@@ -353,3 +353,51 @@ test("WeCom respects the five minute retry interval, a later recovery corrects t
   assert.match(body, /0 次/);
   assert.equal(db.prepare("select count(*) n from review_hits").get().n, 0);
 });
+test("a public issue explains the verified mismatch, counts successful cards once and never quotes data", async () => {
+  const db = store(":memory:"),
+    q = { ...input("new"), text: "只在这里回复汇总表，不要个人明细。private@example.com" };
+  accept(db, q);
+  for (const card of [1, 2])
+    for (const status of ["failed", "ok"])
+      accept(db, {
+        ...q,
+        card,
+        version: 1,
+        event: "send",
+        result: status,
+        text:
+          card === 1
+            ? "|名字|\n|---|\n|private@example.com|"
+            : JSON.stringify({
+                messages: [{ createSurface: { dataModel: { MetricStrip: { private: "private@example.com" } } } }],
+              }),
+      });
+  await judge(db, async () => ({ ...result, reason: "wrong_scope", scenario: "statistics" }));
+  let body;
+  const api = async (method, path, data) => {
+    if (path === "user") return { id: 8 };
+    if (method === "GET")
+      return body ? { number: 15, state: "open", body, user: { id: 8 } } : { items: [], total_count: 0 };
+    body = data.body;
+    return { number: 15, state: "open" };
+  };
+  await follow(db, api);
+  assert.match(body, /仅.*汇总表/);
+  assert.match(body, /实际送达 2 张/);
+  assert.match(body, /重试成功 2 张/);
+  assert.doesNotMatch(body, /private|昨天|系统和渠道|example.com/);
+  accept(db, {
+    ...q,
+    event: "send",
+    card: 1,
+    version: 2,
+    text: "|名字|\n|---|\n|private@example.com|",
+    result: "ok",
+    at: now + 7000,
+  });
+  await judge(db, async () => ({ ...result, reason: "wrong_scope", scenario: "statistics" }));
+  await follow(db, api, { dirtyOnly: true });
+  assert.match(body, /总耗时 7\.0 秒/);
+  assert.match(body, /已确认 1 次/);
+  assert.match(body, /实际送达 2 张/);
+});
