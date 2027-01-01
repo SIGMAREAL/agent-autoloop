@@ -89,6 +89,8 @@ test("overflow stays in the same window and failure retries update the original 
   const card = calls.at(-1).content;
   assert.match(card.header.title.content, /13/);
   assert.equal(card.body.elements.filter((x: any) => x.tag === "column_set").length, 10);
+  const tags = card.body.elements.map((e: any) => e.tag);
+  assert.deepEqual(tags, ["column_set", "div", ...Array(9).fill(["hr", "column_set", "div"]).flat(), "button"]);
   assert.ok(Buffer.byteLength(JSON.stringify(card)) < 30000);
 });
 test("out of order events stay sorted and expired cards receive no updates", async (t) => {
@@ -117,6 +119,10 @@ test("mobile titles use the full card width and wrap without truncation or Markd
   const { open, calls } = setup(t);
   const item = { ...pr(102, 0), author: "SIGMAREAL", state: "closed", mergedAt: new Date(at).toISOString() };
   await open().add(item, 1, at);
+  assert.deepEqual(
+    calls[0].content.body.elements.map((e: any) => e.tag),
+    ["column_set", "div", "button"],
+  );
   const [metadata, subject] = calls[0].content.body.elements;
   assert.match(JSON.stringify(metadata), /已合并/);
   assert.equal(subject.tag, "div");

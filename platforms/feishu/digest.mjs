@@ -57,7 +57,10 @@ export async function digestCard(title, { items, digest }, image) {
     schema: "2.0",
     config: { wide_screen_mode: true, update_multi: true, enable_forward: false },
     header: { template: "blue", title: { tag: "plain_text", content: title } },
-    body: { vertical_spacing: "6px", elements: [...rows.flat(), footer] },
+    body: {
+      vertical_spacing: "6px",
+      elements: [...rows.flatMap((row, i) => (i ? [{ tag: "hr" }, ...row] : row)), footer],
+    },
   };
   if (Buffer.byteLength(JSON.stringify(card)) > 30000) throw Error("digest_too_large");
   return card;
