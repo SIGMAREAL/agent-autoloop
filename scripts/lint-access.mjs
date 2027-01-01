@@ -64,3 +64,19 @@ for (const [path, gates] of Object.entries({
   for (const gate of gates)
     if (!contents.includes(gate.replace(/\s/g, ""))) throw Error("Missing integration gate " + path + " " + gate);
 }
+
+// Local workspace imports can succeed even when a plugin's installed package is incomplete.
+const core = new URL("../platforms/core/", import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL("package.json", core), "utf8"));
+const packed = new Set(manifest.files);
+for (const path of packed) {
+  if (!path.endsWith(".mjs")) continue;
+  const module = parse(readFileSync(new URL(path, core), "utf8"), { sourceType: "module" });
+  for (const node of module.program.body) {
+    const target = node.source?.value;
+    if (!target?.startsWith(".")) continue;
+    const url = new URL(target, new URL(path, core));
+    if (!url.href.startsWith(core.href) || !packed.has(url.href.slice(core.href.length)))
+      throw Error("Missing packaged dependency: " + path + " -> " + target);
+  }
+}
