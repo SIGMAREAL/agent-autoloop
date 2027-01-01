@@ -1,3 +1,4 @@
+import { chartUnit, measureText } from "./summary.mjs";
 import React, { lazy, Suspense } from "react";
 import { Meter } from "@cloudflare/kumo/components/meter";
 import { timeline } from "@maozai/a2ui";
@@ -20,12 +21,21 @@ export function Entity({ children }) {
   return <div className="doc-row ui-entity">{children}</div>;
 }
 function Comparison({ label, values, funnel }) {
+  if (chartUnit(values) === null)
+    return (
+      <section className="ui-compare">
+        <h2>{label}</h2>
+        {values.map(({ label, value, unit }, i) => (
+          <div className="spread" key={i}>
+            <span>{label}</span>
+            <b>{measureText(value.toLocaleString(), unit)}</b>
+          </div>
+        ))}
+      </section>
+    );
   const max = Math.max(1, ...values.map((v) => Math.abs(v.value)));
   const base = values[0]?.value;
-  const rates =
-    funnel &&
-    base > 0 &&
-    values.every((v, i) => v.unit === values[0].unit && v.value >= 0 && (!i || v.value <= values[i - 1].value));
+  const rates = funnel && base > 0 && values.every((v, i) => v.value >= 0 && (!i || v.value <= values[i - 1].value));
   return (
     <section className="ui-compare">
       <h2>{label}</h2>
@@ -33,9 +43,7 @@ function Comparison({ label, values, funnel }) {
         <div key={i} className="doc-series">
           <span>{label}</span>
           <Meter label={label} value={Math.abs(value)} max={max} showValue={false} />
-          <b>
-            {value.toLocaleString()} {unit}
-          </b>
+          <b>{measureText(value.toLocaleString(), unit)}</b>
           {rates && <small title="占首步比例">{Number(((100 * value) / base).toFixed(1))}%</small>}
         </div>
       ))}
@@ -57,16 +65,19 @@ export function VisualBlock({ node: { type, data }, dark, authorizeExport }) {
       );
     case "MetricStrip":
       return <MetricStrip items={data.items} dark={dark} />;
-    case "Trend":
+    case "Trend": {
+      const unit = chartUnit(data.values);
+      if (unit === null) return <Comparison label={data.label} values={data.values} />;
       return (
         <Suspense fallback={<p>{data.label}</p>}>
-          <LazyChart label={data.label} items={data.values} unit={data.values[0]?.unit} dark={dark} />
+          <LazyChart label={data.label} items={data.values} unit={unit} dark={dark} />
           <details>
             <summary>查看数据</summary>
             <Comparison label={data.label} values={data.values} />
           </details>
         </Suspense>
       );
+    }
     case "Funnel":
     case "Ranking":
       return <Comparison label={data.label} values={data.values} funnel={type === "Funnel"} />;

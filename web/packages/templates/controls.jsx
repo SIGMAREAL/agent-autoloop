@@ -262,29 +262,30 @@ function Batch({ batch, meta, notify }) {
           </div>
           <small>共 {shown.length} 个</small>
         </div>
-        <div className="scroll">
-          <DataGrid
-            label="本批次邀请码"
-            columns={["邀请码", "状态", "已用 / 上限", "注册人数", ""].map((name) => ({ name }))}
-            rows={shown.map((r) => ({
-              id: r.code,
-              cells: [
-                <>
-                  <code>{r.code}</code>
-                  <span className="desk-mobile-copy">{btn("复制", CopyIcon, () => copy([r]), false, "ghost")}</span>
-                </>,
-                <span className="desk-state" data-active={r.status === "active"}>
-                  {state(r)}
-                </span>,
-                <>
-                  {r.uses ?? "—"} / {r.maxUses}
-                </>,
-                r.signups ?? "—",
-                btn("复制", CopyIcon, () => copy([r]), false, "ghost"),
-              ],
-            }))}
-          />
-        </div>
+        <DataGrid
+          label="本批次邀请码"
+          columns={["邀请码", "状态", "已用 / 上限", "注册人数", ""].map((name, i) => ({
+            name,
+            width: i === 0 ? "34%" : undefined,
+          }))}
+          rows={shown.map((r) => ({
+            id: r.code,
+            cells: [
+              <>
+                <code>{r.code}</code>
+                <span className="desk-mobile-copy">{btn("复制", CopyIcon, () => copy([r]), false, "ghost")}</span>
+              </>,
+              <span className="desk-state" data-active={r.status === "active"}>
+                {state(r)}
+              </span>,
+              <>
+                {r.uses ?? "—"} / {r.maxUses}
+              </>,
+              r.signups ?? "—",
+              btn("复制", CopyIcon, () => copy([r]), false, "ghost"),
+            ],
+          }))}
+        />
         {!shown.length && <p className="desk-empty">没有匹配的邀请码</p>}
       </LayerCard>
       <small>注册人数按有效账号去重，整批跨码去重。复制和下载仅包含当前筛选结果。</small>

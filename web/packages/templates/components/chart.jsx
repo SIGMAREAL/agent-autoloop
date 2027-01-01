@@ -1,3 +1,4 @@
+import { measureText } from "./summary.mjs";
 import { useMemo, useState } from "react";
 import { Chart } from "@cloudflare/kumo/components/chart";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
@@ -45,7 +46,7 @@ export default function Series({ label, items, unit, mode: controlled, setMode, 
         trigger: "axis",
         renderMode: "richText",
         confine: true,
-        valueFormatter: (v) => v + " " + unit,
+        valueFormatter: (v) => measureText(v, unit),
         axisPointer: { type: bar ? "shadow" : "line", lineStyle: { color } },
       },
       xAxis: {

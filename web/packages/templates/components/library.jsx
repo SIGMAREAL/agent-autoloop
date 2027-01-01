@@ -62,11 +62,12 @@ export async function examples() {
     {
       component: "Trend",
       payload: {
+        type: "line",
         label: "近 7 天注册趋势",
         values: [52, 78, 63, 91, 86, 108, 120].map((value, i) => ({ label: "06/0" + (i + 1), value, unit: "人" })),
       },
     },
-    { component: "Funnel", payload: { label: "注册到创建成功", values: items } },
+    { component: "Funnel", payload: { type: "funnel", label: "注册到创建成功", values: items } },
     {
       component: "DataTable",
       payload: {

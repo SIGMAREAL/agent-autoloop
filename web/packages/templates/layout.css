@@ -184,9 +184,6 @@ footer {
 .sheethead {
   padding: 16px 20px;
 }
-.scroll {
-  overflow-x: auto;
-}
 .search {
   position: relative;
 }
@@ -204,9 +201,6 @@ footer {
   width: 181px;
 }
 .sheet table {
-  min-width: 700px;
-  width: 100%;
-  white-space: nowrap;
   font-size: 14px;
 }
 .sheet th,
@@ -236,7 +230,6 @@ footer {
   height: 47px;
 }
 .sheet tr[data-group] td:last-child {
-  width: 42px;
   padding-left: 5px;
 }
 .sheet tr[data-group] {
@@ -253,6 +246,10 @@ footer {
   width: 26%;
 }
 .sheet .namebtn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   font-weight: 500;
   height: auto;
   min-height: 24px;
@@ -522,7 +519,6 @@ footer {
     max-width: 100%;
   }
   .sheet table {
-    min-width: 562px;
     font-size: 13px;
   }
   .sheet td,
@@ -638,18 +634,13 @@ footer {
     height: 34px;
     padding: 0 2px;
   }
-  .sheet tr[data-group] td:nth-child(2) {
-    width: 20%;
-  }
+
   .sheet th:not(:first-child) button {
     margin-inline: 0;
     padding-inline: 0;
   }
   .sheet th.em button {
     margin-right: 0;
-  }
-  .sheet tr[data-group] td:first-child {
-    width: 134px;
   }
 }
 
@@ -835,12 +826,6 @@ footer {
 .doc-body [role="alert"] {
   color: var(--ui-error);
   margin-top: 12px;
-}
-.doc-body .scroll {
-  overflow: auto;
-}
-.doc-body table {
-  white-space: nowrap;
 }
 
 .doc-body section .doc-stack {
@@ -1050,12 +1035,11 @@ footer {
   margin: 18px 0 12px;
   overflow: hidden;
 }
+.desk > .metricset {
+  margin-top: 14px;
+}
 .desk-table .desk-line {
   padding: 16px;
-}
-.desk-table table {
-  width: 100%;
-  white-space: nowrap;
 }
 .desk-table code {
   font-size: 14px;
@@ -1160,6 +1144,7 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 
+.grid-frame,
 .adaptive {
   container-type: inline-size;
   min-width: 0;
@@ -1221,6 +1206,17 @@ footer {
     --caption-display: block;
     --card-border: 1px solid var(--edge);
   }
+  .adaptive-grid[data-sortable] :is(th, td):last-child,
+  .adaptive-grid[data-sortable] .measure [role="meter"] {
+    display: none;
+  }
+  .adaptive-grid[data-sortable] th button {
+    height: auto;
+    white-space: normal;
+    line-height: 1.4;
+    max-width: 100%;
+    text-align: right;
+  }
   .adaptive-grid[data-dense] :is(th, td) {
     font-size: 13px;
     padding: 9px 4px;
@@ -1230,12 +1226,14 @@ footer {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
-.adaptive-grid[data-wide] {
-  --row-layout: grid;
-  --head-display: none;
-  --field-layout: flex;
-  --caption-display: block;
-  --card-border: 1px solid var(--edge);
+@container (max-width:760px) {
+  .adaptive-grid[data-wide] {
+    --row-layout: grid;
+    --head-display: none;
+    --field-layout: flex;
+    --caption-display: block;
+    --card-border: 1px solid var(--edge);
+  }
 }
 .adaptive-grid thead {
   display: var(--head-display, table-header-group);
@@ -1532,6 +1530,13 @@ footer {
   .show-media {
     padding: 14px;
   }
+  .metricset[data-count="3"] .spark {
+    display: none;
+  }
+  .metricset[data-count="3"] .metriccell {
+    padding-inline: 9px;
+  }
+
   .metricset[data-count="3"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1560,5 +1565,30 @@ footer {
   .doc-series {
     gap: 6px;
     font-size: 13px;
+  }
+}
+
+.sheet .measure [role="meter"] {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.desk-table .adaptive-grid tr > :last-child {
+  width: 100px;
+}
+@container (max-width:480px) {
+  .adaptive-grid:not([data-dense]) tbody td {
+    width: 100%;
+    text-align: right;
+    height: auto;
+    position: static;
+  }
+  .adaptive-grid:not([data-dense]) tbody tr {
+    margin: 8px;
+  }
+  .adaptive-grid:not([data-dense]) table {
+    display: block;
+  }
+  .adaptive-grid:not([data-dense]) tbody {
+    display: block;
   }
 }

@@ -5,35 +5,44 @@ import { download } from "../workbook.mjs";
 import { Table } from "@cloudflare/kumo/components/table";
 import { planTable, compactTable } from "@maozai/a2ui";
 
-export function DataGrid({ label, columns, rows }) {
+export function DataGrid({ label, columns, rows, dense = false, sortable = false }) {
   return (
-    <Table className="ui-grid" aria-label={label}>
-      <Table.Header>
-        <Table.Row>
-          {columns.map(({ name, head, align, width, sticky, className }, i) => (
-            <Table.Head key={i} sticky={sticky} className={className} style={{ textAlign: align, width }}>
-              {head ?? name}
-            </Table.Head>
-          ))}
-        </Table.Row>
-      </Table.Header>
-      <Table.Body>
-        {rows.map(({ id, cells, ...props }, i) => (
-          <Table.Row key={id ?? i} {...props}>
-            {cells.map((cell, j) => (
-              <Table.Cell
-                key={j}
-                sticky={columns[j]?.sticky}
-                data-label={columns[j]?.name}
-                style={{ textAlign: columns[j]?.align }}
-              >
-                {cell}
-              </Table.Cell>
+    <div className="grid-frame">
+      <div
+        className="adaptive-grid"
+        data-wide={(!sortable && columns.length > 5) || undefined}
+        data-dense={dense || undefined}
+        data-sortable={sortable || undefined}
+      >
+        <Table className="ui-grid" aria-label={label}>
+          <Table.Header>
+            <Table.Row>
+              {columns.map(({ name, head, align, width, sticky, className }, i) => (
+                <Table.Head key={i} sticky={sticky} className={className} style={{ textAlign: align, width }}>
+                  {head ?? name}
+                </Table.Head>
+              ))}
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {rows.map(({ id, cells, ...props }, i) => (
+              <Table.Row key={id ?? i} {...props}>
+                {cells.map((cell, j) => (
+                  <Table.Cell
+                    key={j}
+                    sticky={columns[j]?.sticky}
+                    data-label={columns[j]?.name}
+                    style={{ textAlign: columns[j]?.align }}
+                  >
+                    {cell}
+                  </Table.Cell>
+                ))}
+              </Table.Row>
             ))}
-          </Table.Row>
-        ))}
-      </Table.Body>
-    </Table>
+          </Table.Body>
+        </Table>
+      </div>
+    </div>
   );
 }
 export function FilterTable({ headers, data, separators, authorizeExport }) {
@@ -69,44 +78,39 @@ export function FilterTable({ headers, data, separators, authorizeExport }) {
       {!rows.length ? (
         <p role="status">没有匹配的记录</p>
       ) : (
-        <div
-          className="adaptive-grid"
-          data-wide={plan.columns.length > 5 || undefined}
-          data-dense={(plan.columns.length <= 4 && plan.columns.slice(1).every((c) => c.numeric)) || undefined}
-        >
-          <DataGrid
-            label="数据明细"
-            columns={plan.columns.map((c, i) => ({ ...c, width: (weights[i] * 100) / sum + "%" }))}
-            rows={visible.map(({ row, fold, summary, key }) => ({
-              "data-total": summary || undefined,
-              cells: row.map((v, j) =>
-                fold && j === 0 ? (
-                  <button
-                    type="button"
-                    className="expand-band"
-                    aria-expanded={!closed.has(key)}
-                    onClick={() =>
-                      toggle((old) => {
-                        const next = new Set(old);
-                        if (next.has(key)) next.delete(key);
-                        else next.add(key);
-                        return next;
-                      })
-                    }
-                  >
-                    <span aria-hidden="true">{closed.has(key) ? "▸" : "▾"}</span>
-                    <span>
-                      {key}
-                      <small>{v.slice(key.length).trim()}</small>
-                    </span>
-                  </button>
-                ) : (
-                  <span>{plan.compact ? v.trimStart() : v}</span>
-                ),
+        <DataGrid
+          dense={plan.columns.length <= 4 && plan.columns.slice(1).every((c) => c.numeric)}
+          label="数据明细"
+          columns={plan.columns.map((c, i) => ({ ...c, width: (weights[i] * 100) / sum + "%" }))}
+          rows={visible.map(({ row, fold, summary, key }) => ({
+            "data-total": summary || undefined,
+            cells: row.map((v, j) =>
+              fold && j === 0 ? (
+                <button
+                  type="button"
+                  className="expand-band"
+                  aria-expanded={!closed.has(key)}
+                  onClick={() =>
+                    toggle((old) => {
+                      const next = new Set(old);
+                      if (next.has(key)) next.delete(key);
+                      else next.add(key);
+                      return next;
+                    })
+                  }
+                >
+                  <span aria-hidden="true">{closed.has(key) ? "▸" : "▾"}</span>
+                  <span>
+                    {key}
+                    <small>{v.slice(key.length).trim()}</small>
+                  </span>
+                </button>
+              ) : (
+                <span>{plan.compact ? v.trimStart() : v}</span>
               ),
-            }))}
-          />
-        </div>
+            ),
+          }))}
+        />
       )}
     </div>
   );

@@ -113,7 +113,7 @@ test("web surfaces cannot fork table, metrics, chart or template implementations
     assert.match(lint(new Map([["web/apps/assistant/extra.jsx", source]])).join(" "), /A2UI/, source);
   }
   assert.deepEqual(
-    lint(new Map([["web/apps/assistant/app.jsx", 'import {DataGrid} from "@maozai/templates/components";']])),
+    lint(new Map([["web/apps/assistant/app.jsx", 'import {library} from "@maozai/templates/components";']])),
     [],
   );
 });

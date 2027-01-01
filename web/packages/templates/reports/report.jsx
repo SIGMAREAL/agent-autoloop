@@ -91,54 +91,54 @@ function Ranking({ data, drill, change, groups }) {
           />
         </div>
       </div>
-      <div className="scroll">
-        <DataGrid
-          label="分组排名"
-          columns={[
-            { name: labels[group], sticky: "left" },
-            ...fields.map((k, i) => ({
-              name: metrics[k],
-              className: i === 0 ? "em" : "",
-              align: "right",
-              head: (
-                <Button variant="ghost" size="sm" onClick={() => change({ metric: k })}>
-                  {metrics[k]}
-                  {!i && <ArrowDownIcon size={13} />}
-                </Button>
+      <DataGrid
+        label="分组排名"
+        dense
+        sortable
+        columns={[
+          { name: labels[group], sticky: "left" },
+          ...fields.map((k, i) => ({
+            name: metrics[k],
+            className: i === 0 ? "em" : "",
+            align: "right",
+            head: (
+              <Button variant="ghost" size="sm" onClick={() => change({ metric: k })}>
+                {metrics[k]}
+                {!i && <ArrowDownIcon size={13} />}
+              </Button>
+            ),
+          })),
+          { name: "查看明细", width: "34px", head: <span className="visuallyHidden">查看明细</span> },
+        ]}
+        rows={view.map((r) => ({
+          id: r.key,
+          "data-group": r.key,
+          onClick: drill ? () => drill(r.key) : undefined,
+          style: { cursor: drill ? "pointer" : "default" },
+          cells: [
+            <Button
+              variant="ghost"
+              className="namebtn"
+              disabled={!drill}
+              aria-label={drill ? "查看" + r.key + "明细" : r.key}
+            >
+              <span className="rank">{ranking.indexOf(r) + 1}</span>
+              {r.key}
+            </Button>,
+            ...fields.map((k, j) =>
+              j ? (
+                <span className="num">{r[k]}</span>
+              ) : (
+                <div className="measure">
+                  <Meter label={r.key + "的" + metrics[k]} value={r[k]} max={max} showValue={false} />
+                  <strong>{r[k]}</strong>
+                </div>
               ),
-            })),
-            { name: "查看明细", head: <span className="visuallyHidden">查看明细</span> },
-          ]}
-          rows={view.map((r) => ({
-            id: r.key,
-            "data-group": r.key,
-            onClick: drill ? () => drill(r.key) : undefined,
-            style: { cursor: drill ? "pointer" : "default" },
-            cells: [
-              <Button
-                variant="ghost"
-                className="namebtn"
-                disabled={!drill}
-                aria-label={drill ? "查看" + r.key + "明细" : r.key}
-              >
-                <span className="rank">{ranking.indexOf(r) + 1}</span>
-                {r.key}
-              </Button>,
-              ...fields.map((k, j) =>
-                j ? (
-                  <span className="num">{r[k]}</span>
-                ) : (
-                  <div className="measure">
-                    <Meter label={r.key + "的" + metrics[k]} value={r[k]} max={max} showValue={false} />
-                    <strong>{r[k]}</strong>
-                  </div>
-                ),
-              ),
-              drill && <CaretRightIcon size={15} className="soft" />,
-            ],
-          }))}
-        />
-      </div>
+            ),
+            drill && <CaretRightIcon size={15} className="soft" />,
+          ],
+        }))}
+      />
       {!view.length && <p className="placeholder">没有符合条件的{channels[group]}。请换一个关键词。</p>}
     </LayerCard>
   );
@@ -185,13 +185,12 @@ function Records({ data }) {
       {!list.length ? (
         <div className="placeholder">当前条件下没有匹配的账号</div>
       ) : (
-        <div className="scroll">
-          <DataGrid
-            label="账号明细"
-            columns={data.headers.map((name, i) => ({ name, sticky: i === 0 ? "left" : undefined }))}
-            rows={list.slice(i * limit, (i + 1) * limit).map((r) => ({ cells: r.map((x) => x ?? "未上报") }))}
-          />
-        </div>
+        <DataGrid
+          label="账号明细"
+          dense={data.headers.length <= 3}
+          columns={data.headers.map((name, i) => ({ name, sticky: i === 0 ? "left" : undefined }))}
+          rows={list.slice(i * limit, (i + 1) * limit).map((r) => ({ cells: r.map((x) => x ?? "未上报") }))}
+        />
       )}
     </LayerCard>
   );

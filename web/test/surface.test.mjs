@@ -100,3 +100,16 @@ test("the library resolves all examples without a session and renders the produc
   assert.match(html, /筛选表格/);
   assert.doesNotMatch(html, /\/v\/[a-f0-9]{64}|\/s\/[a-zA-Z0-9_-]{43}/);
 });
+
+test("chart values preserve absent and mixed units without assigning the first unit to the series", async () => {
+  const { chartUnit, measureText } = await import("../packages/templates/components/summary.mjs");
+  assert.equal(measureText(12, chartUnit([{ value: 12 }])), "12");
+  assert.equal(measureText(0, chartUnit([{ value: 0, unit: "人" }])), "0 人");
+  assert.equal(
+    chartUnit([
+      { value: 3, unit: "人" },
+      { value: 4, unit: "次" },
+    ]),
+    null,
+  );
+});

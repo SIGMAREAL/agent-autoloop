@@ -21,3 +21,11 @@ export function reportSummary(root) {
     return;
   return headers.slice(1).map((label, i) => ({ label, value: total[i + 1] }));
 }
+
+export function chartUnit(values) {
+  const unit = values[0]?.unit;
+  return values.every((item) => item.unit === unit) ? unit : null;
+}
+export function measureText(value, unit) {
+  return unit ? value + " " + unit : String(value);
+}
