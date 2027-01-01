@@ -37,13 +37,16 @@ test("development feed is live, group scoped and read only", async (t) => {
       join(dir, "pulls-" + id + ".json"),
       JSON.stringify({
         history: [{ ...row, number: 4, title: "历史记录", state: "closed", mergedAt: row.createdAt }],
-        groups: [{ ref: "om_m", rows: [row, { ...row, repo: "private/other", title: "secret" }] }],
+        groups: [
+          { ref: "om_update", rows: [row] },
+          { ref: "om_m", rows: [row, { ...row, repo: "private/other", title: "secret" }] },
+        ],
       }),
     );
   save();
   const r = await run(view);
   assert.equal(r.data.live, true);
-  assert.match(JSON.stringify(r), /真实标题/);
+  assert.equal(JSON.stringify(r).match(/真实标题/g)?.length, 1);
   assert.match(JSON.stringify(r), /历史记录/);
   assert.doesNotMatch(JSON.stringify(r), /secret/);
   row.state = "closed";

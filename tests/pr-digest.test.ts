@@ -72,9 +72,11 @@ test("one send, in-place appends across repos, restart, exact half-open boundary
       ),
     at + 3600000,
   );
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
+  assert.equal(calls[4].ref, null);
+  assert.match(JSON.stringify(calls[4].content), /已合并/);
   assert.equal(calls.at(-1).ref, "om_1");
-  assert.doesNotMatch(JSON.stringify(calls.at(-1).content), /已合并|api\/pull\/1\)/);
+  assert.match(JSON.stringify(calls.at(-1).content), /api\/pull\/1\)/);
   assert.match(JSON.stringify(calls.at(-1).content), /app\/pull\/1\)/);
 });
 test("overflow stays in the same window and failure retries update the original message", async (t) => {
@@ -102,7 +104,8 @@ test("out of order events stay sorted and expired cards receive no updates", asy
     [20, 9, 1],
   );
   await open().refresh(async (rows) => rows.map((p) => ({ ...p, state: "closed" as const })), at + 15 * 86400000);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].ref, null);
   assert.ok(open().state.groups[0].rows.every((p) => p.state === "closed"));
 });
 test("a poll can deliver another repository's earlier PR last without splitting the digest", async (t) => {
@@ -141,7 +144,7 @@ test("new and draft PRs immediately show native status tags above the title", as
     .map((e: any) => e.columns.at(-1).elements[0].content);
   assert.deepEqual(tags, ["<text_tag color='blue'>草稿</text_tag>", "<text_tag color='green'>待合并</text_tag>"]);
 });
-test("merged catch-up stays in history and the last merge clears the existing card without sending another", async (t) => {
+test("merged catch-up stays in history and subsequent merges stay on the existing card without sending another", async (t) => {
   const { open, calls } = setup(t);
   const mergedAt = new Date(at + 60000).toISOString();
   const old = { ...pr(1, 0), state: "closed", mergedAt };
@@ -152,22 +155,109 @@ test("merged catch-up stays in history and the last merge clears the existing ca
   assert.equal(calls.length, 1);
   await open().refresh(async (rows) => rows.map((p) => ({ ...p, state: "closed" as const, mergedAt })), at + 180000);
   assert.equal(calls[1].ref, "om_1");
-  assert.doesNotMatch(JSON.stringify(calls[1].content), /已合并|column_set|pull\/2/);
+  assert.match(JSON.stringify(calls[1].content), /pull\/2/);
+  assert.doesNotMatch(JSON.stringify(calls[1].content), /pull\/1/);
+  assert.equal(
+    calls[1].content.body.elements[0].columns.at(-1).elements[0].content,
+    "<text_tag color='purple'>已合并</text_tag>",
+  );
   assert.equal(open().state.history?.length, 1);
   await open().add(pr(3, 4), 3, at + 240000);
   assert.equal(calls[2].ref, "om_1");
 });
-test("upgrading clears previously merged rows in place once", async (t) => {
+test("upgrading restores previously notified rows in place once", async (t) => {
   const { open, calls } = setup(t);
   const d = open();
   await d.add(pr(1, 0), 1, at);
   const b = d.state.groups[0];
-  Reflect.deleteProperty(b, "layout");
+  b.layout = 2;
   b.rows[0].mergedAt = new Date(at + 1000).toISOString();
   b.rows[0].state = "closed";
   d.save();
   for (let i = 1; i <= 2; i++) await open().refresh(async () => [], at + i * 60000);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].ref, "om_1");
-  assert.doesNotMatch(JSON.stringify(calls[1].content), /column_set/);
+  assert.match(JSON.stringify(calls[1].content), /已合并/);
+});
+test("status changes join the active window once, even after restart, and sort by activity", async (t) => {
+  const { open, calls } = setup(t);
+  const tick = (n: number) => at + n * 60000;
+  await open().add({ ...pr(1, 0), draft: true }, 1, at);
+  await open().add(pr(2, 31), 2, tick(31));
+  const change = async (n: number, patch: object) =>
+    open().refresh(async (rows) => {
+      assert.equal(rows.filter((p) => p.number === 1).length, 1);
+      return rows
+        .filter((p) => p.number === 1)
+        .map((p) => ({ ...p, ...patch, updatedAt: new Date(tick(n)).toISOString() }));
+    }, tick(n));
+  await change(32, { title: "edit" });
+  assert.equal(calls.length, 3);
+  await change(33, { draft: false });
+  assert.deepEqual(
+    open().state.groups[0].rows.map((p) => p.number),
+    [1, 2],
+  );
+  assert.equal(calls.filter((c) => !c.ref).length, 2);
+  const before = calls.length;
+  await change(34, { draft: false });
+  assert.equal(calls.length, before);
+  await change(35, { state: "closed" });
+  assert.deepEqual(
+    open().state.groups[0].rows.map((p) => p.number),
+    [1, 2],
+  );
+  await change(61, { state: "open" });
+  assert.equal(calls.filter((c) => !c.ref).length, 3);
+  assert.deepEqual(
+    open().state.groups[0].rows.map((p) => p.number),
+    [1],
+  );
+});
+test("a failed new status card retries with the same key after a restart", async (t) => {
+  const { open, c, calls } = setup(t);
+  await open().add(pr(1, 0), 1, at);
+  let attempted = "";
+  const d = new Digest(
+    c,
+    async (_, key, ref) => {
+      if (ref) return ref;
+      attempted = key;
+      throw Error("offline");
+    },
+    async () => "img_avatar",
+  );
+  await assert.rejects(
+    d.refresh(
+      async (rows) =>
+        rows.map((p) => ({ ...p, state: "closed" as const, mergedAt: new Date(at + 1800000).toISOString() })),
+      at + 1800000,
+    ),
+  );
+  await open().refresh(async () => [], at + 1900000);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].key, attempted);
+  assert.notEqual(attempted, calls[0].key);
+});
+test("a missing send receipt cannot hide a later status change in the same batch", async (t) => {
+  const { c, open } = setup(t);
+  await open().add(pr(1, 0), 1, at);
+  const lost = new Digest(c, async () => {
+    throw Error("lost receipt");
+  });
+  await assert.rejects(lost.add(pr(2, 31), 2, at + 31 * 60000));
+  const patched: any[] = [];
+  const recover = new Digest(c, async (card, k, ref) => {
+    if (ref === "om_existing") patched.push(card);
+    return ref ?? "om_existing";
+  });
+  await recover.refresh(
+    async (rows) =>
+      rows.map((p) => ({ ...p, state: "closed" as const, mergedAt: new Date(at + 32 * 60000).toISOString() })),
+    at + 33 * 60000,
+  );
+  assert.equal(patched.length, 1);
+  assert.match(JSON.stringify(patched[0]), /已合并/);
+  assert.match(JSON.stringify(patched[0]), /pull\/2/);
+  assert.equal(await open().add(pr(2, 31), 2, at + 34 * 60000), "om_existing");
 });

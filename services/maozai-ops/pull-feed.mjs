@@ -8,12 +8,13 @@ export function pullFeed(c, store, plan, id) {
   if (!c.notificationChat || plan.scope !== c.notificationChat || !/^oc_[\w]+$/.test(plan.scope)) deny();
   const allowed = new Set((c.notificationRepos?.() ?? []).map((x) => x.toLowerCase()));
   const state = JSON.parse(readFileSync(join(store, "pulls-" + id + ".json"), "utf8"));
-  const items = state.groups
+  const records = state.groups
     .filter((g) => g.ref)
     .flatMap((g) => g.rows)
     .concat(state.history ?? [])
     .filter((p) => allowed.has(p.repo))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const items = [...new Map(records.map((p) => [p.repo + "#" + p.number, p])).values()];
   const headers = ["仓库", "PR", "作者", "内容", "状态", "创建时间", "更新时间"];
   const rows = items.map((p) => [
     p.repo,

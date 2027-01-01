@@ -15,6 +15,7 @@ const statusTags = new Map([
   ["待合并", "green"],
   ["草稿", "blue"],
   ["已关闭", "grey"],
+  ["已合并", "purple"],
 ]);
 function statusTag(status) {
   const color = statusTags.get(status);
@@ -69,7 +70,7 @@ export async function digestCard(title, { items, digest }, image) {
     config: { wide_screen_mode: true, update_multi: true, enable_forward: false },
     header: {
       template: "blue",
-      title: { tag: "plain_text", content: rows.length ? title : "开发动态 · 本批 PR 已全部合并" },
+      title: { tag: "plain_text", content: title },
     },
     body: {
       vertical_spacing: "6px",
