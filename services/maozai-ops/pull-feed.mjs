@@ -11,6 +11,7 @@ export function pullFeed(c, store, plan, id) {
   const items = state.groups
     .filter((g) => g.ref)
     .flatMap((g) => g.rows)
+    .concat(state.history ?? [])
     .filter((p) => allowed.has(p.repo))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const headers = ["仓库", "PR", "作者", "内容", "状态", "创建时间", "更新时间"];
