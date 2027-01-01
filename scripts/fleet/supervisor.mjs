@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { once } from "node:events";
 import { poolStatus, settings } from "../../services/feedback/ai/pool-protocol.mjs";
-import { atomic, link, verified } from "./release.mjs";
+import { atomic, link, offer, verified } from "./release.mjs";
 import { createJournal } from "./journal.mjs";
 
 process.umask(0o077);
@@ -160,7 +160,7 @@ async function healthy() {
 async function tick() {
   const now = Date.now();
   if (active && !grant()) await demote();
-  const ready = get("ready.json", running);
+  const ready = offer(running, get("ready.json", running), get("publication.json", null));
   if (get("disabled.json", false)) {
     await demote();
     return;
@@ -172,6 +172,7 @@ async function tick() {
     epoch,
     running,
     ready,
+    forwardFrom: running,
     failed,
     drained: draining,
     cursor: journal.cursor(),
@@ -189,12 +190,17 @@ async function tick() {
   if (quitting || Date.now() - now > 8000) return;
   if (s.release !== running) {
     await demote();
+    // Only the scheduled publisher may fetch and build code. Stay fenced while
+    // it stages a missed release, even if main advanced again in the meantime.
+    if (!/^[0-9a-f]{40}$/.test(s.release)) throw Error("invalid_release");
+    if (get("target.json", null) !== s.release) atomic(path("target.json"), s.release);
     const target = verified(base, s.release);
     atomic(path("running.json"), s.release);
     link(path("current"), target);
     log("switch", { from: running, to: s.release });
     process.exit(0);
   }
+  if (get("target.json", null) !== null) atomic(path("target.json"), null);
   if (!Number.isSafeInteger(s.tip)) throw Error("journal_not_supported");
   const elected = s.owner === node && s.session === session;
   if (!elected && leader) await demote();

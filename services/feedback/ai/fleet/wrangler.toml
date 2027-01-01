@@ -1,5 +1,5 @@
 name = "maozai-fleet"
-main = "witness.mjs"
+main = "worker.mjs"
 compatibility_date = "2026-05-15"
 workers_dev = true
 preview_urls = false

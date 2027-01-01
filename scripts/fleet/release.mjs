@@ -44,11 +44,17 @@ export function verified(base, id) {
     throw Error("bad_release");
   return cwd;
 }
-export function build(base, ref = "refs/remotes/origin/main") {
-  const repo = join(base, "repo");
-  if (ref === "refs/remotes/origin/main")
-    git(repo, "fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main");
-  const id = git(repo, "rev-parse", ref);
+// Only a recent main verification for this exact running build can be advertised.
+// A standby can retain an older ready.json across a switch or rollback.
+export function offer(running, ready, publication, now = Date.now()) {
+  return publication?.from === running &&
+    publication.id === ready &&
+    now >= publication.at &&
+    now - publication.at < 900000
+    ? ready
+    : running;
+}
+function stage(base, repo, id) {
   const cwd = revision(base, id);
   if (!existsSync(cwd + ".json")) {
     if (!existsSync(cwd)) git(repo, "worktree", "add", "--detach", cwd, id);
@@ -78,9 +84,33 @@ export function build(base, ref = "refs/remotes/origin/main") {
     if (git(cwd, "status", "--porcelain", "-uno")) throw Error("mutated_release");
     atomic(cwd + ".json", { id, node: process.version, hash: fingerprint(cwd), at: Date.now() });
   }
-  if (ref === "refs/remotes/origin/main" && git(repo, "ls-remote", "origin", "refs/heads/main").split(/\s/)[0] !== id)
-    throw Error("main_changed");
   verified(base, id);
+}
+export function build(base, ref = "refs/remotes/origin/main") {
+  const repo = join(base, "repo");
+  const main = ref === "refs/remotes/origin/main";
+  const read = (name) =>
+    existsSync(join(base, name + ".json")) ? JSON.parse(readFileSync(join(base, name + ".json"), "utf8")) : null;
+  if (main) git(repo, "fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main");
+  const id = git(repo, "rev-parse", ref);
+  const from = read("running");
+  if (main) {
+    if (from) {
+      revision(base, from);
+      git(repo, "merge-base", "--is-ancestor", from, id);
+    }
+    const target = read("target");
+    if (target && target !== from && target !== id) {
+      revision(base, target);
+      git(repo, "merge-base", "--is-ancestor", target, id);
+      stage(base, repo, target);
+    }
+  }
+  stage(base, repo, id);
+  if (main) {
+    if (git(repo, "ls-remote", "origin", "refs/heads/main").split(/\s/)[0] !== id) throw Error("main_changed");
+    atomic(join(base, "publication.json"), { from, id, at: Date.now() });
+  }
   atomic(join(base, "ready.json"), id);
 }
 if (import.meta.main) {
