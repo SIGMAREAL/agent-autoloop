@@ -1,3 +1,4 @@
+import { signal, trackingRules } from "./bug-events.mjs";
 import { jobFile } from "../../../platforms/core/rbac.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { bindConfig } from "../../../platforms/core/policy.mjs";
@@ -40,8 +41,9 @@ if (
   !g.trackingRule ||
   !isAbsolute(g.hubDb) ||
   !Array.isArray(c.cardNotifications.viewRules) ||
-  c.cardNotifications.viewRules.length !== 2 ||
-  ![g.queryRule, g.trackingRule].every((r) => c.cardNotifications.viewRules.includes(r)) ||
+  c.cardNotifications.viewRules.length !== trackingRules(g).length + 1 ||
+  new Set([g.queryRule, ...trackingRules(g)]).size !== c.cardNotifications.viewRules.length ||
+  ![g.queryRule, ...trackingRules(g)].every((r) => c.cardNotifications.viewRules.includes(r)) ||
   !validId("app", g.tenantApp, c.eventType)
 )
   throw Error("invalid_governance_binding");
@@ -68,7 +70,8 @@ if (command === "check") {
   // The hub owns retries once a notice has been committed. Keep the old delivery receipts and silent baseline.
   const hub = new DatabaseSync(g.hubDb, { readOnly: true });
   const recorded = hub.prepare("SELECT 1 FROM cards WHERE rule=? AND fyi=1 AND substr(key,-65)=? LIMIT 1");
-  const known = (key) => state.get(key) || recorded.get(command === "query" ? g.queryRule : g.trackingRule, ":" + key);
+  const rules = command === "query" ? [g.queryRule] : trackingRules(g);
+  const known = (key) => state.get(key) || rules.some((rule) => recorded.get(rule, ":" + key));
   try {
     async function snapshot() {
       const history = JSON.parse(readFileSync(g.historyFile, "utf8"));
@@ -142,7 +145,9 @@ if (command === "check") {
         throw Error("issue_version_channel_required");
       const release = version + " / " + channel;
       if (command === "accept" && prev?.release !== release) throw Error("confirmed_release_required");
-      state.set(key, { release, accepted: command === "accept", at: prev?.release === release ? prev.at : Date.now() });
+      const at = prev?.release === release ? prev.at : Date.now();
+      state.set(key, { release, accepted: command === "accept", at });
+      if (g.changeRule) await signal(c, [command, p.number, release, at]);
     } else throw Error("invalid_command");
   } catch (e) {
     console.error("Bug 任务未完成", e.errors?.map((x) => x.code || x.name) || e.code || e.name);

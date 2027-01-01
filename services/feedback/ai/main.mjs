@@ -1,3 +1,4 @@
+import { listenDecisions } from "./bug-events.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { Inbox, createIngress, reconcileRouting } from "./intake.mjs";
 import { MemberInboxes } from "./members.mjs";
@@ -46,6 +47,7 @@ function bind(entry) {
   return consumer(entry, port.cards(entry.config));
 }
 const single = members ? null : bind({ inbox, config });
+const stopDecisions = config.bugGovernance?.changeRule ? listenDecisions(inbox, config) : undefined;
 const confirmations = config.bugGovernance?.confirmation
   ? (await import("./bug-confirm.mjs")).confirmationConsumer(inbox, config, path, port.binding)
   : null;
@@ -128,6 +130,7 @@ async function stop() {
   await new Promise((resolve) => server.close(resolve));
   await control?.drain();
   while (busy || confirmBusy || working) await new Promise((resolve) => setTimeout(resolve, 50));
+  await stopDecisions?.();
   inbox.close();
   release();
   process.exit(0);

@@ -1,0 +1,130 @@
+import { watch } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { digest } from "./governance.mjs";
+
+export function trackingRules(g) {
+  return g.changeRule ? [g.trackingRule, g.changeRule] : [g.trackingRule];
+}
+
+export async function signal(c, key, send = fetch) {
+  const g = c.bugGovernance;
+  if (
+    !g?.changeRule ||
+    g.mode !== "tracking" ||
+    g.live !== false ||
+    !c.sourceToken ||
+    !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(c.hubUrl)
+  )
+    throw Error("invalid_bug_target");
+  const response = await send(new URL("/v1/events", c.hubUrl), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + c.sourceToken },
+    body: JSON.stringify({
+      id: "bug:" + digest([c.repo, key]),
+      type: "bug.changed",
+      subject: "bugs:" + c.repo,
+      summary: "核对已跟踪的 Bug 变化",
+    }),
+  });
+  if (!response.ok) throw Error("bug_dispatch_failed");
+  const ack = await response.json();
+  if (
+    !Number.isSafeInteger(ack.event) ||
+    ack.event <= 0 ||
+    !Array.isArray(ack.routed) ||
+    !ack.routed.includes(g.changeRule)
+  )
+    throw Error("bug_not_routed");
+  await globalThis.autoloopPersist?.();
+  return ack.event;
+}
+
+// A decision may be committed by another process. Queue its key in that same SQLite transaction.
+export function watchDecisions(db, c, submit = signal) {
+  if (!c.bugGovernance?.changeRule) return;
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS bug_pending(feedback TEXT,action TEXT,issue INTEGER,PRIMARY KEY(feedback,action,issue))",
+  );
+  for (const table of ["feedback", "feedback_actions"]) {
+    const split = table === "feedback_actions";
+    db.exec(`CREATE TRIGGER IF NOT EXISTS bug_change_${table} AFTER UPDATE OF decision ON ${table}
+     WHEN OLD.decision IS NULL AND NEW.issue>0 AND (NEW.decision='created' OR
+       (NEW.decision='duplicate' AND NEW.reason LIKE 'BUG:%'))
+       ${split ? "" : "AND NOT EXISTS(SELECT 1 FROM feedback_plans WHERE feedback_id=NEW.id)"}
+     BEGIN INSERT OR IGNORE INTO bug_pending VALUES(${split ? "NEW.feedback_id,NEW.action_key" : "NEW.id,''"},NEW.issue); END;`);
+  }
+  const next = db.prepare("SELECT rowid,* FROM bug_pending ORDER BY rowid LIMIT 1");
+  const ack = db.prepare("DELETE FROM bug_pending WHERE rowid=?");
+  return async () => {
+    const row = next.get();
+    if (!row) return;
+    await submit(c, ["feedback", row.feedback, row.action, row.issue]);
+    ack.run(row.rowid);
+    return true;
+  };
+}
+
+export function relevant(bug, rows) {
+  return rows.some(
+    ({ number, pr }) =>
+      bug.issues?.includes(number) || (bug.pr && pr?.number === bug.pr) || (bug.sha && pr?.headRefOid === bug.sha),
+  );
+}
+
+export async function forwardChange(c, item) {
+  if (c.repo !== item.repo || !c.bugGovernance?.changeRule) throw Error("bug_repository_mismatch");
+  const db = new DatabaseSync(join(c.bugGovernance.work, "queue.sqlite"), { readOnly: true });
+  let rows;
+  try {
+    rows = JSON.parse(db.prepare("SELECT v FROM facts WHERE k='queue'").get().v);
+  } finally {
+    db.close();
+  }
+  if (!relevant(item.bug, rows)) return;
+  return signal(c, ["github", item.repositoryId, item.id]);
+}
+
+// Watch the directory, since SQLite replaces WAL files. Drain on startup to recover across handover.
+export function listenDecisions(inbox, c, submit) {
+  const drain = watchDecisions(inbox.db, c, submit);
+  if (!drain) return;
+  let active,
+    timer,
+    dirty = false,
+    closed = false;
+  function wake() {
+    dirty = true;
+    if (active || timer || closed) return;
+    active = (async () => {
+      while (dirty && !closed) {
+        dirty = false;
+        if (await drain()) dirty = true;
+      }
+    })()
+      .catch(() => {
+        console.error("bug_change_pending_retry");
+        if (!closed)
+          timer = setTimeout(() => {
+            timer = undefined;
+            wake();
+          }, 30000);
+      })
+      .finally(() => {
+        active = undefined;
+        if (dirty) wake();
+      });
+  }
+  const watcher = watch(inbox.dir, (_, file) => {
+    if (!file || file === "feedback.sqlite" || file === "feedback.sqlite-wal") wake();
+  });
+  wake();
+  return async () => {
+    closed = true;
+    watcher.close();
+    clearTimeout(timer);
+    await active;
+  };
+}

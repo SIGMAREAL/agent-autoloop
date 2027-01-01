@@ -19,7 +19,9 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { delta, replay, position, apply } from "./facts.mjs";
 const digest = (b) => createHash("sha256").update(b).digest("hex");
+const queue = ".local/state/petwins-feedback-ai/enterprise-bugs/governance/queue.sqlite";
 const files = [
+  queue,
   ".config/maozai-mcp/auth.sqlite",
   ".config/petwins-feedback-bot/review.sqlite",
   ".config/petwins-feedback-bot/access.json",
@@ -37,6 +39,7 @@ const roots = [
   ...["private", "ops", "team", "members", "bugs"].map((x) => ".local/state/petwins-feedback-ai/enterprise-" + x),
 ];
 export function permitted(name) {
+  if (name === queue) return true;
   return (
     typeof name === "string" &&
     !name.split("/").some((x) => !x || x === ".." || x === "." || ["logs", "worker.lock", "governance"].includes(x)) &&

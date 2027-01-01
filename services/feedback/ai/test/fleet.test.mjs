@@ -92,6 +92,8 @@ test("replication restores projection and rejects divergent log or missing rows"
 import { permitted } from "../../../../scripts/fleet/replica.mjs";
 test("replica excludes personal files, paths outside its inbox and live SQLite journals", () => {
   assert.ok(permitted(".config/maozai-mcp/auth.sqlite"));
+  assert.ok(permitted(".local/state/petwins-feedback-ai/enterprise-bugs/governance/queue.sqlite"));
+  assert.ok(!permitted(".local/state/petwins-feedback-ai/enterprise-bugs/governance/other.sqlite"));
   assert.ok(!permitted(".local/state/petwins-feedback-ai/enterprise/../../secret"));
   assert.ok(!permitted(".local/state/petwins-feedback-ai/enterprise/feedback.sqlite-wal"));
   assert.ok(!permitted(".ssh/id_ed25519"));
