@@ -1,4 +1,4 @@
-// Only signed, bounded, organization-scoped metadata is allowed into durable storage.
+// Only signed, bounded, scope-checked metadata is allowed into durable storage.
 const reply = (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const delivery = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const events = new Set([
@@ -54,6 +54,9 @@ async function signed(req, secret, raw) {
     raw,
   );
 }
+function push(box, item) {
+  return box.fetch(new Request("https://internal/push", { method: "POST", body: JSON.stringify(item) }));
+}
 export default {
   async fetch(req, env) {
     const { pathname, search } = new URL(req.url);
@@ -63,7 +66,10 @@ export default {
       if (!env.STREAM_KEY || req.headers.get("Authorization") !== "Bearer " + env.STREAM_KEY) return reply(401);
       return box().fetch(req);
     }
-    if (pathname !== "/events" || req.method !== "POST") return reply(404);
+    if (req.method !== "POST") return reply(404);
+    const scope = /^\/events\/([1-9]\d{0,15})$/.exec(pathname)?.[1];
+    const hook = scope && JSON.parse(env.PERSONAL_HOOKS || "{}")?.[scope];
+    if (pathname !== "/events" && !hook) return reply(404);
     const size = Number(req.headers.get("Content-Length") || 0);
     if (size > 25 * 1024 * 1024) return reply(413);
     if (!req.headers.get("content-type")?.startsWith("application/json")) return reply(415);
@@ -71,7 +77,7 @@ export default {
     if (!delivery.test(id)) return reply(400);
     if (!req.headers.has("X-Hub-Signature-256")) return reply(401);
     const raw = await req.arrayBuffer();
-    if (!(await signed(req, env.SIGNING_KEY, raw))) return reply(401);
+    if (!(await signed(req, hook ? hook.key : env.SIGNING_KEY, raw))) return reply(401);
     let body;
     try {
       body = JSON.parse(new TextDecoder().decode(raw));
@@ -79,10 +85,24 @@ export default {
       return reply(400);
     }
     const kind = req.headers.get("X-GitHub-Event");
+    if (hook) {
+      const r = body?.repository;
+      if (
+        r?.id !== Number(scope) ||
+        !Number.isSafeInteger(hook.owner) ||
+        r.owner?.id !== hook.owner ||
+        r.full_name !== hook.repo
+      )
+        return reply(403);
+      if (kind !== "pull_request" || body.action !== "opened") return reply(204);
+      const item = metadata(body, kind, id);
+      if (!item) return reply(400);
+      return push(box(), { ...item, owner: hook.owner });
+    }
     const org = Number(env.ORG_ID);
     if (kind === "ping" && org && Number.isSafeInteger(body?.hook_id)) {
       const ping = { id, org, type: "watch.ping" };
-      return box().fetch(new Request("https://internal/push", { method: "POST", body: JSON.stringify(ping) }));
+      return push(box(), ping);
     }
     if (
       !org ||
@@ -93,7 +113,7 @@ export default {
       return reply(403);
     const item = metadata(body, kind, id, org);
     if (!item) return reply(204);
-    return box().fetch(new Request("https://internal/push", { method: "POST", body: JSON.stringify(item) }));
+    return push(box(), item);
   },
 };
 export class Inbox {
