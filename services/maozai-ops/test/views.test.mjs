@@ -61,6 +61,9 @@ test("aggregate views never send the detail rows, and exclude users with later d
   const d = activityData(payload, p);
   assert(!JSON.stringify(d).includes("private"));
   assert.equal(activityData(payload, { ...p, detail: true, blocks: ["Records"] }).records.length, 0);
+  const success = activityData(payload, { ...p, metric: "withDrag", detail: true, blocks: ["Records"] });
+  assert.equal(success.records.length, 1);
+  assert.equal(success.records[0][success.headers.indexOf("创建成功")], "是（拖拽 1 次）");
 });
 import { editPlan } from "../data.mjs";
 import { viewPlan } from "../../feedback/ai/view-link.mjs";

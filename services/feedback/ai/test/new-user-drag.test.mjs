@@ -62,9 +62,10 @@ test("device drag after creation is sufficient with null pet_id; retries, users 
   assert.equal(row.lastDragAt, "2026-12-04T02:00:00Z");
   assert.equal(row.createdAt, "2026-12-04T01:00:00Z");
   assert.ok(result.rows.every((x) => !["a", "b"].includes(x.user)));
-  assert.match(result.text, /宠物.*系统版本.*APP.*是否成功拖拽/);
-  assert.match(result.text, /有（1 次）/);
-  assert.match(result.text, /待看.*无/);
+  assert.match(result.text, /开始创建 2 人，创建成功 1 人，暂未确认 1 人/);
+  assert.match(result.text, /宠物.*系统版本.*APP.*创建成功/);
+  assert.match(result.text, /是（拖拽 1 次）/);
+  assert.match(result.text, /待看.*暂未确认/);
 });
 
 test("name and no-drag followups retain reported OS and never infer failures from missing drag", () => {

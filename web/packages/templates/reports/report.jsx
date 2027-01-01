@@ -536,8 +536,8 @@ export default function Report({ screen, theme, logout, busy, load, edits, saveV
   if (!s.period.days) periods.default = s.period.from || s.period.to ? "指定时段" : "累计";
   else periods[s.period.days] ??= "近 " + s.period.days + " 天";
   const prompts = {
-    0: drag.includes(s.metric) ? "按下载渠道对比" : "按渠道看创建人数",
-    1: "只看已创建未拖拽的用户",
+    0: drag.includes(s.metric) ? "按下载渠道对比" : "按渠道看开始创建的人数",
+    1: "只看暂未确认创建成功的用户",
     2: "核对绑定与注册人数",
     3: "按天看趋势",
   };

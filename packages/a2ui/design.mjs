@@ -17,10 +17,10 @@ export const reportSections = {
 };
 export const metrics = {
   registrations: "有效注册",
-  newUsers: "创建人数",
-  withDrag: "已有拖拽",
-  withoutDrag: "尚无拖拽",
-  registeredCreators: "注册并创建",
+  newUsers: "开始创建",
+  withDrag: "创建成功",
+  withoutDrag: "暂未确认",
+  registeredCreators: "注册并开始创建",
   activeUsers: "活跃人数",
   interactingUsers: "互动人数",
   signups: "去重注册",

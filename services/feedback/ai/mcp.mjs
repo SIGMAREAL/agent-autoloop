@@ -830,7 +830,7 @@ export async function openTools(path, contextPath, remote) {
           (config.operationsDetailChatId
             ? "Live counts and authorized full user, contact, pet, device and behavior tables. For 邀请码 or school referrals use invitationCodes with specific codes, school names or configured for all mapped schools. totals.signups counts verified signup redemptions deduplicated across ALL requested codes. Use countingMethod. Report unverified separately when positive. Never infer registrations from timestamps or linked account totals. This counts cumulative redemptions and linked registrations unless dates are specified. Prefer dashboard for authorized interactive tables and report for card-only details. When using prepared cards, return their titles and text unchanged. "
             : "Live aggregate counts only. ") +
-          "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. Includes daily counts, drag success after creation, channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
+          "Use days=7 for the last seven Shanghai calendar days through now, or inclusive dates from/to. Defaults to today. totals.newUsers counts distinct creation users including previous registrations, excluding test and restored sessions. registrations counts new active registrations. registeredCreators is their intersection. In all replies and charts label newUsers 开始创建, withDrag 创建成功, withoutDrag 暂未确认. Count each user once for 创建成功 if the same device reports desktop_pet.drag_released after creation and before the cutoff. No event does not imply failure. Includes daily counts and channels. Set includeActivity=true for active and interacting users. Do not sum daily or channel counts.",
         {
           presentation: z
             .enum(config.viewStore ? ["answer", "daily", "report", "dashboard"] : ["answer", "daily", "report"])
@@ -853,7 +853,7 @@ export async function openTools(path, contextPath, remote) {
             ? {
                 view: viewInput
                   .describe(
-                    "Compose the live A2UI view for this question. Choose metric, group, chart and blocks in reading order. For school ranking use invitationCodes and signups/school. For users without drags use withoutDrag. Add Records only for authorized detail questions. MetricStrip, Trend and Ranking also compose the Feishu card. Use Trend for time series, Ranking for comparisons, Notes to explain counting. Preserve previous constraints on follow-ups.",
+                    "Compose the live A2UI view for this question. Choose metric, group, chart and blocks in reading order. For school ranking use invitationCodes and signups/school. For 创建成功 use withDrag. For 暂未确认 use withoutDrag. Add Records only for authorized detail questions. MetricStrip, Trend and Ranking also compose the Feishu card. Use Trend for time series, Ranking for comparisons, Notes to explain counting. Preserve previous constraints on follow-ups.",
                   )
                   .optional(),
               }
@@ -932,7 +932,7 @@ export async function openTools(path, contextPath, remote) {
     if (config.newUserDrag) {
       register(
         "get_new_user_drag_report",
-        "Read creation users over any requested period (default Shanghai today). Date-only from/to include both calendar dates; timestamps allow exact hours, end exclusive. Filter by reported channel (website/app-store/other), pet name or people without drag. Returns all details, counts, OS/App/channel evidence. Success only device drag after creation within the period, pet_id optional. No writes or generation.",
+        "Read creation users over any requested period (default Shanghai today). Date-only from/to include both calendar dates; timestamps allow exact hours, end exclusive. Filter by reported channel (website/app-store/other), pet name or people without drag. Returns all details, counts, OS/App/channel evidence. Use 开始创建, 创建成功 and 暂未确认. 创建成功 counts distinct users with a same-device drag after creation within the period, pet_id optional. No writes or generation.",
         {
           from: z.string().max(40).optional(),
           to: z.string().max(40).optional(),

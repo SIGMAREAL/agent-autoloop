@@ -24,9 +24,10 @@ test("one stats answer gains an A2UI native daily table with period distinct tot
   assert.ok(table);
   assert.deepEqual(
     table.columns.map((c) => c.display_name),
-    ["日期", "新增用户", "已拖拽", "无拖拽", "新注册"],
+    ["日期", "开始创建", "创建成功", "暂未确认", "新注册"],
   );
   assert.equal(table.rows.length, 3);
+  assert.equal(table.rows[2].col_2, "1");
   assert.equal(table.rows[0].col_0, "12-23");
   assert.equal(table.rows[2].col_1, "2");
   assert.equal(operationsReceipt(updated, report, key), updated);
@@ -46,6 +47,7 @@ test("a long window keeps a totals table within the hub text limit", async () =>
   assert.ok(notice.text.length <= 4000);
   const payload = await renderReply({ ...notice, rule: "ops", kind: "notice", state: "closed" }, "ops");
   const table = payload.body.elements.find((e) => e.tag === "table");
+  assert.equal(table.rows[0].col_2, "1");
   assert.equal(table.rows[0].col_0, "时段去重");
   assert.equal(table.rows[0].col_1, "2");
 });

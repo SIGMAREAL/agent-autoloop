@@ -1,16 +1,23 @@
-import { pageSurface } from "../../packages/a2ui/design.mjs";
+import { metrics, pageSurface } from "../../packages/a2ui/design.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 
 import { z } from "zod";
 import { queryProductionData } from "../feedback/ai/production-data.mjs";
-import { channelCode, channelName, local, queryOperationsStats, systemVersion } from "../feedback/ai/new-user-drag.mjs";
+import {
+  creationFields as dragFields,
+  creationResult,
+  channelCode,
+  channelName,
+  local,
+  queryOperationsStats,
+  systemVersion,
+} from "../feedback/ai/new-user-drag.mjs";
 import { invitationQuery } from "../feedback/ai/invitation-stats.mjs";
 import { activityMetrics, invitationMetrics, viewInput, onboardingView, origin } from "../feedback/ai/view-link.mjs";
 import { projection } from "../feedback/ai/workspace.mjs";
 import { schoolLabels } from "../feedback/ai/school-labels.mjs";
 
-const dragFields = ["newUsers", "withDrag", "withoutDrag"];
 const validEdit = viewInput.extend({
   days: z.number().int().min(1).max(3660).optional(),
   where: z
@@ -185,7 +192,7 @@ export function activityData(stats, plan, eligible) {
   let headers = [],
     records = [];
   if (details && dragFields.includes(metric)) {
-    headers = ["宠物", "创建时间", "系统版本", "APP", "渠道", "创建后拖拽", "最后拖拽", ...identity];
+    headers = ["宠物", "创建时间", "系统版本", "APP", "渠道", metrics.withDrag, "最后拖拽", ...identity];
     records = list
       .filter((s) => metric === "newUsers" || (metric === "withDrag" ? s.drags > 0 : !dragged.has(s.id)))
       .map((s) => [
@@ -194,12 +201,12 @@ export function activityData(stats, plan, eligible) {
         s.system,
         s.version,
         s.channel,
-        s.drags ? "有 · " + s.drags + " 次" : "无",
+        creationResult(s.drags),
         s.lastDrag ? val(s.lastDrag) : "无",
         ...userFields(users.get(s.id) || { id: s.id }),
       ]);
   } else if (details && ["registrations", "registeredCreators"].includes(metric)) {
-    headers = ["注册时间", "登录方式", "有创建", ...identity];
+    headers = ["注册时间", "登录方式", metrics.newUsers, ...identity];
     records = details.accounts
       .filter((r) => r.registration && (metric === "registrations" || r.creator))
       .map((r) => [val(r.registered), r.provider, r.creator ? "有" : "无", ...userFields(r)]);
@@ -213,7 +220,7 @@ export function activityData(stats, plan, eligible) {
     records,
     note:
       (eligible ? "仅看所选邀请码已核实注册用户在观察期内的创建。" : "") +
-      "创建人数按账号去重，排除测试与恢复。该设备在创建后至查询结束前有拖拽即算成功。各天、各渠道分别去重，不直接相加。活跃含启动、唤起与心跳，互动含拖拽与添粮。",
+      "按账号去重，排除测试与恢复。同一设备在开始创建后、统计截止前有拖拽记录就算创建成功。暂未确认不代表创建失败。各天、各渠道分别去重，不直接相加。活跃含启动、唤起与心跳，互动含拖拽与添粮。",
   };
 }
 
