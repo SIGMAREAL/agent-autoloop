@@ -32,7 +32,7 @@ export function pass(dir, id, op, value) {
       "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS browser_pass(key TEXT PRIMARY KEY, id TEXT,kind TEXT,expires INT);DELETE FROM browser_pass WHERE expires<=unixepoch()",
     );
     if (op !== "launch") {
-      const consume = op === "exchange";
+      const consume = op === "exchange" || op === "logout";
       if (
         typeof value !== "string" ||
         !/^[a-f0-9]{64}$/.test(value) ||
@@ -42,10 +42,10 @@ export function pass(dir, id, op, value) {
               " browser_pass WHERE id=? AND key=? AND kind=? AND expires>unixepoch()" +
               (consume ? " RETURNING *" : ""),
           )
-          .get(id, hash(value), consume ? "launch" : "session")
+          .get(id, hash(value), op === "exchange" ? "launch" : "session")
       )
         throw Error("access_denied");
-      if (!consume) return;
+      if (op !== "exchange") return;
     }
     const k = randomBytes(32).toString("hex");
     db.prepare("INSERT INTO browser_pass VALUES(?,?,?,unixepoch()+?)").run(

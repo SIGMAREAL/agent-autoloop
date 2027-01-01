@@ -86,6 +86,7 @@ export function registerInteraction(server) {
 function mount() {
   const main = document.querySelector("main"),
     msg = document.querySelector("output");
+  let initialized = false;
   let model,
     seq = 0,
     busy = false;
@@ -94,7 +95,7 @@ function mount() {
     window.parent.postMessage({ jsonrpc: "2.0", method, params, id }, "*");
   }
   function call(args) {
-    if (window.openai?.callTool) return window.openai.callTool("operate", args);
+    if (!initialized && window.openai?.callTool) return window.openai.callTool("operate", args);
     return new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject });
@@ -118,7 +119,7 @@ function mount() {
     msg.textContent = op === "open" ? "正在打开详情…" : "正在核对最新状态…";
     try {
       const result = await call({ op, id, rev });
-      const meta = result?._meta || result?.metadata || result;
+      const meta = result?._meta || result?.metadata || result?.toolResponseMetadata || result;
       if (result?.isError) throw Error();
       if (op === "open") {
         if (!/^[a-f0-9]{64}$/.test(meta.launch)) throw Error();
@@ -171,7 +172,10 @@ function mount() {
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.data?.jsonrpc !== "2.0") return;
     const { id, method, params, result, error } = e.data;
-    if (id === 0 && result) post("ui/notifications/initialized", {});
+    if (id === 0 && result) {
+      initialized = true;
+      post("ui/notifications/initialized", {});
+    }
     if (method === "ui/notifications/tool-result") show(params?._meta?.operation);
     const cb = pending.get(id);
     if (cb) {

@@ -152,6 +152,10 @@ if (import.meta.main) {
     else throw Error("unknown_action");
     db.close();
   } else {
+    if (settings.operationKey) {
+      const { connectOperations } = await import("../../maozai-ops/service.mjs");
+      connectOperations(settings.config, settings.operationKey);
+    }
     const { app } = gateway(settings);
     const server = app.listen(settings.port, "127.0.0.1", () => {
       if (settings.socket) workers(settings.socket, settings.configs, openTools);

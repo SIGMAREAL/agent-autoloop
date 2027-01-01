@@ -52,7 +52,8 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
   let inFlight = 0;
   return async ({ op, id, session, pending, edits, operationSession }) => {
     if (op === "logout") {
-      auth.revoke(session);
+      if (operationSession) pass(store, id, "logout", operationSession);
+      else auth.revoke(session);
       return { status: 200 };
     }
     let plan;
@@ -103,6 +104,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         throw error;
       }
     }
+    if (plan.grant) deny(428);
     const document = plan.source === "document",
       confirmation = plan.source === "confirmation";
     const policy = document || confirmation ? { ...c, chats: [...c.chats, ...(c.pageChats || [])] } : c;
@@ -118,7 +120,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       return { status: 200, session: auth.issue(user) };
     }
     const user = auth.find(session);
-    if (!user) deny(plan.grant ? 428 : 401);
+    if (!user) deny(401);
     if (inFlight >= 6) deny(429);
     inFlight++;
     try {
@@ -183,6 +185,20 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       inFlight--;
     }
   };
+}
+// Connect OAuth pages on the lease holder together with the MCP service. No platform sessions travel over this bridge.
+export function connectOperations(path, key) {
+  const ai = read(path);
+  if (!ai.viewStore || !ai.access?.direct || !ai.mcpGrantFile) throw Error("missing_control_config");
+  const run = service({ ai, controlFiles: [path] }, ai.viewStore, { login: {}, member: () => false });
+  connector(origin, { key }, (request) => {
+    if (
+      !["exchange", "view", "answer", "logout"].includes(request.op) ||
+      (!request.operationSession && request.op !== "exchange")
+    )
+      deny();
+    return run({ ...request, session: undefined, pending: undefined });
+  });
 }
 export function connect(cfg) {
   const c = configFrom(cfg.configDir, cfg.pages);
