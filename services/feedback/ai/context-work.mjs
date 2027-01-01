@@ -177,7 +177,7 @@ export function workspaceTools(register, c, api) {
   );
   register(
     "read_table",
-    "First list durable tables by omitting name. Then search by name and query or get history by first-column value. Always reuse the returned link. With a short answer this makes a card linking to the live table.",
+    "First list available tables with no arguments. Then use the returned group and name with an optional query or history by first-column value. Always reuse the returned link. With a short answer this makes a card linking to the live table.",
     {
       group,
       name: tableInput.name,
@@ -187,8 +187,26 @@ export function workspaceTools(register, c, api) {
       answer: z.string().min(1).max(500).optional(),
     },
     async ({ group, answer: text, ...args }, _, events) => {
-      const e = single(events),
-        g = await access(e, group);
+      const e = single(events);
+      if (!group && c.access.direct && !args.name) {
+        const tables = [];
+        let incomplete = false,
+          authorized = false;
+        for (const candidate of c.library.groups) {
+          let g;
+          try {
+            g = await access(e, candidate.name);
+          } catch (error) {
+            if (error.message !== "access_denied") incomplete = true;
+            continue;
+          }
+          authorized = true;
+          for (const t of library(c, g, {}).tables) tables.push({ ...t, group: g.name });
+        }
+        if (!authorized) throw Error(incomplete ? "history_unavailable" : "access_denied");
+        return answer({ tables, incomplete });
+      }
+      const g = await access(e, group);
       const r = library(c, g, args);
       return answer(text && r.url ? { ...r, ...notice(c, r.name, text, r.url, "打开" + r.name) } : r);
     },

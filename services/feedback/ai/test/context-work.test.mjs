@@ -203,3 +203,29 @@ test("projected tables retain their own write rights even for confirmation", asy
   save();
   await assert.rejects(run(), /access_denied/);
 });
+
+test("a private caller can discover an existing table without knowing which group owns it", async (t) => {
+  const { library } = await import("../workspace.mjs");
+  const { c, p, actor, save, chat } = fixture(t);
+  const second = { chat: "oc_other", name: "项目组" };
+  c.library.groups.push(second);
+  p.routes.other = { ...p.routes.group, conversation: hash(second.chat) };
+  save();
+  for (const g of c.library.groups)
+    library(
+      c,
+      g,
+      { name: "清单", columns: ["名称", "内容"], rows: [{ values: ["对象", "样例"], quote: "对象 样例" }] },
+      { sender: actor.actor, text: "对象 样例", at: 10 },
+    );
+  const tools = {};
+  workspaceTools((name, desc, input, handler) => (tools[name] = handler), c, {
+    member: async (e, g) => g.chat === chat,
+  });
+  const result = JSON.parse((await tools.read_table({}, null, [{ actor, id: hash("turn") }])).content[0].text);
+  assert.deepEqual(
+    result.tables.map((t) => [t.name, t.group]),
+    [["清单", "仓库"]],
+  );
+  assert.equal(result.tables[0].rows, undefined);
+});
