@@ -233,6 +233,7 @@ export class FeedbackTools {
       }
     }
     if (this.confirmation) throw Error("confirmation_required");
+    if (this.bugsOnly && attachments.length) throw Error("redaction_required");
     if (
       this.routing.issueRoutes &&
       this.repo === this.routing.issueRoutes.assistant &&

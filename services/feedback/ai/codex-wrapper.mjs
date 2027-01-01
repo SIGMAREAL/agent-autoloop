@@ -70,7 +70,8 @@ if (args[0] === "exec") {
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
       ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
-      ...(drafting ? ["inspect_bug", "prepare_bug"] : granted(config, "issues") ? ["create_issue"] : []),
+      ...(drafting || config.bugGovernance?.diagnostics ? ["inspect_bug"] : []),
+      ...(drafting ? ["prepare_bug"] : granted(config, "issues") ? ["create_issue"] : []),
       "record_decision",
     ],
     ...(config.businessFile && config.access?.direct

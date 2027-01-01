@@ -256,3 +256,33 @@ test("a Feishu lookup outage never cancels an answer, an exact deleted message d
     /已撤回/,
   );
 });
+
+test("Bug delivery retains read-only diagnostics, exposes redacted issue creation and cannot prepare demo forms", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bug-policy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = join(dir, "config.json"),
+    fake = join(dir, "codex");
+  writeFileSync(fake, "#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n", { mode: 0o700 });
+  writeFileSync(
+    config,
+    JSON.stringify({
+      codexProgram: fake,
+      model: "example",
+      effort: "high",
+      multiIssue: true,
+      bugGovernance: { mode: "delivery", live: true, diagnostics: {} },
+    }),
+    { mode: 0o600 },
+  );
+  const args = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [new URL("../codex-wrapper.mjs", import.meta.url).pathname, "exec", "--json", "task"],
+      { env: { ...process.env, PETWINS_FEEDBACK_AI_CONFIG: config }, encoding: "utf8" },
+    ),
+  );
+  const tools = JSON.parse(args.find((v) => v.startsWith("mcp_servers.feedback.enabled_tools=")).split("=")[1]);
+  for (const t of ["create_issue", "inspect_bug", "find_issues", "plan_actions"]) assert.ok(tools.includes(t), t);
+  assert.ok(!tools.includes("prepare_bug"));
+  assert.ok(args.includes('sandbox_mode="read-only"'));
+});

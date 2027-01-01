@@ -7,15 +7,21 @@ export function trackingRules(g) {
   return g.changeRule ? [g.trackingRule, g.changeRule] : [g.trackingRule];
 }
 
-export async function signal(c, key, send = fetch) {
+export function signal(c, key, send = fetch) {
+  return emit(c, key, send, c.bugGovernance?.changeRule, "bug.changed");
+}
+export function dispatchDevelopment(c, n, attempt = 0, stage = "new", send = fetch) {
+  return emit(c, ["develop", n, attempt, stage], send, c.bugGovernance.delivery.rule, "bug.develop", n);
+}
+export function validMode(g) {
+  return (
+    (g?.mode === "tracking" && g.live === false) ||
+    (g?.mode === "delivery" && g.live === true && !g.confirmation && !!g.delivery?.rule)
+  );
+}
+async function emit(c, key, send, rule, type, number) {
   const g = c.bugGovernance;
-  if (
-    !g?.changeRule ||
-    g.mode !== "tracking" ||
-    g.live !== false ||
-    !c.sourceToken ||
-    !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(c.hubUrl)
-  )
+  if (!rule || !validMode(g) || !c.sourceToken || !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(c.hubUrl))
     throw Error("invalid_bug_target");
   const response = await send(new URL("/v1/events", c.hubUrl), {
     method: "POST",
@@ -24,19 +30,15 @@ export async function signal(c, key, send = fetch) {
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + c.sourceToken },
     body: JSON.stringify({
       id: "bug:" + digest([c.repo, key]),
-      type: "bug.changed",
-      subject: "bugs:" + c.repo,
-      summary: "核对已跟踪的 Bug 变化",
+      type,
+      detail: number ? JSON.stringify({ number }) : undefined,
+      subject: "bugs:" + c.repo + (number ? "#" + number : ""),
+      summary: number ? "排查和验证 Bug #" + number : "核对已跟踪的 Bug 变化",
     }),
   });
   if (!response.ok) throw Error("bug_dispatch_failed");
   const ack = await response.json();
-  if (
-    !Number.isSafeInteger(ack.event) ||
-    ack.event <= 0 ||
-    !Array.isArray(ack.routed) ||
-    !ack.routed.includes(g.changeRule)
-  )
+  if (!Number.isSafeInteger(ack.event) || ack.event <= 0 || !Array.isArray(ack.routed) || !ack.routed.includes(rule))
     throw Error("bug_not_routed");
   await globalThis.autoloopPersist?.();
   return ack.event;
