@@ -227,3 +227,43 @@ test("a GitHub bug event cannot select a different recipient or cause cross-owne
   for (const v of [{ repositoryId: 74 }, { org: 21 }, { owner: 45 }, { repo: "dev/lib" }])
     assert.throws(() => bugTarget({ ...item, ...v }, personal));
 });
+
+test("a repository supplement forwards bug metadata only, never a second general PR notification", async () => {
+  const r = { id: 89, full_name: "acme/code", owner: { id: 42 } };
+  const out = [];
+  const cfg = {
+    ...env,
+    BUG_REPOSITORIES: JSON.stringify({ 89: { repo: r.full_name, owner: 42, base: "main", key: "c".repeat(64) } }),
+    INBOX: {
+      idFromName: () => 1,
+      get: () => ({
+        fetch: async (req) => {
+          out.push(await req.json());
+          return new Response(null, { status: 202 });
+        },
+      }),
+    },
+  };
+  const send = (repo, key) =>
+    worker.fetch(
+      new Request(
+        "https://watch.test/events/89",
+        request(
+          {
+            repository: repo,
+            action: "opened",
+            pull_request: { number: 12, head: { ref: "bug-feedback/3" }, title: "private" },
+          },
+          "pull_request",
+          key,
+        ),
+      ),
+      cfg,
+    );
+  assert.equal((await send(r, "c".repeat(64))).status, 202);
+  assert.equal(out[0].type, "watch.bug.changed");
+  assert.deepEqual(out[0].bug, { pr: 12, issues: [3] });
+  assert.ok(!JSON.stringify(out).includes("private"));
+  assert.equal((await send(r, "z".repeat(64))).status, 401);
+  assert.equal((await send({ ...r, full_name: "acme/other" }, "c".repeat(64))).status, 403);
+});

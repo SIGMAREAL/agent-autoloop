@@ -92,7 +92,7 @@ export function buildNotice(p, repo) {
 }
 export function github(c, request = ghRequest) {
   const prefix = "repos/" + c.repo + "/";
-  const get = (path, data) => request("GET", prefix + path, data);
+  const get = (path, data) => request("GET", path ? prefix + path : prefix.slice(0, -1), data);
   async function assign(p) {
     const path = "issues/" + p.number;
     const issue = await get(path);

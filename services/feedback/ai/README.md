@@ -358,11 +358,15 @@ PR 查询结果包含真实创建/更新时间及 `uiCards`。后者引用同次
 
 ### 专群自动建单和草稿 PR
 
-每个受理群绑定一个仓库和基线。要从只跟踪切到自动交付，保留来源、权限、查询、实时变更和每日对账。先新增只订阅该来源 `bug.develop` 的独立命令规则，设置独立组、并发 1、超时 55 分钟、tell 为 never。工作目录为工作区根目录，命令为 `~/.local/bin/petwins-storage run PEtwinsMacOS -- /绝对路径/node /绝对路径/bug-worker.mjs develop 配置路径`，依赖 Node 26、本地源码对象、离线 npm 缓存、已授权的 Codex 和 GitHub 登录。桌面端测试用的 Node 目录使用原有 nodeBin。
+单仓配置保留原仓库和基线。跨仓模式用 issueRoutes 映射组件到仓库，默认 product 指向 repo。在 bugGovernance.repositories 中为每个完整仓库名登记 GitHub 数字 id、所有者数字 owner、默认分支 base 和分工 description。两份清单必须一一对应。AI 按证据选组件，首次查重锁定本条反馈的目标，后续按仓库和工单号处理。仅默认仓库沿用历史记录和 include。
+
+设置 bugGovernance.notifySince 为启用进度通知的毫秒时间戳，保留原 delivery.since。专群接收建单、关联、补充信息、处理阶段和草稿链接，也会接收仍待审核的托管草稿。按仓库、工单、阶段或提交去重。普通 PR 通知配置的 privateBranches 为每个接入仓库保留 bug-feedback/ 前缀，可与原有前缀组成数组。
+
+要从只跟踪切到自动交付，保留来源、权限、查询、实时变更和每日对账。先新增只订阅该来源 `bug.develop` 的独立命令规则，设置独立组、并发 1、超时 55 分钟、tell 为 never。工作目录为工作区根目录，命令为 `~/.local/bin/petwins-storage run PEtwinsMacOS -- /绝对路径/node /绝对路径/bug-worker.mjs develop 配置路径`，依赖 Node 26、本地源码对象、离线 npm 缓存、已授权的 Codex 和 GitHub 登录。桌面端测试用的 Node 目录使用原有 nodeBin。
 
 收集规则使用 bug-policy.md，关闭 resume，AI 配置启用 multiIssue。移除 confirmation，将已授权的只读诊断设置移至 diagnostics。设置 bugGovernance 的 mode 为 delivery、live 为 true、delivery 为 `{"since":启用时的毫秒时间戳,"include":[],"rule":"企业 Bug 自动修复"}`，rule 与新增规则同名。先在两台主机执行 check 再启用。需要停用时恢复 tracking 和 live 为 false。确认卡演练与自动交付互斥。
 
-仅对启用后新建的 Bug 排查。历史工单必须已在跟踪清单内且编号明确列入 include，可用同一隔离命令把 develop 换为 `pilot 配置路径 工单号` 单独验证。重复、已修复或他人接手的工单不启动修改。证据不够、紧急情况和人工标签转人工判断。只在隔离目录执行小范围修改，要求相同 Vitest 在原版失败、修复后通过，保留验证记录。只推送 bug-feedback/编号 并开草稿，不合并、不发布、不关闭工单。回执不明时先对照已有 PR 和推送前记录的提交，禁止重推或强推。验收范围以草稿中的证据和待核对项为准。
+仅对启用后新建的 Bug 排查。历史工单必须已在跟踪清单内且编号明确列入 include，可用同一隔离命令把 develop 换为 `pilot 配置路径 工单号` 单独验证。重复、已修复或他人接手的工单不启动修改。证据不够、紧急情况和人工标签转人工判断。只在隔离目录执行小范围修改，要求同一个回归用例 在原版失败、修复后通过，保留验证记录。其他仓库从核验过的默认分支取源码，按 bug-tests.mjs 的固定测试命令离线运行，缺少依赖或无法验证时留给人工。只推送 bug-feedback/编号 并开草稿，不合并、不发布、不关闭工单。回执不明时先对照已有 PR 和推送前记录的提交，禁止重推或强推。验收范围以草稿中的证据和待核对项为准。
 
 ### 运营转发的确认卡演练
 

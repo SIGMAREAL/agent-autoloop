@@ -401,3 +401,44 @@ test("live bug intake queues one new redacted issue without uploading raw chat a
   });
   assert.deepEqual(sent, [41]);
 });
+
+test("the bug group pins the AI-selected repository for writes, replays and same-number reports", async (t) => {
+  const { inbox } = fixture(t);
+  const { readInbox } = await import("../bug-inbox.mjs");
+  const areas = { backend: "org/server" };
+  const c = {
+    ...cfg,
+    stateDir: inbox.dir,
+    issueRoutes: areas,
+    bugGovernance: {
+      base: "master",
+      repositories: {
+        "org/app": { id: 11, owner: 3, base: "master" },
+        "org/server": { id: 12, owner: 3, base: "main" },
+      },
+    },
+  };
+  const calls = [];
+  const live = new FeedbackTools(inbox, {
+    ...c,
+    github: async (m, p) => {
+      calls.push(p);
+      if (p === "repos/org/server")
+        return { id: 12, full_name: "org/server", owner: { id: 3 }, default_branch: "main", has_issues: true };
+      return m === "GET" ? [] : { number: 41 };
+    },
+  });
+  const other = "b".repeat(64);
+  inbox.accept({
+    ...inbox.get(id).envelope,
+    deliveryId: other,
+    source: { ...inbox.get(id).envelope.source, messageId: "om_new" },
+  });
+  const item = { deliveryId: other, title: "bug(服务): 接口返回错误", body: "复现" };
+  await assert.rejects(live.findIssues({ deliveryId: other, area: "unknown" }));
+  await live.findIssues({ deliveryId: other, area: "backend" });
+  await assert.rejects(live.findIssues({ deliveryId: other, area: "product" }));
+  await live.createIssue(item);
+  assert.equal(calls.at(-1), "repos/org/server/issues");
+  assert.equal(readInbox(c)[0].repo, "org/server");
+});

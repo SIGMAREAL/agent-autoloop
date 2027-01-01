@@ -6,6 +6,9 @@ import { digest, isBug } from "./governance.mjs";
 export function readInbox(c, after = 0) {
   const db = new DatabaseSync(join(c.stateDir, "feedback.sqlite"), { readOnly: true });
   try {
+    const route = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='issue_routes'").get()
+      ? db.prepare("SELECT repo FROM issue_routes WHERE delivery=? AND action=?")
+      : null;
     const rows = db
       .prepare(
         "WITH decisions AS (SELECT id,issue,decision,reason,'' AS action FROM feedback WHERE NOT EXISTS (SELECT 1 FROM feedback_plans p WHERE p.feedback_id=feedback.id) UNION ALL SELECT feedback_id,issue,decision,reason,action_key FROM feedback_actions) SELECT f.id,f.hub_event,d.issue,d.decision,d.reason,d.action,json_extract(f.envelope,'$.source') AS src,(SELECT json_extract(w.draft,'$.title') FROM issue_write_attempts w WHERE w.feedback_id=f.id AND w.issue=d.issue LIMIT 1) AS title FROM decisions d JOIN feedback f ON f.id=d.id WHERE d.decision IN ('created','duplicate','needs_info')",
@@ -20,6 +23,7 @@ export function readInbox(c, after = 0) {
       return [
         {
           id: r.id,
+          repo: route?.get(r.id, r.action)?.repo ?? c.repo,
           hub: r.hub_event,
           issue: r.issue,
           kind,

@@ -69,7 +69,9 @@ export default {
     }
     if (req.method !== "POST") return reply(404);
     const scope = /^\/events\/([1-9]\d{0,15})$/.exec(pathname)?.[1];
-    const hook = scope && JSON.parse(env.PERSONAL_HOOKS || "{}")?.[scope];
+    const personal = scope && JSON.parse(env.PERSONAL_HOOKS || "{}")?.[scope];
+    const supplement = scope && JSON.parse(env.BUG_REPOSITORIES || "{}")?.[scope];
+    const hook = personal || supplement;
     if (pathname !== "/events" && !hook) return reply(404);
     const size = Number(req.headers.get("Content-Length") || 0);
     if (size > 25 * 1024 * 1024) return reply(413);
@@ -95,8 +97,9 @@ export default {
         r.full_name !== hook.repo
       )
         return reply(403);
-      const bug = hook.bugBase ? change(body, kind, hook.bugBase) : undefined;
-      if (kind === "pull_request" && body.action === "opened") {
+      const base = supplement?.repo === hook.repo && supplement?.owner === hook.owner ? supplement.base : hook.bugBase;
+      const bug = base ? change(body, kind, base) : undefined;
+      if (personal && kind === "pull_request" && body.action === "opened") {
         const item = metadata(body, kind, id);
         if (!item) return reply(400);
         return push(box(), { ...item, owner: hook.owner, bug });

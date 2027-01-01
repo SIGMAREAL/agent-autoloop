@@ -720,3 +720,19 @@ test("a renamed project retains its branch exclusions and a replacement project 
   assert.notEqual(events[0].id, events[1].id);
   assert.equal(notices(readConfig(path), { events }).length, 2);
 });
+test("bug drafts and pre-existing reserved branches both stay in their dedicated channels", async () => {
+  const { poll } = await load("core");
+  const c = { ...config("private-many"), privateBranches: { [repo]: ["feat/feedback-governance", "bug-feedback/"] } };
+  const io = { list: async () => [pr(1)], emit: async () => accepted() };
+  await poll(c, io);
+  const next = {
+    ...io,
+    list: async () => [
+      { ...pr(4), head: { ref: "feat/feedback-governance-fix" } },
+      { ...pr(3), head: { ref: "bug-feedback/42" } },
+      pr(2),
+      pr(1),
+    ],
+  };
+  assert.equal((await poll(c, next)).emitted, 1);
+});

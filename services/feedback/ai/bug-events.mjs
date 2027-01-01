@@ -52,6 +52,11 @@ export function watchDecisions(db, c, submit = signal) {
   );
   for (const table of ["feedback", "feedback_actions"]) {
     const split = table === "feedback_actions";
+    if (c.bugGovernance.notifySince)
+      db.exec(`CREATE TRIGGER IF NOT EXISTS bug_gap_${table} AFTER UPDATE OF decision ON ${table}
+    WHEN OLD.decision IS NULL AND NEW.decision='needs_info' AND NEW.reason LIKE 'BUG:%'
+    ${split ? "" : "AND NOT EXISTS(SELECT 1 FROM feedback_plans WHERE feedback_id=NEW.id)"}
+    BEGIN INSERT OR IGNORE INTO bug_pending VALUES(${split ? "NEW.feedback_id,NEW.action_key" : "NEW.id,''"},0);END;`);
     db.exec(`CREATE TRIGGER IF NOT EXISTS bug_change_${table} AFTER UPDATE OF decision ON ${table}
      WHEN OLD.decision IS NULL AND NEW.issue>0 AND (NEW.decision='created' OR
        (NEW.decision='duplicate' AND NEW.reason LIKE 'BUG:%'))
@@ -69,15 +74,23 @@ export function watchDecisions(db, c, submit = signal) {
   };
 }
 
-export function relevant(bug, rows) {
+export function relevant(bug, rows, repo, primary = repo) {
   return rows.some(
-    ({ number, pr }) =>
-      bug.issues?.includes(number) || (bug.pr && pr?.number === bug.pr) || (bug.sha && pr?.headRefOid === bug.sha),
+    ({ number, pr, repo: scope = primary }) =>
+      (!repo || repo === scope) &&
+      (bug.issues?.includes(number) || (bug.pr && pr?.number === bug.pr) || (bug.sha && pr?.headRefOid === bug.sha)),
   );
 }
 
 export async function forwardChange(c, item) {
-  if (c.repo !== item.repo || !c.bugGovernance?.changeRule) throw Error("bug_repository_mismatch");
+  const entry = c.bugGovernance?.repositories?.[item.repo];
+  if (
+    !c.bugGovernance?.changeRule ||
+    (c.bugGovernance.repositories
+      ? entry?.id !== item.repositoryId || entry?.owner !== item.owner
+      : c.repo !== item.repo)
+  )
+    throw Error("bug_repository_mismatch");
   const db = new DatabaseSync(join(c.bugGovernance.work, "queue.sqlite"), { readOnly: true });
   let rows;
   try {
@@ -85,7 +98,7 @@ export async function forwardChange(c, item) {
   } finally {
     db.close();
   }
-  if (!relevant(item.bug, rows)) return;
+  if (!relevant(item.bug, rows, item.repo, c.repo)) return;
   return signal(c, ["github", item.repositoryId, item.id]);
 }
 
