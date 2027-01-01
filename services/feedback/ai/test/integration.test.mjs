@@ -527,3 +527,41 @@ test("only the authenticated probe sees the version loaded at startup", async (t
     revision,
   );
 });
+
+test("a defect follows one configured owner from search to recovery, and a repeated report links the same issue", async (t) => {
+  const { inbox } = fixture(t);
+  inbox.accept(envelope());
+  const next = "c".repeat(64);
+  inbox.accept(envelope({ deliveryId: next }));
+  const writes = [];
+  const config = {
+    repo: "example/desktop",
+    issueRoutes: { assistant: "example/assistant" },
+    github: async (method, path, params) => {
+      if (method === "POST") {
+        writes.push(path);
+        return { number: 9 };
+      }
+      if (path === "search/issues") {
+        assert.match(params.q, /repo:example\/assistant /);
+        return { items: writes.length ? [{ number: 9, title: "对话无法确认" }] : [] };
+      }
+      assert.equal(path, "repos/example/assistant/issues/9");
+      return { number: 9, title: "对话无法确认" };
+    },
+  };
+  const tools = new FeedbackTools(inbox, config);
+  await assert.rejects(tools.findIssues({ deliveryId: id, area: "unapproved" }));
+  await tools.findIssues({ deliveryId: id, area: "assistant", query: "对话确认" });
+  await assert.rejects(tools.findIssues({ deliveryId: id, area: "product", query: "对话确认" }));
+  const saved = await new FeedbackTools(inbox, config).createIssue({
+    deliveryId: id,
+    title: "对话无法确认",
+    body: "操作跳转后重复要求登录",
+  });
+  assert.equal(saved.repository, "example/assistant");
+  await tools.findIssues({ deliveryId: next, area: "assistant", query: "对话确认" });
+  const linked = await tools.decide({ deliveryId: next, decision: "duplicate", reason: "同一问题", issueNumber: 9 });
+  assert.equal(linked.repository, "example/assistant");
+  assert.deepEqual(writes, ["repos/example/assistant/issues"]);
+});

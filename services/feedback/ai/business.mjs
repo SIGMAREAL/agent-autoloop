@@ -4,6 +4,7 @@ import { hash } from "../../../platforms/core/rbac.mjs";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { saveView } from "@agent-autoloop/a2ui";
 
+const approved = Symbol("verified control");
 const invite = "invitations.create";
 function load(path) {
   const s = lstatSync(path);
@@ -52,7 +53,7 @@ function writePermit(db, event, request, scope) {
     return { result: JSON.parse(old.receipt) };
   }
   const text = event.message.text.trim();
-  if (!(event.verifiedInvite === true && request.action === invite)) {
+  if (!event[approved]) {
     const cmd = /^确认操作 ([a-f0-9]{16})$/.exec(text);
     if (!cmd) {
       const token = randomBytes(8).toString("hex");
@@ -141,11 +142,31 @@ export const invitationFields = (z) => ({
   note: z.string().max(512).optional(),
   maxUses: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
 });
+export function writeTarget(service, request) {
+  const { method, uri } = destination(service, request);
+  if (method === "GET" || request.action === invite) throw Error("invalid_service_action");
+  return hash(JSON.stringify([service.origin, method, uri]));
+}
+export async function performApproved(db, c, actor, id, { request, target }) {
+  const service = load(c.businessFile);
+  if (target !== writeTarget(service, request)) throw Error("invalid_service_action");
+  const result = await execute(db, service, { id, actor, message: { text: "" }, [approved]: true }, request);
+  if (!result || result.error || result.ok === false || result.success === false) throw Error("missing_receipt");
+  return result;
+}
 export async function issueConfirmed(db, c, actor, id, body) {
   const service = load(c.businessFile),
     request = { action: invite, body };
-  const result = await execute(db, service, { id, actor, message: { text: "" }, verifiedInvite: true }, request);
-  if (!Array.isArray(result.codes) || result.codes.length !== body.count) throw Error("missing_receipt");
+  const result = await execute(db, service, { id, actor, message: { text: "" }, [approved]: true }, request);
+  if (
+    !Array.isArray(result.codes) ||
+    result.codes.length !== body.count ||
+    result.codes.some(
+      (row) => !row || typeof row.code !== "string" || !row.code.trim() || row.maxUses !== body.maxUses,
+    ) ||
+    new Set(result.codes.map((row) => row.code)).size !== body.count
+  )
+    throw Error("missing_receipt");
   return result.codes;
 }
 // A bare number elsewhere in a message may be a prefix, an expiry or a per-item limit.
@@ -171,7 +192,7 @@ function hasQuantity(text, count) {
 }
 export function businessTools(register, z, c, inbox, scope, controls) {
   if (!c.businessFile || !c.access?.direct) return;
-  const reply = (data) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
+  const reply = (data) => (data?.content ? data : { content: [{ type: "text", text: JSON.stringify(data) }] });
   const run = async (name, request) => {
     const events = scope(name);
     if (events.length !== 1) throw Error("single_delivery_required");
@@ -193,6 +214,10 @@ export function businessTools(register, z, c, inbox, scope, controls) {
       );
     }
     const service = load(c.businessFile);
+    if (events[0].remotePreview && destination(service, request).method !== "GET") {
+      if (!controls || !c.viewStore) throw Error("confirmation_unavailable");
+      return reply(await controls(c, inbox, events[0], "business", { request, target: writeTarget(service, request) }));
+    }
     const result = await execute(inbox.db, service, events[0], request);
     if (request.action !== invite || result.confirm) return reply(result);
     return reply({

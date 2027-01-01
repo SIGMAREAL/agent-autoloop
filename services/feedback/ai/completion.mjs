@@ -1,3 +1,4 @@
+import { owner } from "./issue-routes.mjs";
 import { validId } from "../../../platforms/core/policy.mjs";
 import { source as platformSource } from "../../../platforms/core/policy.mjs";
 import { dailyTable } from "./operations-view.mjs";
@@ -42,6 +43,7 @@ export function verifyDecisions(config, contextPath) {
           description: item.description,
           decision: item.decision,
           issueNumber: item.issue,
+          ...(config.issueRoutes && item.issue ? { repository: owner(db, config, id, item.action_key) } : {}),
           reason: item.reason,
         };
         if (item.decision) {
@@ -88,7 +90,7 @@ export function partialReceipt(config, partialResults, originalText = "") {
     );
     for (const item of result.completed) {
       const issue = Number.isSafeInteger(item.issueNumber)
-        ? `[#${item.issueNumber}](https://github.com/${config.repo}/issues/${item.issueNumber})`
+        ? `[#${item.issueNumber}](https://github.com/${item.repository ?? config.repo}/issues/${item.issueNumber})`
         : "";
       const status =
         item.decision === "created"

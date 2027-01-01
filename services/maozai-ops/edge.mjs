@@ -44,7 +44,7 @@ export default {
     const body = await req.json().catch(() => null);
     if (
       !body ||
-      !["view", "answer", "save", "start", "poll", "logout"].includes(body.op) ||
+      !["view", "answer", "save", "start", "poll", "logout", "exchange"].includes(body.op) ||
       !/^[a-f0-9]{64}$/.test(body.id)
     )
       return deny(400);
@@ -54,11 +54,13 @@ export default {
         ?.split(/; */)
         .find((t) => t.startsWith("__Host-" + name + "="))
         ?.split("=")[1];
+    const operationKey = "operation-" + body.id;
     const payload = {
       op: body.op,
       id: body.id,
       edits: body.edits,
       session: cookie("session"),
+      operationSession: cookie(operationKey),
       pending: cookie("pending"),
     };
     const result = await bridge
@@ -67,13 +69,17 @@ export default {
         body: JSON.stringify(payload),
       })
       .catch(() => deny(503));
-    const { data, status, session, pending } = result.ok ? await result.json() : { status: result.status };
+    const { data, status, session, pending, operationSession } = result.ok
+      ? await result.json()
+      : { status: result.status };
     const headers = new Headers({ ...safe, "Content-Type": "application/json" });
     const set = (key, value, age) =>
       headers.append(
         "Set-Cookie",
         "__Host-" + key + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" + age,
       );
+    if (operationSession) set(operationKey, operationSession, 1800);
+    if (body.op === "logout") set(operationKey, "", 0);
     if (pending) set("pending", pending, 600);
     if (session || body.op === "logout") {
       set("session", session || "", session ? 2592000 : 0);

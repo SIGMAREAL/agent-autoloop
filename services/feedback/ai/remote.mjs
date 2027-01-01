@@ -99,8 +99,18 @@ export function gateway(settings) {
     cache.expires = Date.now() + 15 * 60000;
     sessions.set(family, cache);
     if (Array.isArray(req.body)) return res.sendStatus(400);
+    if (
+      req.body?.method === "tools/call" &&
+      req.body.params?.name === "operate" &&
+      Object.keys(req.body.params.arguments || {}).some((k) => !["id", "rev", "op"].includes(k))
+    )
+      return res.sendStatus(400);
     const session = await openTools(config, null, {
       subject,
+      thread:
+        typeof req.body?.params?._meta?.["openai/session"] === "string"
+          ? req.body.params._meta["openai/session"]
+          : null,
       id,
       family,
       cache,

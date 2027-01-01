@@ -141,6 +141,40 @@ export function ingest(cfg, db, { backfill = 0 } = {}) {
             unlinkSync(file);
             continue;
           }
+          if (e.oauthInbox) {
+            if (
+              !c.access.direct ||
+              e.event !== "receive" ||
+              !/^[a-f0-9]{64}$/.test(e.oauthInbox) ||
+              !/^[a-f0-9]{64}$/.test(e.thread)
+            )
+              throw Error("invalid_review_source");
+            const remote = readOnly(join(c.stateDir, "remote", e.oauthInbox, "feedback.sqlite"));
+            try {
+              const entry = remote.prepare("SELECT id,envelope FROM feedback WHERE id=?").get(e.id);
+              const message = JSON.parse(entry.envelope);
+              if (
+                message.schema !== "petwins.mcp.request.v1" ||
+                !c.allowedConversations.includes(message.source.conversationId)
+              )
+                throw Error("invalid_review_source");
+              const binding = eventScope(c, entry);
+              accept(db, {
+                ...binding,
+                id: hash("oauth" + entry.id),
+                scope: hash(binding.scope + e.thread),
+                client: "oauth",
+                event: "receive",
+                at: e.at,
+                text: message.message.text,
+              });
+            } finally {
+              remote.close();
+            }
+            unlinkSync(file);
+            collected++;
+            continue;
+          }
           const inbox = open(c);
           const entries =
             e.event === "send" && !e.id

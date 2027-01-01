@@ -41,7 +41,9 @@ export function View({ request }) {
       document.title = data.control
         ? blocks.AccessMatrix
           ? "猫在助手 · 权限管理"
-          : "猫在助手 · 邀请码"
+          : blocks.Notice?.kind === "business"
+            ? "猫在助手 · 后台变更"
+            : "猫在助手 · 邀请码"
         : data.document
           ? "猫在助手 · 会话详情"
           : "猫在运营 · 实时分析";
@@ -124,6 +126,7 @@ export function View({ request }) {
   if (!screen) {
     const sign = [401, 403, 410].includes(error);
     const info = {
+      428: "请回到原对话，点卡片里的「查看详情」或「查看或修改详情」。只有你可以打开这次操作。",
       460: "正在退出飞书登录…",
       461: "无法确认服务端已退出，请联网后重试。",
       401: "首次查看请使用牧神午后的飞书账号确认身份。授权后回到此页即可。",
@@ -142,18 +145,20 @@ export function View({ request }) {
             ? "正在读取最新数据"
             : login
               ? "请在飞书确认登录"
-              : error === 403
-                ? "没有查看权限"
-                : sign
-                  ? "登录后查看"
-                  : error === 404
-                    ? "未找到视图"
-                    : "暂时无法加载"
+              : error === 428
+                ? "请从原对话打开"
+                : error === 403
+                  ? "没有查看权限"
+                  : sign
+                    ? "登录后查看"
+                    : error === 404
+                      ? "未找到视图"
+                      : "暂时无法加载"
         }
         description={
           login
             ? "仅授权你本人发起的登录。请核对以下验证码，确认后回到此页。"
-            : info[error] || (error ? "数据源暂不可用，请稍后刷新。" : "正在核验飞书身份和访问权限。")
+            : info[error] || (error ? "数据源暂不可用，请稍后刷新。" : "正在核验访问权限。")
         }
       >
         {login ? (

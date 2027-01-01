@@ -500,7 +500,7 @@ export default function Controls({ screen, theme, logout, busy, load, answer }) 
         actions={btn("刷新", ArrowClockwiseIcon, () => load({}), busy, "ghost")}
       />
       <main className={"canvas desk " + (batch ? "" : "document")}>
-        <h1>{matrix ? "权限管理" : batch ? "批次详情" : "邀请码管理"}</h1>
+        <h1>{meta.detail ? meta.detail.title : matrix ? "权限管理" : batch ? "批次详情" : "邀请码管理"}</h1>
         {!batch && (meta.notice || meta.status === "expired") && (
           <div role="status" className="desk-note">
             {meta.status === "idle" && !meta.notice?.startsWith("未") && <CheckCircleIcon size={18} />}
@@ -512,7 +512,23 @@ export default function Controls({ screen, theme, logout, busy, load, answer }) 
             {message}
           </div>
         )}
-        {matrix ? (
+        {meta.detail ? (
+          <LayerCard className="desk-panel">
+            {meta.detail.rows.map(([key, value], i) => (
+              <div key={i} className="desk-line">
+                <span>{key}</span>
+                <b style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value}</b>
+              </div>
+            ))}
+            {meta.detail.note && <p>{meta.detail.note}</p>}
+            {meta.status === "pending" && (
+              <div className="desk-actions">
+                {btn("取消", null, () => submit("cancel"), busy, "ghost")}
+                {btn(meta.detail.confirm, null, () => submit("confirm"), busy, "primary")}
+              </div>
+            )}
+          </LayerCard>
+        ) : matrix ? (
           <Permissions key={meta.rev} {...{ meta, preview, matrix, submit, busy }} />
         ) : batch ? (
           <Batch {...{ meta, batch, notify }} />

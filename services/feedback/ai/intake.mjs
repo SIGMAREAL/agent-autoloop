@@ -40,6 +40,7 @@ export class Inbox {
         metadata TEXT NOT NULL,PRIMARY KEY(feedback_id,position));
       CREATE TABLE IF NOT EXISTS media_recovery_decisions(feedback_id TEXT NOT NULL,decision TEXT NOT NULL,
         reason TEXT NOT NULL,recovered_from TEXT NOT NULL,at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS issue_routes(delivery TEXT,action TEXT,area TEXT,repo TEXT,PRIMARY KEY(delivery,action));
       CREATE TABLE IF NOT EXISTS issue_cards(feedback_id TEXT PRIMARY KEY,issue INTEGER NOT NULL,
         state TEXT NOT NULL DEFAULT 'pending',payload TEXT,message_id TEXT);
       CREATE TABLE IF NOT EXISTS feedback_plans(feedback_id TEXT PRIMARY KEY,plan TEXT NOT NULL);
