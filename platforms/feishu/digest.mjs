@@ -9,13 +9,7 @@ const column = (width, element) => ({
   vertical_align: "center",
   elements: [element],
 });
-const text = (content) => ({ tag: "div", text: { tag: "plain_text", content, lines: 1, text_size: "normal" } });
-const shorten = (s, n) =>
-  Array.from(s).length > n
-    ? Array.from(s)
-        .slice(0, n - 1)
-        .join("") + "…"
-    : s;
+const label = (content) => ({ tag: "div", text: { tag: "plain_text", content, text_size: "notation" } });
 
 export async function digestCard(title, { items, digest }, image) {
   const rows = await Promise.all(
@@ -25,7 +19,7 @@ export async function digestCard(title, { items, digest }, image) {
       const key = isAvatarUrl(item.avatarUrl) ? await image?.(item.avatarUrl) : null;
       const columns = [
         column("auto", { tag: "markdown", content: "[#" + item.number + "](" + url + ")" }),
-        column("auto", text(shorten(item.badge, 13))),
+        column("weighted", label(item.badge)),
         column(
           "auto",
           imageKey(key)
@@ -38,15 +32,16 @@ export async function digestCard(title, { items, digest }, image) {
                 scale_type: "crop_center",
                 preview: false,
               }
-            : text("👤"),
+            : label("👤"),
         ),
-        column("auto", text(shorten(item.login, 14))),
-        column(
-          "weighted",
-          text((item.status === "待合并" ? "" : "【" + item.status + "】") + shorten(item.subject, 96)),
-        ),
+        column("weighted", label(item.login)),
+        column("auto", label(item.status)),
       ];
-      return { tag: "column_set", flex_mode: "none", horizontal_spacing: "6px", columns };
+      // A trailing column loses the entire subject on narrow Feishu clients.
+      return [
+        { tag: "column_set", flex_mode: "none", horizontal_spacing: "6px", columns },
+        { tag: "div", text: { tag: "plain_text", content: item.subject, text_size: "normal" } },
+      ];
     }),
   );
   const footer = {
@@ -62,7 +57,7 @@ export async function digestCard(title, { items, digest }, image) {
     schema: "2.0",
     config: { wide_screen_mode: true, update_multi: true, enable_forward: false },
     header: { template: "blue", title: { tag: "plain_text", content: title } },
-    body: { vertical_spacing: "6px", elements: [...rows, footer] },
+    body: { vertical_spacing: "6px", elements: [...rows.flat(), footer] },
   };
   if (Buffer.byteLength(JSON.stringify(card)) > 30000) throw Error("digest_too_large");
   return card;

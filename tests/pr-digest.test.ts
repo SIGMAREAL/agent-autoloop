@@ -113,3 +113,14 @@ test("a poll can deliver another repository's earlier PR last without splitting 
   await open().add(pr(4, 44), 4, at + 46 * 60000);
   assert.equal(calls[3].ref, "om_1");
 });
+test("mobile titles use the full card width and wrap without truncation or Markdown", async (t) => {
+  const { open, calls } = setup(t);
+  const item = { ...pr(102, 0), author: "SIGMAREAL", state: "closed", mergedAt: new Date(at).toISOString() };
+  await open().add(item, 1, at);
+  const [metadata, subject] = calls[0].content.body.elements;
+  assert.match(JSON.stringify(metadata), /已合并/);
+  assert.equal(subject.tag, "div");
+  assert.equal(subject.text.tag, "plain_text");
+  assert.equal(subject.text.content, item.title);
+  assert.equal(subject.text.lines, undefined);
+});
