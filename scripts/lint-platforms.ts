@@ -13,7 +13,11 @@ export function checkImports(path: string, source: string, errors: string[]) {
     if (isBuiltin(s)) return;
     if (
       s === "pg" &&
-      ["services/notifications/package.json", "services/notifications/creation/main.mjs"].includes(path)
+      [
+        "services/notifications/package.json",
+        "services/notifications/creation/main.mjs",
+        "services/notifications/wecom-listener.mjs",
+      ].includes(path)
     )
       return;
     if (layer === "plugins") {

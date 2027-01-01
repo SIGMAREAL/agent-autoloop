@@ -10,7 +10,7 @@ import { judge } from "./realtime.mjs";
 import { evaluate } from "./review-model.mjs";
 import { store, follow, repo } from "./review.mjs";
 import { ghRequest } from "./github.mjs";
-export async function collectNotifications(path) {
+function approvedReader(path) {
   const cfg = privateFile(path);
   if (!cfg.outbound) return;
   authorize(cfg, "raw");
@@ -18,11 +18,46 @@ export async function collectNotifications(path) {
   const source = privateFile(cfg.recipientAI);
   if (source.access.file !== cfg.file || source.access.route !== "private" || !source.rawProductionData)
     throw Error("invalid_review_source");
+  return { cfg, config: source.operationsStats };
+}
+export async function collectNotifications(path) {
+  const reader = approvedReader(path);
+  if (!reader) return;
+  const { cfg, config } = reader;
   const db = store(cfg.db);
   try {
-    return await observeDeliveries(db, (request) => queryProductionData(source.operationsStats, request));
+    return await observeDeliveries(db, (request) => queryProductionData(config, request));
   } finally {
     db.close();
+  }
+}
+async function watch(path, signal, notify) {
+  let delay = 1000;
+  while (!signal.aborted) {
+    try {
+      const reader = approvedReader(path);
+      if (!reader) return;
+      const { listenerClient, subscribe } = await import("../../notifications/wecom-listener.mjs");
+      let initial = true;
+      await subscribe(
+        listenerClient(reader.config),
+        async () => {
+          const rows = await collectNotifications(path);
+          if (rows === undefined) throw Error("notification_disabled");
+          console.log(JSON.stringify({ wecom: initial ? "listening" : "commit", at: new Date().toISOString() }));
+          initial = false;
+          delay = 1000;
+          notify();
+        },
+        signal,
+      );
+    } catch {
+      if (!signal.aborted) {
+        console.error("review_notifications_deferred");
+        await wait(delay, undefined, { signal }).catch(() => {});
+        delay = Math.min(60000, delay * 2);
+      }
+    }
   }
 }
 async function catalog(api) {
@@ -71,26 +106,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     await collectNotifications(path);
     await cycle(path, { once: true });
   } else if (cmd === "serve") {
-    let reading = false;
-    const update = async () => {
-      if (reading) return;
-      reading = true;
-      try {
-        await collectNotifications(path);
-      } catch {
-        console.error("review_notifications_deferred");
-      } finally {
-        reading = false;
-      }
-    };
-    const timer = setInterval(update, 30000);
-    void update();
-    let stop = false;
-    process.on("SIGTERM", () => {
-      stop = true;
-    });
+    const shutdown = new AbortController();
     let last = 0;
-    while (!stop) {
+    process.once("SIGTERM", () => shutdown.abort());
+    process.once("SIGINT", () => shutdown.abort());
+    const watcher = watch(path, shutdown.signal, () => {
+      last = 0;
+    });
+    while (!shutdown.signal.aborted) {
       if (Date.now() - last < 30000 && !readdirSync(privateFile(path).feed).some((n) => n.endsWith(".json"))) {
         await wait(3000);
         continue;
@@ -102,8 +125,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
         console.error("private_review_cycle_deferred");
         await wait(30000);
       }
-      if (!stop) await wait(2500);
+      if (!shutdown.signal.aborted) await wait(2500);
     }
-    clearInterval(timer);
+    await watcher;
   } else throw Error("expected_once_or_serve");
 }
