@@ -1,3 +1,4 @@
+import { capture } from "../../platforms/core/review-feed.mjs";
 import { output } from "../../platforms/core/policy.mjs";
 import { messageView, reportView } from "../../packages/a2ui/design.mjs";
 
@@ -46,5 +47,20 @@ export async function deliver(config, event, id, send) {
         },
       ])
     : messageView(event.title, event.message);
-  return adapter.post(target, view, event.url, send);
+  const trace = {
+    id: event.id,
+    event: "send",
+    scope: id,
+    type: event.type,
+    title: event.title,
+    text: event.message,
+    metrics: event.metrics,
+  };
+  try {
+    await adapter.post(target, view, event.url, send);
+    void capture(config, { ...trace, result: "ok" });
+  } catch (error) {
+    void capture(config, { ...trace, result: "failed", error: String(error) });
+    throw error;
+  }
 }

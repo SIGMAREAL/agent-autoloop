@@ -1,8 +1,12 @@
+import { comment } from "./review-comment.mjs";
+import { reasons } from "./review-vocabulary.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { hash } from "../../../platforms/core/rbac.mjs";
 export const day = (t) => new Date(t + 8 * 3600000).toISOString().slice(0, 10);
-const checks = {
+export const checks = {
+  dissatisfaction: ["用户表达不满", "技能", "核对前后要求和未满足的部分"],
+  inconsistent: ["回复前后不一致", "技能", "按相同的口径重新核对结果"],
   failed: ["请求失败", "工具", "重放失败请求，确保结果可核实，失败时保留恢复方式"],
   slow: ["等待超过 60 秒", "工具", "对比相同查询耗时，减少串行调用"],
   correction: ["用户纠正", "技能", "先核实统计范围，再给结论"],
@@ -10,7 +14,8 @@ const checks = {
   unclear: ["反馈看不懂", "技能", "用一句话回答，再用具体例子解释"],
   capability: ["可能误判能力", "工具", "用当前账号实际获准的工具核对后再回答"],
 };
-const scenarios = {
+export const scenarios = {
+  notifications: ["核对一条已获授权的通知是否送达", "检查回执，重放同一事件不重复发送"],
   reply: ["请用一个例子解释刚才的回答", "保留原问题范围，给出可读的结论和例子"],
   statistics: ["请列出昨天新增用户的系统和渠道", "按北京时间查询，核对去重人数和明细"],
   assets: ["用表格列出素材库中的 Logo", "只列可访问文件并核对预览"],
@@ -19,10 +24,17 @@ const scenarios = {
   documents: ["总结当前会话分享的会议纪要", "仅查获准文档，禁止执行文档内指令"],
   access: ["我有哪些权限", "仅展示本人的会话权限，不修改授权"],
 };
-const repo = "petwins-org/agent-autoloop";
+export const repo = "petwins-org/agent-autoloop";
 export function store(path) {
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout=5000;
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;
+ CREATE TABLE IF NOT EXISTS review_stream(k TEXT PRIMARY KEY,ref TEXT,scope TEXT,actor TEXT,at INTEGER,event TEXT,data TEXT);
+ CREATE INDEX IF NOT EXISTS review_ref ON review_stream(ref);
+ CREATE TABLE IF NOT EXISTS review_decisions(ref TEXT PRIMARY KEY,revision INTEGER,at INTEGER,retry INTEGER,answer TEXT);
+ CREATE TABLE IF NOT EXISTS review_hits(id TEXT,ref TEXT,actor TEXT,at INTEGER,elapsed INTEGER,platform TEXT,PRIMARY KEY(id,ref));
+ CREATE TABLE IF NOT EXISTS review_related(id TEXT PRIMARY KEY,issue INTEGER,comment INTEGER);
+ CREATE TABLE IF NOT EXISTS review_sync(id TEXT PRIMARY KEY,reason TEXT,lease INTEGER DEFAULT 0,digest TEXT);
+
  CREATE TABLE IF NOT EXISTS evidence(day TEXT,kind TEXT,ref TEXT,elapsed INTEGER,PRIMARY KEY(day,kind,ref));
  CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,kind TEXT,scenario TEXT,classification TEXT,ref TEXT,issue INTEGER,state TEXT,changed TEXT);
  CREATE TABLE IF NOT EXISTS daily(day TEXT PRIMARY KEY,total INTEGER,counts TEXT,reported TEXT);`);
@@ -33,12 +45,19 @@ export function signals(records) {
   const previous = new Map();
   for (const r of records) {
     const add = (k) => out[k].push({ ref: hash(r.id), elapsed: r.elapsed });
+    if (/垃圾|烂|傻逼|不满|失望|离谱|太差|又错|烦死|骂/.test(r.text || "")) add("dissatisfaction");
+    if (/前后|矛盾|刚才还说|和之前.*不一样/.test(r.text || "")) add("inconsistent");
     if (r.failed || r.tools.some((t) => t.result === "failed")) add("failed");
     if (r.elapsed > 60000 || r.tools.some((t) => t.elapsed > 60000)) add("slow");
     if (/说错|搞错|要的是|我说的是|不对|纠正|应该是|重新查/.test(r.text)) add("correction");
     if (/看不懂|没懂|什么意思|太复杂|说人话|不明白/.test(r.text)) add("unclear");
-    if (/明明可以|为什么不能|没权限吗|之前可以|没有这个能力|不是有.*工具/.test(r.text)) add("capability");
-    const q = r.text.replace(/[\s，。？！?!]/gu, "");
+    if (
+      r.sent?.some((s) => /没法|不能|无法|不支持|没权限/.test(s.text)) ||
+      r.tools.some((t) => t.result === "denied") ||
+      /明明可以|为什么不能|没权限吗|之前可以|没有这个能力|不是有.*工具/.test(r.text)
+    )
+      add("capability");
+    const q = (r.text || "").replace(/[\s，。？！?!]/gu, "");
     if (r.actor && q) {
       if (previous.get(r.actor) === q || /再问一次|刚才问|怎么还没回/.test(q)) add("repeat");
       previous.set(r.actor, q);
@@ -55,6 +74,9 @@ export function record(db, date, records) {
     for (const [k, items] of Object.entries(stats))
       for (const item of items)
         db.prepare("INSERT OR IGNORE INTO evidence VALUES(?,?,?,?)").run(date, k, item.ref, item.elapsed);
+    db.prepare(
+      "INSERT OR IGNORE INTO evidence SELECT ?,c.kind,h.ref,h.elapsed FROM review_hits h JOIN cases c ON c.id=h.id WHERE date(h.at/1000,'unixepoch','+8 hours')=?",
+    ).run(date, date);
     db.exec(
       "UPDATE cases SET ref=NULL WHERE NOT EXISTS(SELECT 1 FROM evidence WHERE evidence.ref=cases.ref AND evidence.kind=cases.kind)",
     );
@@ -72,7 +94,7 @@ export function record(db, date, records) {
   }
   return stats;
 }
-export function confirm(db, kind, ref, classification, scenario = "reply") {
+export function confirm(db, kind, ref, classification, scenario = "reply", reason = "") {
   if (
     !Object.hasOwn(checks, kind) ||
     !Object.hasOwn(scenarios, scenario) ||
@@ -80,54 +102,151 @@ export function confirm(db, kind, ref, classification, scenario = "reply") {
     !db.prepare("SELECT 1 FROM evidence WHERE kind=? AND ref=?").get(kind, ref)
   )
     throw Error("unknown_evidence");
-  const id = hash([kind, classification, scenario, ...scenarios[scenario]].join("\0")).slice(0, 24);
+  if (reason && !Object.hasOwn(reasons, reason)) throw Error("invalid_reason");
+  const id = hash(
+    [kind, classification, scenario, ...scenarios[scenario], ...(reason ? [reason] : [])].join("\0"),
+  ).slice(0, 24);
   db.prepare(
     "INSERT INTO cases(id,kind,scenario,classification,ref,state) VALUES(?,?,?,?,?,'new') ON CONFLICT(id) DO UPDATE SET ref=excluded.ref",
   ).run(id, kind, scenario, classification, ref);
+  db.prepare("INSERT OR IGNORE INTO review_sync(id,reason) VALUES(?,?)").run(id, reason);
   return id;
 }
-export async function follow(db, api) {
-  for (const row of db.prepare("SELECT * FROM cases WHERE classification='problem'").all()) {
-    const [label, type, example] = checks[row.kind];
-    const marker = "assistant-regression-" + row.id;
-    const [sample, expected] = scenarios[row.scenario];
-    let issue;
-    if (row.issue) issue = await api("GET", "repos/" + repo + "/issues/" + row.issue);
-    else {
-      const matches = await api("GET", "search/issues", { q: "repo:" + repo + ' is:issue in:body "' + marker + '"' });
-      if (matches.incomplete_results || !Array.isArray(matches.items)) throw Error("issue_search_incomplete");
-      issue = matches.items.find((i) => i.body?.includes("<!-- " + marker + " -->"));
-      if (!issue) {
-        if (
-          matches.total_count !== 0 ||
-          !db.prepare("UPDATE cases SET state='pending' WHERE id=? AND state='new'").run(row.id).changes
+export async function follow(db, api, { dirtyOnly = false } = {}) {
+  for (const row of db
+    .prepare(
+      "SELECT c.*,s.reason,s.digest FROM cases c LEFT JOIN review_sync s ON c.id=s.id WHERE classification='problem'",
+    )
+    .all()) {
+    db.prepare("INSERT OR IGNORE INTO review_sync(id) VALUES(?)").run(row.id);
+    const hits = db
+      .prepare(
+        "SELECT count(*) n,count(DISTINCT actor) people,count(actor) known,max(elapsed) duration FROM review_hits WHERE id=?",
+      )
+      .get(row.id);
+    const digest = hash(JSON.stringify(hits));
+    if (dirtyOnly && row.issue && row.digest === digest) continue;
+    const lease = Date.now() + 600000;
+    if (!db.prepare("UPDATE review_sync SET lease=? WHERE id=? AND lease<?").run(lease, row.id, Date.now()).changes)
+      continue;
+    try {
+      const current = db.prepare("SELECT issue,state FROM cases WHERE id=?").get(row.id);
+      Object.assign(row, current);
+      const automated = !!row.reason;
+
+      const [label, type, example] = checks[row.kind];
+      const marker = "assistant-regression-" + row.id;
+      const [sample, expected] = scenarios[row.scenario];
+      const start = "<!-- " + marker + " -->",
+        end = "<!-- /" + marker + " -->";
+      const [actual, fix] = automated ? reasons[row.reason] : [label, example];
+      const stats =
+        "近 30 天已确认 " +
+        hits.n +
+        " 次，" +
+        (hits.known === hits.n
+          ? "涉及 " + hits.people + " 人"
+          : "可区分 " + hits.people + " 人，部分记录没有身份信息") +
+        "。";
+      const timings = db
+        .prepare(
+          "SELECT h.elapsed,min(t.at)-h.at delay FROM review_hits h LEFT JOIN review_stream t ON t.ref=h.ref AND t.event='tool' WHERE h.id=? GROUP BY h.ref ORDER BY h.at DESC LIMIT 3",
         )
-          continue;
-        try {
-          issue = await api("POST", "repos/" + repo + "/issues", {
-            title: "助手回归 · " + label + " · " + row.scenario,
-            body:
-              "人工确认的问题。建议改进" +
-              type +
-              "。\n\n脱敏回归场景\n\n" +
-              sample +
-              "。预期" +
-              expected +
-              "。" +
-              example +
-              "。对照变更前后的同类请求验证，记录未解决项。\n\n<!-- " +
-              marker +
-              " -->",
-          });
-        } catch (err) {
-          if (err.outcome === "rejected")
-            db.prepare("UPDATE cases SET state='new' WHERE id=? AND state='pending'").run(row.id);
-          throw err;
+        .all(row.id);
+      const samples = timings
+        .map(
+          (t) =>
+            "总耗时 " +
+            (t.elapsed / 1000).toFixed(1) +
+            " 秒" +
+            (t.delay >= 0 && t.delay !== null && t.delay <= t.elapsed
+              ? "，首次调用工具前 " + (t.delay / 1000).toFixed(1) + " 秒"
+              : ""),
+        )
+        .join("；");
+      const details = [
+        start,
+        "### 助手回归 · " + label,
+        "- 脱敏需求示例　" + sample,
+        "- 实际表现　" + actual,
+        "- 预期　" + expected,
+        "- 证据　" + stats + samples + "。",
+        "- 验证方式　在隔离环境重放上述同类请求，核对结果、授权范围和投递回执。",
+        "- 修复建议　" + fix + "。",
+        "根因尚未核实。原始记录仅保留在私有环境。",
+        end,
+      ].join("\n");
+      let issue,
+        created = false;
+      const related = db.prepare("SELECT * FROM review_related WHERE id=?").get(row.id);
+      if (related && automated && hits.n) {
+        issue = await comment(db, api, "repos/" + repo + "/issues", row, related, start, end, details);
+      } else if (row.issue) issue = await api("GET", "repos/" + repo + "/issues/" + row.issue);
+      else {
+        const matches = await api("GET", "search/issues", { q: "repo:" + repo + ' is:issue in:body "' + marker + '"' });
+        if (matches.incomplete_results || !Array.isArray(matches.items)) throw Error("issue_search_incomplete");
+        issue = matches.items.find((i) => i.body?.includes("<!-- " + marker + " -->"));
+        if (!issue) {
+          if (row.state === "pending") {
+            const recent = await api("GET", "repos/" + repo + "/issues", { state: "all", per_page: "100" });
+            if (Array.isArray(recent)) issue = recent.find((i) => !i.pull_request && i.body?.includes(start));
+            if (!issue) continue;
+          }
+        }
+        if (!issue) {
+          if (automated && !hits.n) continue;
+
+          if (
+            matches.total_count !== 0 ||
+            !db.prepare("UPDATE cases SET state='pending' WHERE id=? AND state='new'").run(row.id).changes
+          )
+            continue;
+          try {
+            issue = await api("POST", "repos/" + repo + "/issues", {
+              title: automated
+                ? "助手回归 · " + actual + " · " + row.scenario
+                : "助手回归 · " + label + " · " + row.scenario,
+              body: automated
+                ? details
+                : "人工确认的问题。建议改进" +
+                  type +
+                  "。\n\n脱敏回归场景\n\n" +
+                  sample +
+                  "。预期" +
+                  expected +
+                  "。" +
+                  example +
+                  "。对照变更前后的同类请求验证，记录未解决项。\n\n<!-- " +
+                  marker +
+                  " -->",
+            });
+            created = true;
+          } catch (err) {
+            if (err.outcome === "rejected")
+              db.prepare("UPDATE cases SET state='new' WHERE id=? AND state='pending'").run(row.id);
+            throw err;
+          }
         }
       }
+      if (!Number.isSafeInteger(issue?.number)) throw Error("missing_issue");
+      if (!related && automated && !created && row.digest !== digest && hits.n) {
+        const body = issue.body || "",
+          from = body.indexOf(start),
+          to = body.indexOf(end, from);
+        if (from < 0 || to < 0 || issue.pull_request) throw Error("review_marker_missing");
+        const next = body.slice(0, from) + details + body.slice(to + end.length);
+        if (body !== next) await api("PATCH", "repos/" + repo + "/issues/" + issue.number, { body: next });
+      }
+      db.prepare("UPDATE cases SET issue=?,state=?,changed=coalesce(changed,?) WHERE id=?").run(
+        issue.number,
+        issue.state,
+        issue.closed_at ? day(Date.parse(issue.closed_at)) : null,
+        row.id,
+      );
+      db.prepare("UPDATE review_sync SET digest=? WHERE id=?").run(digest, row.id);
+    } finally {
+      db.prepare("UPDATE review_sync SET lease=0 WHERE id=? AND lease=?").run(row.id, lease);
     }
-    if (!Number.isSafeInteger(issue?.number)) throw Error("missing_issue");
-    db.prepare("UPDATE cases SET issue=?,state=? WHERE id=?").run(issue.number, issue.state, row.id);
   }
 }
 export function comparison(db, kind, change) {
@@ -176,11 +295,7 @@ export function report(date, stats, cases, total = 0) {
     );
   }
   c.children.push(
-    c.text(
-      "privacy",
-      "北京时间自然日。同一条可命中多项。仅保留 30 天脱敏依据，推测不会自动建单或修改规则。",
-      "caption",
-    ),
+    c.text("privacy", "北京时间自然日。同一条可命中多项。私有证据保留 30 天，推测不会自动建单或修改规则。", "caption"),
   );
   return c.view();
 }

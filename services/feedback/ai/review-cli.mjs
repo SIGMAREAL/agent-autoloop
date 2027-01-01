@@ -1,3 +1,5 @@
+import { observed, prune } from "./realtime.mjs";
+import { authorized } from "./review-source.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +20,7 @@ export function records(config, date) {
     for (const file of config.inboxes) {
       const c = read(file);
       const rule = c.access;
-      if (rule.file !== config.file || !["private", "ops", "team", "group", "bugs"].includes(rule.route))
+      if (rule.file !== config.file || !["private", "ops", "team", "group", "bugs", "slack"].includes(rule.route))
         throw Error("unapproved_inbox");
       const route = policy(config.file).routes[rule.route];
       if (route.realm !== rule.realm || route.platform !== c.platform || rule.direct !== route.direct)
@@ -87,7 +89,9 @@ async function main() {
       return;
     }
     if (!["review", "report", "preview"].includes(cmd)) throw Error("unknown_task");
-    const list = records(cfg, date);
+    prune(db);
+    const recent = cfg.feed ? observed(db, date).filter((e) => authorized(cfg, e)) : [];
+    const list = [...new Map([...records(cfg, date), ...recent].map((e) => [e.id, e])).values()];
     const stats = record(db, date, list);
     if (cmd === "review")
       await follow(db, (...args) => {

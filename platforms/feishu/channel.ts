@@ -1,3 +1,4 @@
+import { capture } from "@agent-autoloop/platform-core/review-feed";
 import { checkChannel } from "@agent-autoloop/platform-core";
 import { assetResolver } from "./previews.mjs";
 import { createHash } from "node:crypto";
@@ -256,10 +257,27 @@ export default async function replies({ hub, options, signal, log }: Context) {
             }
           }
         }
+        void capture(root, {
+          event: "send",
+          card: card.id,
+          version: card.version,
+          text: card.result || card.text,
+          title: card.title,
+          result: "ok",
+        });
         await hub.delivered(card.id, card.version, ref);
       } catch (error) {
         const message = String(error).slice(-500);
         log(`reply card ${card.id}: ${message}`);
+        void capture(root, {
+          event: "send",
+          card: card.id,
+          version: card.version,
+          text: card.result || card.text,
+          title: card.title,
+          result: "failed",
+          error: String(error),
+        });
         await hub.failed(card.id, card.version, message);
       } finally {
         busy = false;

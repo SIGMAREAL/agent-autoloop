@@ -1,3 +1,4 @@
+import { capture } from "../../../platforms/core/review-feed.mjs";
 import { check } from "./authorization.mjs";
 import { source } from "../../../platforms/core/policy.mjs";
 import { statusRequest } from "./bug-question.mjs";
@@ -727,7 +728,17 @@ export function createIngress({ inbox, token, respond, control, config, maxBody 
         if (!control || !config?.access?.direct) throw Error("invalid_control");
         return reply(200, control(e));
       }
-      reply(200, respond && e.schema === "ops.confirm.v1" ? respond(e) : inbox.accept(e));
+      if (respond && e.schema === "ops.confirm.v1") return reply(200, respond(e));
+      const receipt = inbox.accept(e);
+      reply(200, receipt);
+      if (receipt.accepted && !receipt.duplicate)
+        void capture(config, {
+          event: "receive",
+          id: e.deliveryId,
+          source: e.source,
+          text: e.message?.text,
+          at: Date.now(),
+        });
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {
