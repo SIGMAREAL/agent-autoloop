@@ -8,6 +8,20 @@ import { Header, Share } from "@maozai/ui";
 import { templateFor } from "@maozai/a2ui";
 import { RichText } from "./messages/rich-text.jsx";
 import { ArticleIcon, GitBranchIcon, ClipboardTextIcon, ChartBarIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
+function TrendLine({ points }) {
+  const values = points.map((p) => p.value),
+    lo = Math.min(...values),
+    span = Math.max(...values) - lo;
+  const coords = values.map((v, i) => [10 + (i * 580) / (values.length - 1), span ? 94 - (84 * (v - lo)) / span : 52]);
+  return (
+    <svg viewBox="0 0 600 104" className="doc-trend" aria-hidden="true">
+      <polyline fill="none" stroke="currentColor" strokeWidth="3" points={coords.join(" ")} />
+      {coords.map(([x, y], i) => (
+        <circle key={i} fill="currentColor" cx={x} cy={y} r="4" />
+      ))}
+    </svg>
+  );
+}
 const families = {
   Message: ["助手回答", ArticleIcon],
   Entity: ["开发动态", GitBranchIcon],
@@ -135,18 +149,27 @@ export function Document({ screen, theme, logout, busy, submit, authorizeExport 
             ))}
           </div>
         );
+      case "Funnel":
       case "Ranking":
       case "Trend":
         return (
           <div key={id}>
             <strong>{n.data.label}</strong>
+            {n.type === "Trend" && n.data.values.length > 1 && <TrendLine points={n.data.values} />}
             {n.data.values.map(({ label, value }, i) => (
               <div key={i} className="doc-series">
                 <span>{label}</span>
-                <div className="usage">
-                  <div style={{ width: (value * 100) / Math.max(1, ...n.data.values.map((row) => row.value)) + "%" }} />
+                <div className="usage" data-funnel={n.type === "Funnel" || undefined}>
+                  <div
+                    style={{
+                      width:
+                        (Math.abs(value) * 100) / Math.max(1, ...n.data.values.map((row) => Math.abs(row.value))) + "%",
+                    }}
+                  />
                 </div>
-                <b>{value.toLocaleString()}</b>
+                <b>
+                  {value.toLocaleString()} {n.data.values[i].unit}
+                </b>
               </div>
             ))}
           </div>

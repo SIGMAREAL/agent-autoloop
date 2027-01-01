@@ -221,6 +221,7 @@ export async function openTools(path, contextPath, remote) {
         },
       );
     }
+    const replyGuide = readFileSync(new URL("./reply-guide.md", import.meta.url), "utf8");
     register(
       "read_context",
       "Read only the current Autoloop task context supplied by the trusted worker, not arbitrary paths.",
@@ -235,7 +236,7 @@ export async function openTools(path, contextPath, remote) {
               type: "text",
               text: JSON.stringify({
                 ...context,
-                replyGuide: readFileSync(new URL("./reply-guide.md", import.meta.url), "utf8"),
+                replyGuide,
                 settings: same && config.access.direct ? preferences(config, events[0].actor.actor) : undefined,
                 groups: config.library.groups
                   .filter((g) => config.access.direct || config.allowedConversations.includes(hash(g.chat)))
@@ -278,7 +279,13 @@ export async function openTools(path, contextPath, remote) {
           const context = readContext();
           return {
             content: [
-              { type: "text", text: JSON.stringify(context) },
+              {
+                type: "text",
+                text: JSON.stringify({
+                  ...context,
+                  replyGuide,
+                }),
+              },
               ...current().flatMap((id) => tools.readFeedback({ deliveryId: id }).content),
             ],
           };

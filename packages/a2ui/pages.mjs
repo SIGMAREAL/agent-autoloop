@@ -35,6 +35,7 @@ export function documentLink(view, page) {
   const kind = templateFor(surface.surfaceId).name;
   // Live analyses and expiring shares already have their own destinations.
   if (
+    surface.dataModel?.inline ||
     surface.dataModel?.control ||
     kind === "Resource" ||
     surface.components.some((c) => c.id === "open_report" || c.component === "Steps")
@@ -43,7 +44,7 @@ export function documentLink(view, page) {
   let visual = "";
   for (const node of surface.components) {
     if (node.component === "Decision") return;
-    if (["Trend", "Ranking"].includes(node.component)) visual = "查看图表";
+    if (["Trend", "Ranking", "Funnel"].includes(node.component)) visual = "查看图表";
     if (node.component === "Text") {
       const text = typeof node.text === "string" ? node.text : surface.dataModel?.[node.text?.["@path"]?.slice(1)];
       if (typeof text === "string")

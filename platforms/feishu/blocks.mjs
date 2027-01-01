@@ -6,16 +6,13 @@ import { durationLabel, previewLimit, shareUrl } from "@agent-autoloop/a2ui/medi
 
 const plain = (content, text_size = "normal") => ({ tag: "div", text: { tag: "plain_text", content, text_size } });
 const label = z.string().min(1).max(80);
-const count = z.number().int().nonnegative().safe();
-const measure = z.object({ label, value: count, unit: z.enum(["人", "次", "个"]) }).strict();
+const count = z.number().finite();
+const measure = z.object({ label, value: count, unit: label.optional() }).strict();
 const series = z
   .object({
     label,
-    type: z.enum(["bar", "line"]),
-    values: z
-      .array(z.object({ label, value: count }).strict())
-      .min(2)
-      .max(31),
+    type: z.enum(["bar", "line", "funnel"]),
+    values: z.array(measure).min(1).max(31),
   })
   .strict();
 const gallery = z
@@ -142,7 +139,7 @@ export function renderBlock(type, data, media, surface) {
     case "Steps":
       return steps(data);
     case "MetricStrip": {
-      const items = z.array(measure).min(1).max(3).parse(data.items);
+      const items = z.array(measure).min(1).max(4).parse(data.items);
       return [
         {
           tag: "column_set",
@@ -152,11 +149,12 @@ export function renderBlock(type, data, media, surface) {
             tag: "column",
             width: "weighted",
             weight: 1,
-            elements: [plain(m.label, "notation"), plain(m.value + " " + m.unit)],
+            elements: [plain(m.label, "notation"), plain([m.value, m.unit].filter((v) => v !== undefined).join(" "))],
           })),
         },
       ];
     }
+    case "Funnel":
     case "Trend":
     case "Ranking": {
       const { label, type: chart, values } = series.parse(data);
@@ -167,8 +165,9 @@ export function renderBlock(type, data, media, surface) {
             type: chart,
             title: { visible: true, text: label },
             data: { values },
-            xField: "label",
-            yField: "value",
+            ...(chart === "funnel"
+              ? { categoryField: "label", valueField: "value", isTransform: false }
+              : { xField: "label", yField: "value" }),
           },
         },
       ];

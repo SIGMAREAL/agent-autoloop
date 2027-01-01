@@ -290,6 +290,7 @@ export function projection(c, table) {
 }
 const measure = z.object({ label, value: z.number().finite(), unit: label.optional() }).strict();
 export const answerInput = {
+  delivery: z.enum(["inline", "page"]).optional(),
   title: label,
   answer: z.string().trim().min(1).max(600),
   blocks: z
@@ -303,7 +304,7 @@ export const answerInput = {
             rows: z.array(z.array(cell).min(2).max(12)).min(1).max(100),
           })
           .strict(),
-        ...["metrics", "trend", "ranking"].map((type) =>
+        ...["metrics", "trend", "ranking", "funnel"].map((type) =>
           z
             .object({
               type: z.literal(type),
@@ -326,7 +327,7 @@ export function notice(c, title, answer, url, button) {
   return { url, uiCards: [{ title, text: saveView(c.stateDir, layout.view()) }] };
 }
 export function composeAnswer(c, scope, input) {
-  const { title, answer, blocks } = z.object(answerInput).strict().parse(input);
+  const { title, answer, blocks, delivery } = z.object(answerInput).strict().parse(input);
   const layout = cardLayout("operations", title);
   layout.children.push(layout.text("summary", answer));
   const charts = [];
@@ -335,16 +336,34 @@ export function composeAnswer(c, scope, input) {
       if (b.type === "table" && b.rows.some((row) => row.length !== b.headers.length)) throw Error("invalid_table");
       layout.children.push(layout.text("section_" + i, b.type === "text" ? b.text : grid(b.headers, b.rows)));
     } else {
-      const component = { metrics: "MetricStrip", trend: "Trend", ranking: "Ranking" }[b.type];
+      const component = { metrics: "MetricStrip", trend: "Trend", ranking: "Ranking", funnel: "Funnel" }[b.type];
       charts.push([
         i + 1,
-        { component, payload: b.type === "metrics" ? { items: b.items } : { label: b.label, values: b.items } },
+        {
+          component,
+          payload:
+            b.type === "metrics"
+              ? { items: b.items }
+              : { label: b.label, type: { trend: "line", ranking: "bar", funnel: "funnel" }[b.type], values: b.items },
+        },
       ]);
     }
   }
   const view = layout.view();
+  for (const b of blocks)
+    if (
+      b.type === "funnel" &&
+      (b.items.length < 2 || b.items.some((m, i) => m.value < 0 || (i > 0 && m.value > b.items[i - 1].value)))
+    )
+      throw Error("invalid_funnel");
   for (const [position, block] of charts) compose(view, [block], position);
   if (Buffer.byteLength(JSON.stringify(view)) > 200000) throw Error("document_too_large");
+  if (delivery === "inline") {
+    if (Buffer.byteLength(JSON.stringify(view)) > 12000 || blocks.filter((b) => b.type === "table").length > 5)
+      throw Error("inline_answer_too_large");
+    view.messages[0].createSurface.dataModel.inline = true;
+    return { uiCards: [{ title, text: saveView(c.stateDir, view) }] };
+  }
   const url = origin + "/v/" + savePlan(c.viewStore, { source: "document", scope, title, surface: view.messages[0] });
   return notice(c, title, answer, url, "查看详情");
 }

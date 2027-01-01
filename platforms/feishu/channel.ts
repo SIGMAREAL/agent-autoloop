@@ -53,7 +53,7 @@ export async function renderReply(
   return renderA2ui(view, {
     image,
     media,
-    page,
+    page: card.text.startsWith("a2ui:") ? page : undefined,
     form,
     update: true,
     tone: tone ?? (card.state === "open" ? "warning" : card.result ? "success" : "info"),

@@ -1196,3 +1196,115 @@ footer {
 .doc-series .usage {
   margin: 0;
 }
+
+.adaptive {
+  container-type: inline-size;
+  min-width: 0;
+  font-weight: 400;
+}
+.adaptive .desk-line {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.adaptive .desk-line input {
+  flex: 1;
+  min-width: 100px;
+}
+.adaptive-grid table {
+  white-space: normal;
+  width: 100%;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.adaptive-grid :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 10px 8px;
+  line-height: 1.45;
+}
+.adaptive-grid tr[data-total] td {
+  background: color-mix(in srgb, var(--ui-info) 7%, var(--color-kumo-base));
+  font-weight: 600;
+}
+.adaptive-grid .expand-band {
+  display: inline-flex;
+  gap: 5px;
+  cursor: pointer;
+  align-items: center;
+  color: var(--ui-info);
+}
+.expand-band small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 400;
+}
+.expand-band {
+  text-align: left;
+}
+.adaptive-grid td:not([data-label=""]) {
+  font-variant-numeric: tabular-nums;
+}
+.adaptive-grid tbody td span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.doc-series .usage[data-funnel] div {
+  margin-inline: auto;
+}
+@container (max-width:480px) {
+  .adaptive-grid:not([data-dense]) {
+    --row-layout: grid;
+    --head-display: none;
+    --field-layout: flex;
+    --caption-display: block;
+    --card-border: 1px solid var(--edge);
+  }
+  .adaptive-grid[data-dense] :is(th, td) {
+    font-size: 13px;
+    padding: 9px 4px;
+  }
+  .adaptive .desk-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+.adaptive-grid[data-wide] {
+  --row-layout: grid;
+  --head-display: none;
+  --field-layout: flex;
+  --caption-display: block;
+  --card-border: 1px solid var(--edge);
+}
+.adaptive-grid thead {
+  display: var(--head-display, table-header-group);
+}
+.adaptive-grid tbody tr {
+  display: var(--row-layout, table-row);
+  border: var(--card-border, none);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.adaptive-grid tbody td {
+  display: var(--field-layout, table-cell);
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.adaptive-grid tbody td::before {
+  display: var(--caption-display, none);
+  content: attr(data-label);
+  color: var(--sub);
+  font-weight: 400;
+  text-align: left;
+  flex-shrink: 0;
+  max-width: 48%;
+}
+.doc-trend {
+  display: block;
+  width: 100%;
+  color: var(--ui-info);
+  margin: 15px 0;
+}

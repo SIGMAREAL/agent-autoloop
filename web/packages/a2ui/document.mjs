@@ -42,6 +42,7 @@ export function resolveDocument({ surface, title }) {
           };
         case "MetricStrip":
         case "Trend":
+        case "Funnel":
         case "Ranking":
           return { ...item, data: value(props.payload) };
         default:

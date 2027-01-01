@@ -63,3 +63,23 @@ test("unsupported A2UI actions are rejected before any Slack send", async () => 
   };
   await assert.rejects(() => renderSlackA2ui(x), /unsupported_a2ui_action/);
 });
+test("a comparison can pivot without summing distinct counts or interpreting mentions", async () => {
+  const result = await renderSlackA2ui(
+    view("|班级|项目|人数|\n|---|---|---|\n|甲|一|2|\n|甲|二|3|\n|乙|一|4|\n|乙|二|5|"),
+  );
+  const table = result.blocks.find((b) => b.type === "table");
+  assert.deepEqual(
+    table.rows.slice(1).map((r) => r.map((c) => c.text)),
+    [
+      ["甲", "2", "3"],
+      ["乙", "4", "5"],
+    ],
+  );
+  assert.equal(table.column_settings[2].align, "right");
+});
+test("a wide matrix becomes labelled records without losing the final field", async () => {
+  const result = await renderSlackA2ui(
+    view("|项目|类别|录入|发布|复核|负责人|\n|---|---|---|---|---|---|\n|甲|资料|1|2|3|示例|"),
+  );
+  assert.ok(result.blocks.some((b) => b.text?.type === "plain_text" && b.text.text.includes("负责人：示例")));
+});

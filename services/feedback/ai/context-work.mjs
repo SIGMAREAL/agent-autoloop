@@ -93,7 +93,7 @@ export function workspaceTools(register, c, api, evidence = new Map()) {
   };
   register(
     "compose_answer",
-    "Make an A2UI answer with a private or group detail page. Use text sections, tables, metrics, ranking and trend in reading order, each chart type once. Use for a plan or analysis, never copy shared tables into a snapshot. Return uiCards unchanged.",
+    "Choose delivery=inline for one self-contained A2UI card with no URL. Choose page for authorized drill-down, filtering or export. Combine text, tables, metrics, ranking, trend or a decreasing funnel, each chart type once. Put dimensions first, then short measure headers. Keep labels unique and units consistent. Never copy shared tables into a snapshot. Return uiCards unchanged.",
     answerInput,
     (args, _, events) => {
       const { actor } = single(events);

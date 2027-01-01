@@ -28,7 +28,11 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
         if (!allowTables || inForm) throw Error("invalid_block_position");
         if (node.type === "DataTable" && ++tables > 5) throw Error("invalid_table_count");
         const block = await renderBlock(node.type, value(p.payload), media, surface);
-        if (surface.surfaceId === "operations" && !["Decision", "DataTable"].includes(node.type))
+        if (
+          !surface.dataModel?.inline &&
+          surface.surfaceId === "operations" &&
+          !["Decision", "DataTable"].includes(node.type)
+        )
           for (const element of block) decorations.add(element);
         return block;
       }
@@ -166,6 +170,8 @@ export async function renderA2ui(view, { media, image, form, tone = "info", upda
     // Keep the full paginated details and destination when a chart would exceed the Feishu patch budget.
     if (decorations.size && Buffer.byteLength(JSON.stringify(card)) > 30000)
       card.body.elements = card.body.elements.filter((e) => !decorations.has(e));
+    if (surface.dataModel?.inline && Buffer.byteLength(JSON.stringify(card)) > 30000)
+      throw Error("inline_answer_too_large");
     return card;
   });
 }
