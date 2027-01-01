@@ -387,3 +387,37 @@ test("long categories retain the key, position, and every field across page boun
   assert.match(table.rows[10].col_0, /设计.*11\/13/s);
   assert.match(table.rows[10].col_1, /申请：A10.*备注：已记录/s);
 });
+
+test("inline calendar comparisons fit seven complete daily groups without losing the year or recomputing totals", async () => {
+  const { nativeTable } = await import("../tables.mjs");
+  const headers = ["注册日期", "渠道", "注册人数", "开始创建", "创建成功"];
+  const rows = Array.from({ length: 7 }, (_, i) =>
+    ["官网", "应用商店", "未知渠道", "合计"].map((label, j) => [
+      `2026-12-${18 + i}`,
+      label,
+      String([3, 2, 1, 5][j]),
+      String(j),
+      String(i),
+    ]),
+  ).flat();
+  const table = nativeTable({ headers, rows });
+  assert.equal(table.rows.length, 7);
+  assert.equal(table.page_size, 7);
+  assert.match(table.columns[0].display_name, /2026/);
+  assert.equal(table.rows[0].col_0, "12月18日 合计\n　官网\n　应用商店\n　未知渠道");
+  assert.equal(table.rows[0].col_1, "5\n3\n2\n1");
+  assert.equal(table.rows[6].col_2, "3\n0\n1\n2");
+  assert.equal(table.rows[6].col_3, "6\n6\n6\n6");
+  assert.equal(rows[0][0], "2026-12-18");
+});
+
+test("grouped days on different sides of New Year remain unambiguous", async () => {
+  const { nativeTable } = await import("../tables.mjs");
+  const rows = ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"].flatMap((day) =>
+    ["北", "南", "合计"].map((region) => [day, region, "0", "1"]),
+  );
+  const t = nativeTable({ headers: ["日期", "区", "人数", "次数"], rows });
+  assert.equal(t.rows.length, 4);
+  assert.match(t.rows[1].col_0, /2026-12-31/);
+  assert.match(t.rows[2].col_0, /2027-01-01/);
+});

@@ -85,8 +85,29 @@ function recordView(plan) {
     pageSize: Math.min(plan.pageSize, 3),
   };
 }
+// A full date plus the subtotal label can overflow a multiline cell by one space.
+// Format only the Feishu display copy. Group identity and the full web/export values stay intact.
+function calendarLabels(plan) {
+  if (!plan.compact) return plan;
+  const dates = plan.grouped.map(({ key }) => /^(\d{4})-(\d{2})-(\d{2})$/.exec(key));
+  if (dates.some((date) => !date)) return plan;
+  const year = dates[0][1];
+  const sameYear = dates.every((date) => date[1] === year);
+  const columns = [...plan.columns];
+  if (sameYear) columns[0] = { ...columns[0], name: columns[0].name + "\n" + year + "年" };
+  let index = 0;
+  const rows = plan.rows.map((row, i) => {
+    if (!plan.summary[i]) return row;
+    const [key, , month, day] = dates[index++];
+    const label = sameYear ? month + "月" + day + "日 " : key;
+    return [label + row[0].slice(key.length + 1), ...row.slice(1)];
+  });
+  return { ...plan, columns, rows };
+}
+
 export function nativeTable(table, limit = 10) {
-  const plan = compactTable(planTable(table, limit));
+  const original = compactTable(planTable(table, limit));
+  const plan = calendarLabels(original);
   // For explicitly inline replies only stack short, complete groups. A wrapped cell could misalign the measures.
   if (
     plan.compact &&
@@ -111,7 +132,7 @@ export function nativeTable(table, limit = 10) {
     );
     return grid(plan.columns, groups, groups.length);
   }
-  const { columns, rows, pageSize } = recordView(plan);
+  const { columns, rows, pageSize } = recordView(original);
   return grid(columns, rows, pageSize);
 }
 
