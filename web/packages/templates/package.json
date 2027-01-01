@@ -13,12 +13,16 @@
   },
   "dependencies": {
     "@cloudflare/kumo": "2.22.0",
-    "@phosphor-icons/react": "2.1.10",
-    "react": "19.3.1",
-    "echarts": "6.0.0",
-    "client-zip": "2.6.0",
     "@maozai/a2ui": "*",
+    "@maozai/api-client": "*",
     "@maozai/ui": "*",
-    "@maozai/api-client": "*"
+    "@phosphor-icons/react": "2.1.10",
+    "client-zip": "2.6.0",
+    "dompurify": "3.5.3",
+    "echarts": "6.0.0",
+    "highlight.js": "11.13.0",
+    "marked": "16.4.2",
+    "mermaid": "11.17.2",
+    "react": "19.3.1"
   }
 }

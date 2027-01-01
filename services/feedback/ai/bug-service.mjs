@@ -44,10 +44,14 @@ const report = z.strictObject({
   test: safe,
   next: safe,
   gap: safe,
+  design: z.array(safe).max(8).optional(),
 });
 export function outputSchema(review) {
   const schema = z.toJSONSchema(review ? z.strictObject({ verified: z.boolean() }) : report, { io: "input" });
-  if (!review) schema.properties.impact.enum = [1, 3, 8];
+  if (!review) {
+    schema.properties.impact.enum = [1, 3, 8];
+    schema.required = [...new Set([...schema.required, "design"])];
+  }
   delete schema.$schema;
   return JSON.stringify(schema);
 }

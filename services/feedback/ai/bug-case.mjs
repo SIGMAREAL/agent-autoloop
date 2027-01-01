@@ -4,6 +4,7 @@ import { join, delimiter, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { outputSchema } from "./bug-service.mjs";
+import { archiveRoot, queueMedia } from "./report-archive.mjs";
 import { probeSummary } from "./bug-probe.mjs";
 export function run(cwd, program, args, options = {}) {
   try {
@@ -32,7 +33,7 @@ export function prepareDependencies(dir, nodeBin) {
 const scope =
   "本任务的判断单位是一项可独立验证的低风险修复。多项验收条件中若存在有证据的独立缺陷，只评估该缺陷。只有缺少会阻止这项变更的必要信息才填 gap；别的目标、上游故障及实机验收留在 next 中并写进 PR，绝不宣称全单解决。若所有目标都无法安全修复，必须返回 ready=false。对于信息不明的失败，查界面与现有翻译链，避免更改交易、奖励、重试逻辑或断言具体用户根因。";
 const planInstructions =
-  "仅做只读分析，给项目负责人一份可审批的中文方案，每项尽量不超过80字。symptom 写具体操作、预期和异常，fix 写具体修法，scope 写涉及文件和不改动的边界，risk 写风险和副作用，estimate 写预估改动量或无法估算的原因。reproduction 仅在本轮实际运行并观察到原故障才用 reproduced，实际运行但未出现用 not_reproduced，没有实测用 not_run。steps 写复现步骤、实际结果或未测原因。不得把读代码推断、别人的反馈或拟写用例当作实测。仅尝试已有的、安全的只读复现。不要编写回归或修改。证据不足也须返回方案并说明缺口。此前审核意见仅作待核实线索。";
+  "design 是方案设计的有序节点数组，用 3 至 6 个简短节点写明输入、实际组件及其处理、输出，展示拟议的调用或状态流。无方案时用空数组。仅做只读分析，给项目负责人一份可审批的中文方案，每项尽量不超过80字。symptom 写具体操作、预期和异常，fix 写具体修法，scope 写涉及文件和不改动的边界，risk 写风险和副作用，estimate 写预估改动量或无法估算的原因。reproduction 仅在本轮实际运行并观察到原故障才用 reproduced，实际运行但未出现用 not_reproduced，没有实测用 not_run。steps 写复现步骤、实际结果或未测原因。不得把读代码推断、别人的反馈或拟写用例当作实测。仅尝试已有的、安全的只读复现。不要编写回归或修改。证据不足也须返回方案并说明缺口。此前审核意见仅作待核实线索。";
 const diagnosis =
   planInstructions +
   "只读排查本仓库这张缺陷工单，查代码、既有测试和历史提交，找出预期与实际第一次分歧。对照关联候选，严格区分症状、假设、可验证根因。证据要有实际文件和行号。不要猜，未证实根因填空且 ready=false。只有不需要业务决策、无风险、证据明确、有具体可执行的 自动化复现和回归方案的小改动才能 ready=true。当前只读排查阶段不修改文件，实际编写和运行失败用例由下一阶段独立完成，不得把计划表述为已验证。只返回 JSON 对象，字段 impact 数字 8阻断/3部分受损/1外观，emergency 布尔(资产丢失或大面积故障)，ready 布尔，obstacle 枚举 intake/telemetry/planning/regression/release/none，related 候选编号数组，root、evidence、test、next、gap 都是中文短文本，gap 只写仍缺少的用户信息，无则空。每个文本字段最多 160 字，纯文本，不要含换行、链接、账号、ID、井号、反引号、艾特符号或私密数据。";
@@ -147,16 +148,39 @@ export function checkout(c, issue, review, authorize) {
     throw e;
   }
 }
-export function modelCase(c, workspace, issue, related, review, feedback, host) {
+export function modelCase(c, workspace, issue, related, review, feedback, host, incident) {
   const { dir, root, base, git } = workspace;
   const g = c.bugGovernance;
   const desktop = !!g.source;
+  const release = incident?.facts?.release;
+  let tested = base;
+  if (
+    !review &&
+    desktop &&
+    release?.ref &&
+    /^refs\/(tags\/v|remotes\/origin\/release\/)\d+\.\d+\.\d+$/.test(release.ref) &&
+    /^[a-f0-9]{40}$/.test(release.sha)
+  ) {
+    const ref = release.ref;
+    try {
+      if (git("-C", g.source, "rev-parse", "--verify", ref + "^{commit}") === release.sha) {
+        git("update-ref", "refs/incident/release", release.sha);
+        git("switch", "--detach", release.sha);
+        tested = release.sha;
+      }
+    } catch {
+      if (git("rev-parse", "HEAD") !== base) throw Error("incident_checkout_failed");
+    }
+  }
   const runtime = desktop ? prepareDependencies(dir, g.nodeBin) : { ...process.env };
   let probe, output;
-  const runtimeInfo = { host, model: c.model };
+  const runtimeInfo = { host, model: c.model, ...(incident ? { tested } : {}) };
   if (desktop && !review) {
     const id = randomUUID();
-    output = join(process.env.PETWINS_EVIDENCE_DIR || join(g.work, "evidence"), "case-" + issue.number + "-" + id);
+    output = join(
+      g.runner ? archiveRoot(c) : process.env.PETWINS_EVIDENCE_DIR || archiveRoot(c),
+      "case-" + issue.number + "-" + id,
+    );
     mkdirSync(output, { recursive: true, mode: 0o700 });
     probe = join(root, "probe.json");
     writeFileSync(probe, JSON.stringify({ authority: c.authority, dir, node: join(g.nodeBin, "node"), output }), {
@@ -173,10 +197,16 @@ export function modelCase(c, workspace, issue, related, review, feedback, host) 
       ? "已在本次独立目录按锁文件离线装好依赖。先用 repro 的 unit 跑相关现有测试；界面问题务必用 repro 的 browser 在隔离 Chromium 导入实际组件做交互、测量布局和截图，支持 TSX 和顶层 await。失败时按错误精简后重试。仅运行无真实用户数据的本地模拟，不做外部调用。描述实际执行的环境、观察、尺寸和剩余缺口。只验证了相邻组件须写清，不能冒充原现场。尽量只读相关文件，避免大段输出。"
       : "") +
     (review ? options : "") +
+    (incident
+      ? "先核对 incident 的已查证现场、截图和状态轨迹。像素不等于逻辑窗口，dev 标记按原值说明，状态回到运行不能推断点击。不得再索取已知信息。当前检出 tested；如与 base 不同，比较 git diff HEAD " +
+        base +
+        " 的对应代码，区分原版本与当前主线。布局问题必须在同一窗口组合原状态和错误覆盖层并测量交叠，分开测试不代表未复现。禁止用手画的替代元素冒充真实组件。给出方案的实际组件和状态流。"
+      : "") +
     scope +
     (review ? fix : diagnosis);
   const data = JSON.stringify({
     feedback,
+    ...(incident ? { incident: incident.facts, tested, base } : {}),
     repository: c.repo,
     number: issue.number,
     objective: g.delivery?.objectives?.[issue.number],
@@ -189,7 +219,13 @@ export function modelCase(c, workspace, issue, related, review, feedback, host) 
   const schemaPath = join(dir, ".git", "answer.schema.json");
   writeFileSync(schemaPath, outputSchema(review));
   console.error("Bug", issue.number, review ? "repair" : "diagnose", base.slice(0, 10), host);
-  const result = run(dir, c.codexProgram, modelArgs(c, review, schemaPath, probe), {
+  const args = modelArgs(c, review, schemaPath, probe);
+  if (!review && incident?.image) {
+    const path = join(root, "incident." + (["jpg", "webp"].includes(incident.image.ext) ? incident.image.ext : "png"));
+    writeFileSync(path, Buffer.from(incident.image.bytes, "base64"), { mode: 0o600 });
+    args.splice(-1, 0, "--image", path);
+  }
+  const result = run(dir, c.codexProgram, args, {
     timeout: 720000,
     maxBuffer: 48 * 1024 * 1024,
     env: runtime,
@@ -198,5 +234,6 @@ export function modelCase(c, workspace, issue, related, review, feedback, host) 
   const parsed = readRun(result);
   if (!review && (git("diff", "--name-only", "HEAD") || git("status", "--porcelain", "--untracked-files=no")))
     throw Error("diagnostic_mutation");
+  if (output && g.runner) queueMedia(c, runtimeInfo.evidenceId, issue.number, output);
   return { ...parsed, runtime: { ...runtimeInfo, ...(output ? probeSummary(output) : {}) } };
 }

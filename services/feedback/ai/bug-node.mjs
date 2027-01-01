@@ -129,7 +129,16 @@ function serve() {
   try {
     if (workspace.base !== base) throw Error("stale_base");
     writeSync(1, "started\n");
-    const result = modelCase(actor, workspace, issue, related, review, feedback, "mini");
+    const result = modelCase(
+      actor,
+      workspace,
+      issue,
+      related,
+      review,
+      feedback,
+      "mini",
+      review ? undefined : task.incident,
+    );
     if (review) {
       if (!result.answer?.verified || workspace.git("rev-parse", "HEAD") !== base) throw Error("unverified_fix");
       workspace.git("add", "--all");

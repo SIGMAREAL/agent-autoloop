@@ -15,7 +15,7 @@ const providers = new Map([
 ]);
 
 // Never query by the Feishu operator. A name is a search key, not proof of identity.
-export async function creationEvidence({ petName, at }, reader, query = queryProductionData, mechanismFile) {
+export async function creationEvidence({ petName, at }, reader, query = queryProductionData, mechanismFile, matched) {
   const unknown = { state: "unknown" };
   if (
     !reader ||
@@ -39,7 +39,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    (SELECT string_agg(DISTINCT provider,',' ORDER BY provider) FROM public.petwins_user_identities
        WHERE user_id=s.user_id AND created_at<=s.created_at AND (released_at IS NULL OR released_at>s.created_at)) AS bound,
    stages.received,stages.acknowledged,stages.later_ack,
-   a.platform,a.app_version AS ver,a.properties_json#>>'{session,identity,osVersion}' AS os,
+   a.platform,a.app_version AS ver,coalesce(a.properties_json#>>'{session,identity,sessionId}',a.app_session_id) AS native_sid,a.properties_json#>>'{session,identity,osVersion}' AS os,
    coalesce(a.properties_json->>'distribution',a.properties_json#>>'{session,identity,distribution}') AS channel
  FROM candidates s
  LEFT JOIN LATERAL (SELECT provider,result_consumed_at FROM public.petwins_oauth_login_states
@@ -56,7 +56,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND event_type='creation_desktop_preparation_observed'
      AND nullif(metadata_json->>'requestId','')=f.metadata_json#>>'{runtimePreparation,requestId}'
  ) stages ON f.metadata_json#>>'{runtimePreparation,phase}'='await_ack'
- LEFT JOIN LATERAL (SELECT platform,app_version,properties_json FROM public.petwins_app_analytics_events WHERE user_id=s.user_id AND device_id=s.device_id
+ LEFT JOIN LATERAL (SELECT platform,app_version,app_session_id,properties_json FROM public.petwins_app_analytics_events WHERE user_id=s.user_id AND device_id=s.device_id
    AND received_at BETWEEN f.created_at-interval '10 minutes' AND f.created_at+interval '10 minutes' AND app_version IS NOT NULL
    ORDER BY (properties_json#>>'{session,identity,osVersion}' IS NOT NULL) DESC,abs(extract(epoch FROM received_at-f.created_at)) LIMIT 1) a ON true`;
   try {
@@ -73,6 +73,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       !/^[\w.-]{1,96}$/.test(r.failure)
     )
       return unknown;
+    matched?.({ owner: r.subject, sid: r.native_sid, at });
     const bound = r.bound
       ?.split(",")
       .map((key) => providers.get(key))

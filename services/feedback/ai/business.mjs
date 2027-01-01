@@ -1,3 +1,4 @@
+import { actionIndex } from "../../../platforms/core/integrations.mjs";
 import { sign, randomBytes } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { hash } from "../../../platforms/core/rbac.mjs";
@@ -12,7 +13,7 @@ function load(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 function destination(service, { action, id, versionId, query, body }) {
-  const route = service.catalog.find((r) => r.action === action);
+  const route = actionIndex("petwins", service.catalog).get(action);
   if (!route || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(service.origin) || !service.privateKey)
     throw Error("invalid_service_action");
   const { path, method } = route;
@@ -262,7 +263,7 @@ export function businessTools(register, z, c, inbox, scope, controls) {
     "business_catalog",
     "List supported administrative API actions. No custom URLs.",
     {},
-    () => reply(load(c.businessFile).catalog.filter((r) => r.action !== invite)),
+    () => reply([...actionIndex("petwins", load(c.businessFile).catalog).values()].filter((r) => r.action !== invite)),
     true,
   );
   register(

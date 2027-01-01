@@ -292,6 +292,12 @@ setInterval(() => {
     void shutdown();
   }
 }, 500).unref();
+try {
+  const { startArchive } = await import(join(ai, "report-archive.mjs"));
+  startArchive(join(home, ".config/petwins-feedback-bot/enterprise-bugs/ai.json"));
+} catch {
+  log("archive_unavailable");
+}
 log("started", { running });
 while (!quitting) {
   try {

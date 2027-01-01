@@ -1,3 +1,4 @@
+import { designSection, incidentSection } from "./report-sections.mjs";
 import { cardLayout, feedbackForm as form } from "../../../packages/a2ui/design.mjs";
 import { saveView } from "@agent-autoloop/a2ui";
 import { savePlan, origin } from "../../../packages/a2ui/pages.mjs";
@@ -19,6 +20,9 @@ export function planView(p, { url, edit = false } = {}) {
     line("question", "请反馈人补充 · " + (p.note || a.gap || "请补充版本、具体操作和异常结果。"));
   if (p.result === "stale" || p.result === "failed") line("failed", "修复未提交，需人工复核。");
   line("summary", a.symptom);
+  const incident = incidentSection(a.runtime);
+  if (!url && incident) line("incident", incident);
+  if (!url) line("experiment", "## 复现实验");
   line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
   if (a.runtime) {
     const { host, unit, browser, video, failed, model } = a.runtime;
@@ -39,7 +43,9 @@ export function planView(p, { url, edit = false } = {}) {
   line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
   if (a.gap || a.emergency) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);
   c.children.push(c.node("split", "Divider"));
+  if (!url) line("proposal", "## 建议与验收");
   line("fix", "修复方案 · " + (a.fix || "暂不修改"));
+  if (!url && a.design?.length) line("design", designSection(a.design));
   line("scope", "范围 · " + a.scope + "\n风险 · " + a.risk + "\n预计工作量 · " + a.estimate);
   line("tests", "验收 · " + a.test);
   if (a.next) line("next", "下一步 · " + a.next);

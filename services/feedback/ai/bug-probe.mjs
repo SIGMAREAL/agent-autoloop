@@ -149,7 +149,7 @@ if (import.meta.main) {
       inputSchema: {
         entry: z.string().min(1).max(16000),
         width: z.number().int().min(300).max(2000),
-        height: z.number().int().min(250).max(1600),
+        height: z.number().int().min(180).max(1600),
       },
     },
     (r) => runProbe(config, { ...r, kind: "browser" }),
