@@ -7,7 +7,15 @@ import { key, validatePR, run, type PR, type Config } from "./core.ts";
 
 const minute = 60000,
   day = 1440 * minute;
-type Batch = { start: number; sent: number; first: number; ref: string | null; dirty: boolean; rows: PR[] };
+type Batch = {
+  layout?: number;
+  start: number;
+  sent: number;
+  first: number;
+  ref: string | null;
+  dirty: boolean;
+  rows: PR[];
+};
 type State = { groups: Batch[]; offset: number; history?: PR[] };
 type Send = (card: any, key: string, ref: string | null) => Promise<string>;
 const newest = (a: PR, b: PR) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
@@ -52,6 +60,7 @@ export class Digest {
     const ref = await this.send(card, "autoloop-pr-" + group.first, group.ref);
     if (!/^om_[\w-]+$/.test(ref) || (group.ref && ref !== group.ref)) throw Error("飞书未确认原消息");
     group.ref = ref;
+    group.layout = 2;
     group.sent ||= now;
     group.dirty = false;
     this.save();
@@ -124,7 +133,7 @@ export class Digest {
     if (changed) this.save();
     const failures = [];
     for (const b of groups) {
-      if (!b.ref || !b.dirty || now - b.sent >= 14 * day) continue;
+      if (!b.ref || (!b.dirty && b.layout === 2) || now - b.sent >= 14 * day) continue;
       try {
         await this.publish(b, now);
       } catch (e) {

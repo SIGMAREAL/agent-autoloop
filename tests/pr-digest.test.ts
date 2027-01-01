@@ -157,3 +157,17 @@ test("merged catch-up stays in history and the last merge clears the existing ca
   await open().add(pr(3, 4), 3, at + 240000);
   assert.equal(calls[2].ref, "om_1");
 });
+test("upgrading clears previously merged rows in place once", async (t) => {
+  const { open, calls } = setup(t);
+  const d = open();
+  await d.add(pr(1, 0), 1, at);
+  const b = d.state.groups[0];
+  Reflect.deleteProperty(b, "layout");
+  b.rows[0].mergedAt = new Date(at + 1000).toISOString();
+  b.rows[0].state = "closed";
+  d.save();
+  for (let i = 1; i <= 2; i++) await open().refresh(async () => [], at + i * 60000);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].ref, "om_1");
+  assert.doesNotMatch(JSON.stringify(calls[1].content), /column_set/);
+});
