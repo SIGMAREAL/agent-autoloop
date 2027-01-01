@@ -6,6 +6,7 @@
   "files": [
     "grants.mjs",
     "grants.d.mts",
+    "integrations.mjs",
     "rbac.mjs",
     "rbac.d.mts",
     "review-feed.mjs",
