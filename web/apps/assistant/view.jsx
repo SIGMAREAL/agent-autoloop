@@ -4,6 +4,7 @@ import { Document } from "@maozai/templates/document";
 import { resolveDocument } from "@maozai/a2ui/document";
 import { installDesign, pageResolver } from "@maozai/a2ui";
 import { Button } from "@cloudflare/kumo/components/button";
+import { PairBrowser } from "./pair-browser.jsx";
 
 const Controls = lazy(() => import("@maozai/templates/controls"));
 const resolveControls = pageResolver(location.origin, "controls");
@@ -20,7 +21,7 @@ export function View({ request }) {
     timer = useRef(),
     scroll = useRef(false);
   function problem(err) {
-    fail(err.status || 503);
+    fail(err.operation && [401, 403, 410].includes(err.status) ? 462 : err.status || 503);
     show(null);
     setLogin(null);
     clearTimeout(timer.current);
@@ -116,7 +117,7 @@ export function View({ request }) {
     setBusy(true);
     try {
       await request("logout");
-      fail(401);
+      fail(request.operation ? 463 : 401);
     } catch {
       fail(461);
     } finally {
@@ -124,10 +125,26 @@ export function View({ request }) {
     }
   }
   if (!screen) {
+    if (error === 428) return <PairBrowser request={request} onReady={() => load({})} />;
+    if (error === 462 || error === 463)
+      return (
+        <PageState
+          name="助手"
+          title={error === 462 ? "暂时无法查看这份操作" : "已退出此浏览器"}
+          description={
+            error === 462
+              ? "请在 Dot 中检查猫在助手的授权和当前账号的操作权限。"
+              : "下次打开 Dot 的操作链接时，需要重新配对。"
+          }
+        >
+          <Button variant="outline" disabled={busy} onClick={() => load({})}>
+            {error === 462 ? "重新检查" : "重新打开"}
+          </Button>
+        </PageState>
+      );
     const sign = [401, 403, 410].includes(error);
     const info = {
-      428: "请回到原对话，点卡片里的「查看详情」或「查看或修改详情」。只有你可以打开这次操作。",
-      460: "正在退出飞书登录…",
+      460: "正在退出登录…",
       461: "无法确认服务端已退出，请联网后重试。",
       401: "首次查看请使用牧神午后的飞书账号确认身份。授权后回到此页即可。",
       403: "当前身份无权查看。请确认你是原群成员，私聊视图仅限本人访问。",
@@ -145,15 +162,13 @@ export function View({ request }) {
             ? "正在读取最新数据"
             : login
               ? "请在飞书确认登录"
-              : error === 428
-                ? "请从原对话打开"
-                : error === 403
-                  ? "没有查看权限"
-                  : sign
-                    ? "登录后查看"
-                    : error === 404
-                      ? "未找到视图"
-                      : "暂时无法加载"
+              : error === 403
+                ? "没有查看权限"
+                : sign
+                  ? "登录后查看"
+                  : error === 404
+                    ? "未找到视图"
+                    : "暂时无法加载"
         }
         description={
           login
@@ -200,7 +215,7 @@ export function View({ request }) {
             } catch (e) {
               if (n === seq.current) {
                 if (e.status === 409) await load({});
-                else if ([401, 403].includes(e.status)) problem(e);
+                else if ([401, 403, 428].includes(e.status)) problem(e);
                 throw e;
               }
             } finally {

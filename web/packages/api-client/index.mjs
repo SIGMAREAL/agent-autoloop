@@ -14,12 +14,13 @@ export function viewClient(page, send = fetch) {
     const res = await send("/api", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, op, edits }),
+      body: JSON.stringify({ id, op, edits, operation: request.operation || undefined }),
       credentials: "same-origin",
       cache: "no-store",
       signal: AbortSignal.timeout(60000),
     });
-    if (!res.ok) throw Object.assign(Error("request failed"), { status: res.status });
+    request.operation = res.headers.get("X-Maozai-Operation") === "1";
+    if (!res.ok) throw Object.assign(Error("request failed"), { status: res.status, operation: request.operation });
     if (res.status === 202) return null;
     return res.json();
   };

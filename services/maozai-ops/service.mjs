@@ -1,4 +1,5 @@
 import { checkGrant, pass } from "../feedback/ai/operation-scope.mjs";
+import { paired, pairBrowser, forgetBrowser } from "../feedback/ai/browser-pair.mjs";
 import { decision } from "../feedback/ai/work-orders.mjs";
 import { libraryPage } from "../feedback/ai/workspace.mjs";
 import { permissions, source } from "../../platforms/core/policy.mjs";
@@ -8,7 +9,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { connector } from "./connector.mjs";
 import { configure, sessionUser, authorize, deny, deviceLogin, hash, members, token } from "./access.mjs";
-import { controlActor, controlRequest, controlPage, patcher } from "../feedback/ai/controls.mjs";
+import { checkControl, controlActor, controlRequest, controlPage, patcher } from "../feedback/ai/controls.mjs";
 import { openConfirmation } from "./confirmation.mjs";
 import { editPlan, liveData } from "./data.mjs";
 import { origin, loadPlan, savePlan } from "../feedback/ai/view-link.mjs";
@@ -50,8 +51,9 @@ export function configFrom(dir, pages) {
 export function service(c, store, { login = deviceLogin(c), member = members(c), query = liveData } = {}) {
   const auth = sessions(store);
   let inFlight = 0;
-  return async ({ op, id, session, pending, edits, operationSession }) => {
+  return async ({ op, id, session, pending, edits, operationSession, device, pair }) => {
     if (op === "logout") {
+      forgetBrowser(store, device, pair);
       if (operationSession) pass(store, id, "logout", operationSession);
       else auth.revoke(session);
       return { status: 200 };
@@ -62,13 +64,14 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     } catch {
       deny(404);
     }
-    if (op === "exchange" || (plan.grant && operationSession)) {
+    if (op === "locate") return { status: plan.source === "control" && plan.grant ? 200 : 404 };
+    if (["exchange", "pair", "pair_poll"].includes(op) || plan.grant) {
       if (
         !plan.grant ||
         plan.source !== "control" ||
         !c.controlFiles ||
         !c.ai?.access ||
-        !["view", "answer", "exchange"].includes(op)
+        !["view", "answer", "exchange", "pair", "pair_poll"].includes(op)
       )
         deny();
       const subject = plan.scope.slice(3);
@@ -87,7 +90,19 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       try {
         checkGrant(cfg, r, plan);
         if (op === "exchange") return { status: 200, operationSession: pass(store, id, "exchange", edits?.launch) };
-        pass(store, id, "session", operationSession);
+        if (op === "pair" || op === "pair_poll") {
+          checkControl(cfg, r, plan.kind);
+          return pairBrowser(store, plan, id, op, pair, device);
+        }
+        if (!paired(store, plan, device)) {
+          if (!operationSession) deny(428);
+          try {
+            pass(store, id, "session", operationSession);
+          } catch (error) {
+            if (op === "view" && error.message === "access_denied") deny(428);
+            throw error;
+          }
+        }
         if (op === "view" && edits && Object.keys(edits).length) deny(400);
         if (inFlight >= 6) deny(429);
         inFlight++;
@@ -98,13 +113,12 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
           inFlight--;
         }
       } catch (error) {
-        if (error.message === "access_denied") deny(403);
+        if (error.message === "access_denied") deny(error.status || 403);
         if (error.message.startsWith("stale_")) deny(409);
         if (error.name === "ZodError") deny(400);
         throw error;
       }
     }
-    if (plan.grant) deny(428);
     const document = plan.source === "document",
       confirmation = plan.source === "confirmation";
     const policy = document || confirmation ? { ...c, chats: [...c.chats, ...(c.pageChats || [])] } : c;
@@ -186,17 +200,13 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
     }
   };
 }
-// Connect OAuth pages on the lease holder together with the MCP service. No platform sessions travel over this bridge.
+// Resolve even old /v/ links on the lease holder. Keep platform sessions on their separate bridge.
 export function connectOperations(path, key) {
   const ai = read(path);
   if (!ai.viewStore || !ai.access?.direct || !ai.mcpGrantFile) throw Error("missing_control_config");
   const run = service({ ai, controlFiles: [path] }, ai.viewStore, { login: {}, member: () => false });
   connector(origin, { key }, (request) => {
-    if (
-      !["exchange", "view", "answer", "logout"].includes(request.op) ||
-      (!request.operationSession && request.op !== "exchange")
-    )
-      deny();
+    if (!["locate", "exchange", "view", "answer", "logout", "pair", "pair_poll"].includes(request.op)) deny();
     return run({ ...request, session: undefined, pending: undefined });
   });
 }

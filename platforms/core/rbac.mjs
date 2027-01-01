@@ -53,6 +53,7 @@ const rights = {
 export const tools = {
   open_request: "chat",
   operation_status: "pages",
+  pair_browser: "pages",
   operate: "pages",
   read_context: "chat",
   compose_answer: "pages",

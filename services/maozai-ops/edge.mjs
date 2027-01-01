@@ -51,7 +51,8 @@ export default {
     const body = await req.json().catch(() => null);
     if (
       !body ||
-      !["view", "answer", "save", "start", "poll", "logout", "exchange"].includes(body.op) ||
+      !["view", "answer", "save", "start", "poll", "logout", "exchange", "pair", "pair_poll"].includes(body.op) ||
+      typeof body.id !== "string" ||
       !/^[a-f0-9]{64}$/.test(body.id)
     )
       return deny(400);
@@ -62,25 +63,38 @@ export default {
         .find((t) => t.startsWith("__Host-" + name + "="))
         ?.split("=")[1];
     const operationKey = "operation-" + body.id;
-    const scoped = Boolean(cookie(operationKey) || body.op === "exchange");
-    const bridge = channel(scoped ? "operation" : "ops");
+    const pairKey = "dot-pair-" + body.id;
+    const send = async (name, payload) => {
+      const result = await channel(name)
+        .fetch("https://bridge.internal/request", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        })
+        .catch(() => deny(503));
+      return result.ok ? await result.json() : { status: result.status };
+    };
+    // Resolve by ID without disclosing a session or ever resending a mutation to another host.
+    let scoped = Boolean(
+      cookie(operationKey) || body.operation === true || ["exchange", "pair", "pair_poll"].includes(body.op),
+    );
+    if (!scoped && env.OPERATION_CONNECTOR && ["view", "answer", "logout"].includes(body.op)) {
+      const resolved = await send("operation", { op: "locate", id: body.id });
+      scoped = resolved.status === 200;
+    }
     const payload = {
       op: body.op,
       id: body.id,
       edits: body.edits,
       session: scoped ? undefined : cookie("session"),
       operationSession: cookie(operationKey),
+      device: scoped ? cookie("dot") : undefined,
+      pair: scoped ? cookie(pairKey) : undefined,
       pending: scoped ? undefined : cookie("pending"),
     };
-    const result = await bridge
-      .fetch("https://bridge.internal/request", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      })
-      .catch(() => deny(503));
-    const { data, status, session, pending, operationSession } = result.ok
-      ? await result.json()
-      : { status: result.status };
+    const { data, status, session, pending, operationSession, pair, device } = await send(
+      scoped ? "operation" : "ops",
+      payload,
+    );
     const headers = new Headers({ ...safe, "Content-Type": "application/json" });
     const set = (key, value, age) =>
       headers.append(
@@ -88,6 +102,14 @@ export default {
         "__Host-" + key + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" + age,
       );
     if (scoped && operationSession) set(operationKey, operationSession, 1800);
+    if (scoped) {
+      headers.set("X-Maozai-Operation", "1");
+      if (pair) set(pairKey, pair, 300);
+      if (device || body.op === "logout") {
+        set("dot", device || "", device ? 2592000 : 0);
+        set(pairKey, "", 0);
+      }
+    }
     if (body.op === "logout") set(operationKey, "", 0);
     if (!scoped && pending) set("pending", pending, 600);
     if (!scoped && (session || body.op === "logout")) {

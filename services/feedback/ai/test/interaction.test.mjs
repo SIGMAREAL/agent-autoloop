@@ -167,6 +167,68 @@ test("web authorization is one use, bound to one operation and dies with its OAu
   await assert.rejects(get());
   assert.equal(calls.length, 0);
 });
+test("a plain Dot link pairs once, resumes after closing the page and never confirms on open", async (t) => {
+  const { web, call, invite, calls, alt, db, save } = await setup(t);
+  const message = await invite();
+  const id = message.content[0].text.match(/\/v\/([a-f0-9]{64})\)/)[1];
+  const rev = message._meta.operation.rev;
+  const view = (device, target = id) => web({ op: "view", id: target, device });
+  await assert.rejects(view(), { status: 428 });
+  const {
+    pair,
+    data: { code },
+  } = await web({ op: "pair", id });
+  assert.match(code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  const poll = () => web({ op: "pair_poll", id, pair });
+  assert.equal((await poll()).status, 202);
+  assert.ok((await call("pair_browser", { code }, "B")).isError);
+  assert.ok((await call("pair_browser", { code }, "A", alt)).isError);
+  assert.equal((await poll()).status, 202);
+  assert.ok(!(await call("pair_browser", { code })).isError);
+  await assert.rejects(web({ op: "pair_poll", id, pair: "e".repeat(64) }));
+  const { device } = await web({ op: "pair", id, pair });
+  assert.ok(device);
+  await assert.rejects(poll());
+  assert.ok((await call("pair_browser", { code })).isError);
+  assert.match(JSON.stringify((await view(device)).data), /德邻乌托邦/);
+  const next = (await invite("第二场"))._meta.operation;
+  assert.match(JSON.stringify((await view(device, next.id)).data), /第二场/);
+  const other = (await call("create_invitations", { count: 1, maxUses: 5 }, "A", alt))._meta.operation;
+  await assert.rejects(view(device, other.id));
+  await assert.rejects(view());
+  const confirm = { op: "answer", id, edits: { op: "confirm", rev } };
+  await assert.rejects(web(confirm));
+  save(["invite"]);
+  await assert.rejects(web({ ...confirm, device }));
+  save();
+  assert.equal(calls.length, 0);
+  assert.match(JSON.stringify((await web({ ...confirm, device })).data), /SAMPLE/);
+  await assert.rejects(web({ ...confirm, device }));
+  assert.equal(calls.length, 1);
+  db.exec("delete from credentials");
+  await assert.rejects(view(device));
+});
+test("no session metadata still requires a live browser code, and logout invalidates the device", async (t) => {
+  const { call, web, dir, calls } = await setup(t);
+  const { id } = (await call("create_invitations", { count: 1, maxUses: 50, requestKey: "abc-request-3" }, null))._meta
+    .operation;
+  const initial = await web({ op: "pair", id });
+  const sql = new DatabaseSync(join(dir, "controls.sqlite"));
+  sql.exec("update dot_pairs set expires=0");
+  sql.close();
+  await assert.rejects(web({ op: "pair_poll", id, pair: initial.pair }), { status: 410 });
+  assert.ok((await call("pair_browser", { code: initial.data.code }, null)).isError);
+  const {
+    pair,
+    data: { code },
+  } = await web({ op: "pair", id });
+  assert.ok(!(await call("pair_browser", { code }, null)).isError);
+  const { device } = await web({ op: "pair_poll", id, pair });
+  assert.equal((await web({ op: "view", id, device })).status, 200);
+  await web({ op: "logout", id, device });
+  await assert.rejects(web({ op: "view", id, device }), { status: 428 });
+  assert.equal(calls.length, 0);
+});
 test("cancellation, expiry and invalid receipts never report success or resend", async (t) => {
   const { call, dir, invite, calls } = await setup(t);
   const act = (o, op) => call("operate", { id: o.id, rev: o.rev, op });

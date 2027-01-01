@@ -1308,3 +1308,16 @@ footer {
   color: var(--ui-info);
   margin: 15px 0;
 }
+
+.dot-code {
+  padding: 16px 0;
+  text-align: center;
+  background: var(--color-kumo-canvas);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  font:
+    600 clamp(17px, 5vw, 23px) ui-monospace,
+    monospace;
+  letter-spacing: 0.08em;
+  user-select: all;
+}

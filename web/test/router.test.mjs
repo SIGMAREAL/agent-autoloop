@@ -39,3 +39,11 @@ test("the gallery only uses download indices from its own immutable snapshot", (
     assert.throws(() => shareFiles(path, [{ ...link, pathname }]));
   }
 });
+
+test("the same status on a Dot link must not start a Feishu sign-in", async () => {
+  const request = viewClient(
+    route("/v/" + view),
+    async () => new Response(null, { status: 403, headers: { "X-Maozai-Operation": "1" } }),
+  );
+  await assert.rejects(request("view"), { status: 403, operation: true });
+});
