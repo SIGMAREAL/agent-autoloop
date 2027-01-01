@@ -112,6 +112,7 @@ async function screen(item, c, r, db, deps) {
     rehearsal: item.rehearsal,
     sandbox: item.sandbox,
     isolated: item.isolated,
+    boundChange: item.boundChange,
     status: current,
     rev,
     body,
@@ -122,11 +123,13 @@ async function screen(item, c, r, db, deps) {
   };
   if (kind === "access") {
     result.matrix = await manager(c, r, db, deps)({});
-    result.matrix.log = db
-      .prepare("SELECT change,at FROM control_history WHERE owner=? ORDER BY rowid DESC LIMIT 60")
-      .all(hash(r.realm + r.actor))
-      .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
+    if (!item.isolated)
+      result.matrix.log = db
+        .prepare("SELECT change,at FROM control_history WHERE owner=? ORDER BY rowid DESC LIMIT 60")
+        .all(hash(r.realm + r.actor))
+        .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
   }
+  if (kind === "access" && item.isolated) result.matrix.log = [];
   if (kind === "invite" && !item.rehearsal && !item.isolated)
     result.history = db
       .prepare(
@@ -162,6 +165,7 @@ export async function openControl(c, event, kind, args, deps = {}) {
     if (!db.prepare("SELECT 1 FROM controls WHERE id=?").get(id)) {
       const data = { kind, status: "idle", owner: hash(r.realm + r.actor) };
       if (event.binding) data.isolated = true;
+      if (event.binding && kind === "access" && (args.role || args.permission)) data.boundChange = true;
       if (kind === "invite" && event.binding && args.sandbox) {
         data.sandbox = true;
         Object.assign(data, await preview(kind, args.sandbox, admin));
@@ -193,13 +197,18 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
   const db = database(c.viewStore);
   try {
     let item = read(db, id);
-    if (item.kind !== plan.kind || (deps.ref && deps.ref !== item.ref)) throw Error("access_denied");
+    if (
+      item.kind !== plan.kind ||
+      (deps.ref && deps.ref !== item.ref) ||
+      (deps.expectedRev && deps.expectedRev !== item.rev)
+    )
+      throw Error("access_denied");
     if (edits && Object.keys(edits).length) {
       const { op, rev, body } = action.parse(edits);
       const admin = manager(c, r, db, deps);
       if (rev !== item.rev || ["running", "uncertain", "complete"].includes(item.status)) throw Error("stale_control");
       if (op === "preview") {
-        if (item.kind === "business" || (plan.grant && item.kind === "access" && item.status === "pending"))
+        if (item.kind === "business" || (plan.grant && item.kind === "access" && item.boundChange))
           throw Error("stale_control");
         const next = await preview(item.kind, body, admin);
         check(c, r, item.kind);
@@ -288,6 +297,13 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
 }
 export function controlPage(item) {
   const { matrix, batch, preview, ...meta } = item;
+  if (item.boundChange)
+    return {
+      control: true,
+      surface: pageSurface(origin, "controls", ["Notice"], {
+        Notice: { id: item.id, kind: item.kind, status: item.status, rev: item.rev, detail: describe(item) },
+      }),
+    };
   const blocks = {
     Notice:
       item.kind === "business"

@@ -1,6 +1,7 @@
 // A shared URL locates a plan. Neither a URL nor a model's text grants permission.
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { hash, requireRight } from "../../../platforms/core/rbac.mjs";
 
@@ -62,6 +63,7 @@ export function pass(dir, id, op, value) {
 
 // Explicit client keys bind one user intent. Older clients may only share a still-open preview.
 export function requestIdentity(dir, remote, kind, input) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, "controls.sqlite"));
   try {
     db.exec(

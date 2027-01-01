@@ -181,6 +181,7 @@ export async function openTools(path, contextPath, remote) {
                 };
           } catch (error) {
             failure = String(error);
+            if (error.message === "access_denied") outcome = "denied";
             return {
               isError: true,
               content: [
@@ -989,6 +990,7 @@ function remoteOutput(name, value, privateDir, requestDir) {
     "compose_answer",
     "list_pull_requests",
     "get_operations_stats",
+    "bind_invitation_labels",
     "develop_assistant",
   ];
   const requestCards = ["search_assets", "save_history_assets", "import_chat_sheet", "manage_access"];

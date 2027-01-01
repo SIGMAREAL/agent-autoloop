@@ -249,3 +249,65 @@ test("a rehearsal has an isolated receipt, can never submit production calls and
   assert.doesNotMatch(JSON.stringify(result.data), /"history"/);
   assert.equal(calls.length, 0);
 });
+
+test("remote evidence reaches the authorized reviewer, a repeated complaint links the same regression and emotion alone stays private", async (t) => {
+  const { call, file, dir } = await setup(t);
+  const { store } = await import("../review.mjs");
+  const { ingest, authorized } = await import("../review-source.mjs");
+  const { judge } = await import("../realtime.mjs");
+  const path = join(dir, "cfg"),
+    config = JSON.parse(readFileSync(path, "utf8"));
+  const p = JSON.parse(readFileSync(file, "utf8")),
+    route = p.routes.private;
+  const r = {
+    actor: route.only,
+    conversation: route.only,
+    platform: route.platform,
+    realm: route.realm,
+    route: "private",
+  };
+  p.jobs = { review: { enabled: true, creator: r, actions: ["review"] } };
+  route.allow.push("review", "jobs", "audit");
+  writeFileSync(file, JSON.stringify(p));
+  writeFileSync(path, JSON.stringify({ ...config, reviewHook: dir }));
+  const cfg = { file, feed: dir, inboxes: [path], hub: join(dir, "hub") };
+  const h = new DatabaseSync(cfg.hub);
+  h.exec(
+    "CREATE TABLE events(id,subject,source,type);CREATE TABLE run_events(run_id,event_id);CREATE TABLE cards(id,rule,run_id)",
+  );
+  const db = store(":memory:");
+  t.after(() => {
+    h.close();
+    db.close();
+  });
+  const evaluate = async ({ current }) => {
+    assert.equal(current.client, "oauth");
+    assert.ok(!current.text.includes("https://"));
+    if (current.text === "真烦") return { verdict: "uncertain" };
+    return {
+      verdict: "confirmed",
+      scenario: "invitations",
+      kind: "failed",
+      reason: "wrong_scope",
+      evidence: "确认时跳转要求重复登录",
+      existing: 76,
+    };
+  };
+  for (const [i, text] of [
+    "已经授权，创建时仍显示内部标识，点击确认又跳去登录 https://example.test",
+    "重复登录仍然无法确认",
+    "真烦",
+  ].entries()) {
+    await call("open_request", { key: "report-case-" + i, text });
+    ingest(cfg, db);
+    await judge(db, evaluate, { authorized: (e) => authorized(cfg, e) });
+  }
+  assert.deepEqual(
+    db
+      .prepare("select issue from review_related")
+      .all()
+      .map((r) => r.issue),
+    [76],
+  );
+  assert.equal(db.prepare("select count(*) n from review_hits").get().n, 2);
+});
