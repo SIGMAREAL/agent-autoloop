@@ -88,7 +88,17 @@ async function tables(d, rows) {
   const notices = readMessage(operationsReceipt(answer, result, key)).receipt.notice;
   const all = [];
   for (const n of notices) {
-    const card = await renderReply({ ...n, kind: "notice", state: "closed", rule: "ops" }, "ops", d);
+    const card = await renderReply(
+      { ...n, kind: "notice", state: "closed", rule: "ops" },
+      "ops",
+      d,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { dir: d, chat: "oc_test" },
+    );
+    assert.ok(!card.body.elements.some((e) => e.tag === "button"));
     assert.ok(Buffer.byteLength(JSON.stringify(card)) < 30000);
     all.push(...card.body.elements.filter((e) => e.tag === "table"));
   }

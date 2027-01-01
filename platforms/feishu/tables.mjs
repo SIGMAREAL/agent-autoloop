@@ -1,5 +1,5 @@
 import { splitText, planTable, compactTable } from "@agent-autoloop/a2ui/tables";
-export function renderReportText(text, textSize, takeTable) {
+export function renderReportText(text, textSize, takeTable, preview) {
   const elements = [];
   const plain = (content) => ({ tag: "div", text: { tag: "plain_text", content, text_size: textSize } });
   const renderLines = (pending) => {
@@ -37,7 +37,10 @@ export function renderReportText(text, textSize, takeTable) {
       return;
     }
     const { headers, separators, rows } = part;
-    if (headers.length <= 50 && takeTable()) {
+    if (preview) {
+      const block = preview(part);
+      if (block && takeTable()) elements.push(block);
+    } else if (headers.length <= 50 && takeTable()) {
       elements.push(nativeTable({ headers, separators, rows }));
     } else {
       // Feishu caps tables per card and columns per table; preserve every value as labelled rows past those limits.
@@ -83,7 +86,83 @@ function recordView(plan) {
   };
 }
 export function nativeTable(table, limit = 10) {
-  const { columns, rows, pageSize } = recordView(compactTable(planTable(table, limit)));
+  const plan = compactTable(planTable(table, limit));
+  // For explicitly inline replies only stack short, complete groups. A wrapped cell could misalign the measures.
+  if (
+    plan.compact &&
+    plan.rows.length > limit &&
+    plan.grouped.length <= limit &&
+    plan.columns.length <= 4 &&
+    plan.grouped[0].items.length <= 4 &&
+    plan.rows.every((row) =>
+      row.every(
+        (s, i) => Array.from(s).reduce((n, c) => n + (c.codePointAt(0) > 255 ? 2 : 1), 0) <= (i === 0 ? 14 : 7),
+      ),
+    )
+  ) {
+    const count = plan.grouped[0].items.length;
+    const groups = plan.grouped.map((_, i) =>
+      plan.columns.map((_, j) =>
+        plan.rows
+          .slice(i * count, (i + 1) * count)
+          .map((row) => row[j])
+          .join("\n"),
+      ),
+    );
+    return grid(plan.columns, groups, groups.length);
+  }
+  const { columns, rows, pageSize } = recordView(plan);
+  return grid(columns, rows, pageSize);
+}
+
+// The original table is already stored in a conversation-scoped document.
+// Never derive a subtotal from overlapping categories or promote a partial row to a total.
+export function tablePreview() {
+  let remaining = 8,
+    count = 0,
+    shown = 0,
+    tables = 0,
+    summarized = false,
+    clipped = false;
+  return {
+    take(part) {
+      const plan = planTable(part);
+      count += part.rows.length;
+      if (++tables > 5 || !remaining) {
+        clipped = true;
+        return;
+      }
+      let { columns, rows } = plan;
+      if (plan.compact && rows.length > remaining) {
+        const compact = compactTable(plan);
+        rows = compact.rows
+          .filter((_, i) => compact.summary[i])
+          .map((row, i) => [plan.grouped[i].key, ...row.slice(1)]);
+        columns = [columns[0], ...columns.slice(2)];
+        summarized = true;
+      }
+      const wide = columns.length > 4 || columnWidths(columns)[0].endsWith("px");
+      if (wide || rows.length > remaining) {
+        clipped = true;
+        rows = rows.slice(0, Math.min(remaining, 5));
+        if (wide) columns = columns.slice(0, 3);
+      }
+      shown += rows.length;
+      remaining -= rows.length;
+      return grid(
+        columns,
+        rows.map((row) => row.slice(0, columns.length)),
+        rows.length,
+      );
+    },
+    label(fallback) {
+      if (!summarized && !clipped) return fallback;
+      const hint = tables > 1 ? "预览" : summarized ? "分组合计" : "前 " + shown + " 行";
+      return hint + " · 查看完整表格（" + count + " 行）";
+    },
+  };
+}
+function grid(columns, rows, pageSize) {
   const widths = columnWidths(columns);
   return {
     tag: "table",
