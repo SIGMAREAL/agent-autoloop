@@ -147,20 +147,18 @@ export function assetReceipt(text, transfers, live) {
   });
   return changed ? rewriteReceipt(text, receipt) : text;
 }
-// Use the complete prepared cards for a single detailed report. Other chats get only a daily table.
+// A successful query supplies data, not permission to change the model’s final answer.
 export function operationsReceipt(text, stats, deliveryId) {
-  if (!text || !deliveryId || !stats?.totals || (!stats.daily?.length && !stats.uiCards?.length && !stats.viewCard))
+  if (!text || !deliveryId || !stats?.totals || !["daily", "report", "dashboard"].includes(stats.presentation))
     return text;
   const { outcome, receipt } = readMessage(text);
   if (outcome !== "done" || receipt?.notice?.length !== 1) return text;
   const notice = receipt.notice[0];
   if (notice?.key !== deliveryId || notice.fyi !== true) return text;
-  if (stats.viewCard && notice.text !== stats.viewCard.text) {
-    receipt.notice.push({ ...stats.viewCard, key: deliveryId + "-view", fyi: true });
-    text = rewriteReceipt(text, receipt);
-  }
-  if (stats.uiCards?.length) {
-    receipt.notice = stats.uiCards.map((card, i) => ({
+  if (stats.presentation !== "daily") {
+    const cards = stats.uiCards ?? (stats.presentation === "dashboard" && stats.viewCard ? [stats.viewCard] : []);
+    if (!cards.length) return text;
+    receipt.notice = cards.map((card, i) => ({
       ...card,
       key: i ? deliveryId + "-ops-" + i : deliveryId,
       fyi: true,
