@@ -7,7 +7,7 @@ const names = {
   cohort: "分群编号",
   property: "属性",
   value: "值",
-  disabled: "停用",
+  assignee: "负责人",
   count: "数量",
   maxUses: "每码可用次数",
   batchLabel: "批次名称",

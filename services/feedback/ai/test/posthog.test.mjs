@@ -22,7 +22,22 @@ function fixture(t, role = "superadmin") {
     owner: [realm + ":" + (role === "superadmin" ? actor : hash("owner"))],
     roles: { [realm + ":" + actor]: role },
     routes: {
-      dm: { realm, platform: "feishu", direct: true, allow: ["pages", "chat", "statistics", "detail", "business"] },
+      dm: {
+        realm,
+        platform: "feishu",
+        direct: true,
+        allow: [
+          "pages",
+          "chat",
+          "statistics",
+          "detail",
+          "business",
+          "posthog_analytics",
+          "posthog_detail",
+          "posthog_cohorts",
+          "posthog_rollouts",
+        ],
+      },
     },
   };
   const cfg = { readKeyFile: save("read", "readonly"), writeKeyFile: save("write", "writeonly") };
@@ -103,8 +118,9 @@ test("revoking a role prevents a pending confirmation", async (t) => {
   assert.equal(calls.length, 1);
 });
 test("a scoped grant permits only the specified service operation", async (t) => {
-  const { r, c, cfg } = fixture(t, "member");
-  cfg.grants = { [r.realm + ":" + r.actor]: ["analytics"] };
+  const { r, c, policy } = fixture(t, "member");
+  policy.routes.dm.grants = { [r.actor]: ["posthog_analytics"] };
+  writeFileSync(c.access.file, JSON.stringify(policy));
   await queryService(c, r, { action: req.action });
   await assert.rejects(queryService(c, r, { action: "posthog.members", id: "8" }));
   await assert.rejects(queryService(c, { ...r, conversation: hash("group") }, { action: req.action }));
@@ -144,4 +160,60 @@ test("funnel queries accept only structured events and stay on the read credenti
   const result = await queryService(c, r, { action: "posthog.funnel", steps: ["start", "end"] });
   assert.equal(result.rows[0].count, 2);
   assert.doesNotMatch(JSON.stringify(result), /hidden/);
+});
+test("explicit detail denials also prevent indirect access via edit previews", async (t) => {
+  const { r, c, calls, policy } = fixture(t);
+  policy.routes.dm.denies = { [r.actor]: ["detail"] };
+  policy.routes.dm.allow.push("posthog_membership");
+  writeFileSync(c.access.file, JSON.stringify(policy));
+  await assert.rejects(queryService(c, r, { action: "posthog.members", id: "8" }), /access_denied/);
+  await assert.rejects(
+    previewService(c, r, {
+      action: "posthog.members",
+      id: "8",
+      changes: { personId: "00000000-0000-4000-8000-000000000001", included: true },
+    }),
+    /access_denied/,
+  );
+  assert.equal(calls.length, 0);
+});
+test("static cohort verification follows offsets without requesting server-supplied URLs", async (t) => {
+  const { r, c, policy } = fixture(t);
+  policy.routes.dm.allow.push("posthog_membership");
+  writeFileSync(c.access.file, JSON.stringify(policy));
+  const personId = "00000000-0000-4000-8000-000000000001";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.ok(url.startsWith("https://us.posthog.com/"));
+    return Response.json(
+      url.endsWith("/8/")
+        ? { id: 8, is_static: true, name: "名单" }
+        : url.includes("offset=1")
+          ? { results: [{ uuid: personId }] }
+          : { results: [{ uuid: "other" }], next: "https://example.invalid/" },
+    );
+  });
+  const plan = await previewService(c, r, {
+    action: "posthog.members",
+    id: "8",
+    changes: { personId, included: false },
+  });
+  assert.equal(plan.request.当前.included, true);
+});
+test("an assignment change verifies the assignee after an empty 204 response", async (t) => {
+  const { r, c, policy } = fixture(t);
+  policy.routes.dm.allow.push("posthog_errors");
+  writeFileSync(c.access.file, JSON.stringify(policy));
+  const id = "00000000-0000-4000-8000-000000000001",
+    assignee = { type: "user", id: 9 };
+  let current = { type: "user", id: 2 };
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (opts.method === "PATCH") {
+      current = JSON.parse(opts.body).assignee;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ id, assignee: current });
+  });
+  const plan = await previewService(c, r, { action: "posthog.errorRules", id, changes: { assignee } });
+  await commitService(c, r, plan);
+  assert.deepEqual(current, assignee);
 });

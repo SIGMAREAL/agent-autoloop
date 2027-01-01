@@ -37,6 +37,7 @@ const resources = {
   members: {
     path: "cohorts",
     title: "静态分群成员",
+    accounts: true,
     right: "detail",
     fields: ["id", "uuid", "name"],
     edit: { right: "membership", schema: z.object({ personId: uuid, included: z.boolean() }).strict() },
@@ -77,8 +78,20 @@ const resources = {
     fields: ["id", "start_time", "end_time", "recording_duration"],
   },
   errorRules: {
-    ...named("error_tracking/assignment_rules", "错误分配规则", "errors", z.object({ disabled: z.boolean() }).strict()),
-    fields: ["id", "name", "disabled"],
+    ...named(
+      "error_tracking/assignment_rules",
+      "错误分配规则",
+      "errors",
+      z
+        .object({
+          assignee: z.discriminatedUnion("type", [
+            z.object({ type: z.literal("user"), id: z.number().int().positive().safe() }).strict(),
+            z.object({ type: z.literal("role"), id: uuid }).strict(),
+          ]),
+        })
+        .strict(),
+    ),
+    fields: ["id", "assignee", "order_key"],
   },
   funnel: { right: "analytics" },
   events: { right: "analytics", dimension: "event" },
@@ -248,6 +261,20 @@ async function query(config, res, { id, days, event, search, steps }, database) 
     rows: rows.slice(0, 20).map((r) => {
       const row = res === resources.persons ? person(r, config) : select(r, res.fields);
       if (members && r.accounts) row.accounts = r.accounts;
+      if (res === resources.flags)
+        row.filters = {
+          groups: (r.filters?.groups ?? []).map((group) => ({
+            rollout_percentage: group.rollout_percentage,
+            properties: group.properties?.map((v) => ({
+              type: v.type,
+              key: v.key,
+              operator: v.operator,
+              ...(v.type === "cohort" || ["petwins_platform", "petwins_app_version"].includes(v.key)
+                ? { value: v.value }
+                : {}),
+            })),
+          })),
+        };
       if (res === resources.insights) row.filters = { insight: r.filters?.insight };
       return row;
     }),
@@ -276,14 +303,22 @@ async function prepare(config, res, { id, changes }) {
       const title = row.name ?? id;
       if (res === resources.members) {
         if (!row.is_static) throw Error("static_cohort_required");
-        const list = await api(read, path + "persons/?limit=100");
-        const included = list.results.some((v) => v.uuid === edit.personId || v.id === edit.personId);
-        if (!included && list.next) throw Error("membership_unverified");
+        let included = false,
+          offset = 0;
+        for (let page = 0; ; page++) {
+          if (page >= 50) throw Error("membership_unverified");
+          const list = await api(read, path + "persons/?limit=100&offset=" + offset);
+          included = list.results.some((v) => v.uuid === edit.personId || v.id === edit.personId);
+          if (included || !list.next) break;
+          if (!list.results.length) throw Error("membership_unverified");
+          offset += list.results.length;
+        }
         return { title, values: { personId: edit.personId, included } };
       }
       if (res === resources.persons) {
         if (
           !config.writableProperties?.includes(edit.property) ||
+          !config.visibleProperties?.includes(edit.property) ||
           /password|secret|token|credential|cookie|authorization|privatekey|prototype|constructor/i.test(edit.property)
         )
           throw Error("property_not_allowed");
@@ -324,9 +359,4 @@ export const posthog = {
   resources,
   query,
   prepare,
-  roles: {
-    operations: ["analytics"],
-    developer: ["analytics"],
-    admin: ["analytics", "detail", "targets", "membership", "cohorts", "reports"],
-  },
 };

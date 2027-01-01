@@ -287,7 +287,12 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
               status: access && !plan.grant ? "idle" : "uncertain",
               confirm: null,
               preview: null,
-              notice: access ? "未能确认变更，请刷新权限后重新预览" : "未能确认创建结果。请核对后台记录，勿重复发码。",
+              notice:
+                item.kind === "service"
+                  ? "暂时无法核实变更，请查看最新数据。"
+                  : access
+                    ? "未能确认变更，请刷新权限后重新预览"
+                    : "未能确认创建结果。请核对后台记录，勿重复发码。",
             });
           }
         }

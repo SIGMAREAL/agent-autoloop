@@ -14,6 +14,17 @@ import {
 import { publishActors } from "./service-actors.mjs";
 
 const names = {
+  posthog_analytics: "PostHog 数据分析",
+  posthog_detail: "PostHog 用户与成员明细",
+  posthog_targets: "PostHog 开关条件",
+  posthog_cohorts: "PostHog 编辑分群说明",
+  posthog_membership: "PostHog 调整静态分群成员",
+  posthog_properties: "PostHog 修改用户属性",
+  posthog_reports: "PostHog 编辑看板与分析报告",
+  posthog_experiments: "PostHog 编辑实验",
+  posthog_errors: "PostHog 调整错误分配规则",
+  posthog_replay: "PostHog 查看回放",
+  posthog_rollouts: "PostHog 修改桌面灰度",
   statistics: "运营统计",
   detail: "用户明细",
   raw: "原始数据",

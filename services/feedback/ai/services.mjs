@@ -38,25 +38,29 @@ export function authorizeService(c, r, action, write) {
     c.platform !== r.platform
   )
     throw Error("access_denied");
-  const { role, id } = requireRight(c.access.file, r, "chat");
+  requireRight(c.access.file, r, "chat");
   const capability = write ? entry.resource.edit?.right : entry.resource.right;
-  const grants = config.grants?.[id] ?? [];
-  if (
-    !capability ||
-    !(
-      role === "superadmin" ||
-      entry.p.roles[role]?.includes(capability) ||
-      (Array.isArray(grants) && grants.includes(capability))
-    )
-  )
-    throw Error("access_denied");
+  if (!capability) throw Error("access_denied");
+  requireRight(c.access.file, r, entry.name + "_" + capability);
+  if (["detail", "properties", "membership", "replay"].includes(capability)) requireRight(c.access.file, r, "detail");
+  if (write && ["properties", "membership"].includes(capability))
+    requireRight(c.access.file, r, entry.name + "_detail");
   if (write) requireRight(c.access.file, r, "pages");
   return { ...entry, config };
 }
 export async function queryService(c, r, input) {
   const args = query.parse(input);
   const { p, resource, config } = authorizeService(c, r, args.action, false);
-  return p.query(config, resource, args, c.rawProductionData && config.matchAccounts ? c.newUserDrag : null);
+  let database;
+  if (resource.accounts && c.rawProductionData && config.matchAccounts) {
+    try {
+      requireRight(c.access.file, r, "raw");
+      database = c.newUserDrag;
+    } catch {
+      database = undefined;
+    }
+  }
+  return p.query(config, resource, args, database);
 }
 async function prepare(c, r, input) {
   const args = mutation.parse(input);
@@ -109,7 +113,7 @@ export function registerServices(register, c, inbox, controls) {
   if (c.viewStore && controls)
     register(
       "service_change",
-      "Preview a requested change. Use name/description for metadata, property/value for persons, personId/included for static membership, targets for desktop rollout. Return uiCards verbatim. Never claim a pending change succeeded.",
+      "Preview a requested change. Use name/description for metadata, property/value for persons, personId/included for static membership, assignee {type:user|role,id} for errorRules, targets {macos:{percent,cohort?},windows:{percent,cohort?}} for desktop rollout. Return uiCards verbatim. Never claim a pending change succeeded.",
       mutation.shape,
       async (args, _, events) => {
         const e = single(events);

@@ -1,7 +1,6 @@
 // Only the Build Host's own machine contacts its rollout endpoint. Its token never leaves that machine.
 import { networkInterfaces } from "node:os";
 import { execFile } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { z } from "zod";
 const address = z.string().ip({ version: "v4" });
 export async function localRollouts(ip, body) {
@@ -61,7 +60,7 @@ export function host(config, body) {
     child.stdin.end(JSON.stringify({ ip, body }));
   });
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   let input = "";
   for await (const chunk of process.stdin) {
     input += chunk;

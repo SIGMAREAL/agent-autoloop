@@ -29,6 +29,7 @@ async function setup(t) {
     access: { file, route: "private", realm, direct: true },
     viewStore: dir,
     businessFile: join(dir, "svc"),
+    integrations: { posthog: { readKeyFile: join(dir, "reader"), writeKeyFile: join(dir, "writer") } },
     mcpGrantFile: join(dir, "oauth"),
   };
   function write(name, data) {
@@ -44,13 +45,14 @@ async function setup(t) {
           realm,
           direct: true,
           only: actor,
-          allow: ["chat", "pages", "invite", "business", "issues"],
+          allow: ["chat", "pages", "invite", "business", "issues", "posthog_analytics", "posthog_cohorts"],
           disabled,
         },
       },
     });
   save();
   write(config, cfg);
+  for (const name of ["reader", "writer"]) writeFileSync(join(dir, name), name, { mode: 0o600 });
   const origin = "https://mcp.example.test";
   write(cfg.businessFile, {
     origin: "https://backend.invalid",
@@ -73,7 +75,15 @@ async function setup(t) {
   await once(server, "listening");
   const real = globalThis.fetch,
     calls = [];
+  const cohort = { id: 7, name: "旧名称" };
   globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://us.posthog.com/api/projects/783473/cohorts/7/") {
+      if (init.method === "PATCH") {
+        Object.assign(cohort, JSON.parse(init.body));
+        calls.push(cohort.name);
+      }
+      return Response.json(cohort);
+    }
     assert.ok(String(url).startsWith("https://backend.invalid/v1/"));
     calls.push(JSON.parse(init.body));
     const body = calls.at(-1);
@@ -421,4 +431,22 @@ test("without a conversation ID a retry cannot mint a second approval and the or
   assert.match(receipt.content[0].text, /SAMPLE/);
   assert.ok((await call("create_invitations", args, null)).isError);
   assert.equal(calls.length, 1);
+});
+
+test("PostHog previews keep exact fields through remote canonicalization and a single widget confirmation", async (t) => {
+  const { call, calls } = await setup(t);
+  const preview = await call("service_change", {
+    action: "posthog.cohorts",
+    id: "7",
+    changes: { name: "新的名称", description: "原始说明" },
+    requestKey: "service-1",
+  });
+  assert.match(preview.content[0].text, /新的名称/);
+  assert.match(preview.content[0].text, /旧名称/);
+  assert.match(preview.content[0].text, /https:/);
+  const { id, rev } = preview._meta.operation;
+  assert.deepEqual(calls, []);
+  const done = await call("operate", { op: "confirm", id, rev });
+  assert.equal(done._meta.operation.status, "complete");
+  assert.deepEqual(calls, ["新的名称"]);
 });
