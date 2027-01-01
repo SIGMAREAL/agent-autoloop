@@ -229,3 +229,50 @@ test("a private caller can discover an existing table without knowing which grou
   );
   assert.equal(result.tables[0].rows, undefined);
 });
+
+test("a follow-up can reuse the comparison without inheriting a previous turn's no-link request", async (t) => {
+  const { c, actor } = fixture(t);
+  const { loadView } = await import("@agent-autoloop/a2ui");
+  const { loadPlan } = await import("../../../../packages/a2ui/pages.mjs");
+  const { renderA2ui } = await import("../../../../platforms/feishu/ui.mjs");
+  let compose;
+  workspaceTools((name, desc, input, handler) => {
+    if (name === "compose_answer") compose = handler;
+  }, c);
+  const input = {
+    title: "渠道对比",
+    answer: "按注册日统计",
+    blocks: [
+      {
+        type: "table",
+        headers: ["渠道", "注册", "开始创建", "创建成功"],
+        rows: [
+          ["官网", "12", "8", "5"],
+          ["应用商店", "4", "3", "2"],
+        ],
+      },
+    ],
+  };
+  const ask = (text, options = {}) => compose({ ...input, ...options }, null, [{ actor, message: { text } }]);
+  const view = (result) => loadView(c.stateDir, JSON.parse(result.content[0].text).uiCards[0].text);
+  const page = { dir: c.viewStore, user: "ou_me" };
+  const only = { delivery: "inline", noLinkQuote: "不要网页链接" };
+  const first = view(await ask("看上周，不要网页链接", only));
+  const render = async (v) => (await renderA2ui(v, { page })).body.elements;
+  assert.ok(!(await render(first)).some((e) => e.tag === "button"));
+  const follow = "30号的时候我看下";
+  for (const attempt of [only, { delivery: "inline" }]) {
+    const retry = await ask(follow, attempt);
+    assert.equal(retry.isError, true);
+    assert.match(retry.content[0].text, /auto/);
+  }
+  const second = view(await ask(follow));
+  const elements = await render(second);
+  assert.equal(elements.find((e) => e.tag === "table").rows.length, 2);
+  const links = elements.filter((e) => e.tag === "button");
+  assert.equal(links.length, 1);
+  const plan = loadPlan(c.viewStore, links[0].behaviors[0].default_url.split("/").pop());
+  assert.equal(plan.scope, "dm:" + actor.actor);
+  assert.match(JSON.stringify(plan.surface), /应用商店/);
+  assert.ok(!(await renderA2ui(second)).body.elements.some((e) => e.tag === "button"));
+});

@@ -85,23 +85,51 @@ async function accountRoles(c, actor) {
   }
   return result;
 }
-export function workspaceTools(register, c, api, evidence = new Map()) {
+export function workspaceTools(register, c, api, remoteCache) {
   if (!c.access || !c.viewStore || !c.library) return;
+  const evidence = remoteCache?.evidence ?? new Map();
   const single = (events) => {
     if (events.length !== 1) throw Error("single_delivery_required");
     return events[0];
   };
   register(
     "compose_answer",
-    "Prefer delivery=page for long or wide tables, comparisons, filtering and export. Put key findings in answer and full details in blocks. Choose inline for a self-contained card when no web link is requested explicitly. Combine text, tables, metrics, ranking, trend or a decreasing funnel, each chart type once. Put dimensions first, then short measure headers. Keep labels unique and units consistent. Never copy shared tables into a snapshot. Return uiCards unchanged.",
-    answerInput,
+    (remoteCache
+      ? "Use page for rich reports and inline for a self-contained answer. "
+      : "Choose delivery afresh each turn. Default auto keeps short tables and charts on the card with a scoped web link where useful. Use page for long or wide reports. Use inline only if the CURRENT message explicitly rules out a link. Never inherit a one-off opt-out from history. A summary-only request or silence about links is not an opt-out. ") +
+      "Put key findings in answer and full details in blocks. Combine text, tables, metrics, ranking, trend or a decreasing funnel, each chart type once. Put dimensions first, then short measure headers. Keep labels unique and units consistent. Never copy shared tables into a snapshot. Return uiCards unchanged.",
+    remoteCache
+      ? { ...answerInput, delivery: z.enum(["inline", "page"]).optional() }
+      : {
+          ...answerInput,
+          noLinkQuote: z
+            .string()
+            .trim()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe("For inline only: exact phrase in the current user message explicitly declining a web link."),
+        },
     (args, _, events) => {
-      const { actor } = single(events);
+      const { actor, message } = single(events);
       const scope = c.access.direct
         ? "dm:" + actor.actor
         : c.library.groups.find((g) => hash(g.chat) === actor.conversation)?.chat;
       if (!scope) denied();
-      return answer(composeAnswer(c, scope, args));
+      if (remoteCache) return answer(composeAnswer(c, scope, args));
+      const { noLinkQuote, delivery = "auto", ...content } = args;
+      if (delivery === "inline" && (!noLinkQuote || !message?.text?.includes(noLinkQuote))) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "请用当前消息中明确拒绝链接的原话填写 noLinkQuote。若仅前文要求不发链接，请改用 auto 或 page 重试。",
+            },
+          ],
+        };
+      }
+      return answer(composeAnswer(c, scope, { ...content, delivery }));
     },
     false,
     false,
