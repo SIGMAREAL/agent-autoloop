@@ -294,3 +294,30 @@ test("a newer default branch requires a fresh proposal, not a patch on an unrevi
   assert.notEqual(next.plan, p.plan);
   assert.deepEqual(a.calls, ["diagnose", "diagnose"]);
 });
+test("fresh case evidence wakes only unresolved proposals once and never bypasses human holds", async () => {
+  const a = fixture();
+  a.review.ready = false;
+  const event = { issue: 41, kind: "followup", decision: "duplicate", at: Date.now() + 3000, key: "new", bug: true };
+  const p = await a.run(),
+    sent = [];
+  const input = {
+    ...a,
+    number: 41,
+    events: [event],
+    dispatch: async (...args) => sent.push(args),
+    investigate: async (_c, _i, _r, review) => {
+      assert.equal(review, null);
+      return a.review;
+    },
+  };
+  await enqueue(input);
+  assert.equal(sent.length, 1);
+  const updated = await develop(input);
+  assert.notEqual(updated.plan, p.plan);
+  await enqueue(input);
+  assert.equal(sent.length, 1);
+  a.plans.answer(updated.plan, "owner", "hold", "hold");
+  input.events.push({ ...event, key: "later", at: event.at + 1 });
+  await enqueue(input);
+  assert.equal(sent.length, 1);
+});

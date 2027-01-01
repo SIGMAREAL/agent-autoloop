@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { creationEvidence } from "./bug-investigation.mjs";
 import { queryEvents } from "../../maozai-ops/onboarding.mjs";
 import { invokeJob } from "../../../platforms/core/rbac.mjs";
+import { privateData } from "./tools.mjs";
 import { readInbox } from "./bug-inbox.mjs";
 export function incidentIdentity(body = "") {
   const names = new Set(
@@ -20,8 +21,42 @@ export function incidentIdentity(body = "") {
   };
 }
 function sourceRecord(c, issue) {
+  const inbox = readInbox(c);
+  const current = inbox.find((e) => e.issue === issue.number && e.repo === c.repo && e.decision === "created");
+  const related = inbox
+    .filter(
+      (e) =>
+        e.issue === issue.number &&
+        e.repo === c.repo &&
+        e.decision === "duplicate" &&
+        e.bug &&
+        ["report", "repeat", "followup"].includes(e.kind),
+    )
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 5);
+  const additions = [];
+  if (related.length) {
+    const store = new DatabaseSync(join(c.stateDir, "feedback.sqlite"), { readOnly: true });
+    try {
+      const note = store.prepare("SELECT json_extract(envelope,'$.message.text') AS note FROM feedback WHERE id=?");
+      for (const r of related) {
+        const text = note.get(r.id)?.note;
+        if (typeof text === "string" && !privateData(text)) additions.push(text.slice(0, 600));
+      }
+    } finally {
+      store.close();
+    }
+  }
+  const original = originalRecord(c, issue, current);
+  return {
+    ...original,
+    media: original?.media ?? [],
+    additions,
+    state: original || additions.length ? "matched" : "missing",
+  };
+}
+function originalRecord(c, issue, current) {
   const g = c.bugGovernance;
-  const current = readInbox(c).find((e) => e.issue === issue.number && e.repo === c.repo && e.decision === "created");
   const archived =
     g.source &&
     !g.primary &&
@@ -163,8 +198,8 @@ export async function collectIncident(c, issue, retain) {
   const { image, pixels, petName, at } = source ?? {};
   if (source?.media.length) retain?.(source.media);
   const facts = { checks, pixels };
+  let identity;
   if (petName && Number.isSafeInteger(at) && g.source) {
-    let identity;
     const evidence = await inspect("petwins.creation.timeline", () =>
       creationEvidence({ petName, at }, g.diagnostics.reader, undefined, undefined, (value) => {
         identity = value;
@@ -180,5 +215,5 @@ export async function collectIncident(c, issue, retain) {
       );
     }
   }
-  return { facts, image };
+  return { facts, image, identity, additions: source?.additions };
 }

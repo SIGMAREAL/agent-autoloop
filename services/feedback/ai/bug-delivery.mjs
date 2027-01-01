@@ -65,6 +65,31 @@ function eligible(c, p, events) {
   );
 }
 const key = (n) => "delivery:" + n;
+function newEvidence(n, events, previous, plan) {
+  if (
+    !plan ||
+    plan.eligible ||
+    plan.invalid ||
+    plan.claimed ||
+    plan.analysis.emergency ||
+    (plan.decision && !["ask"].includes(plan.decision))
+  )
+    return;
+  const fresh = caseSignals(n, events).filter((e) =>
+    previous.observed ? !previous.observed.includes(e.key) : e.at > plan.created,
+  );
+  if (fresh.length) return digest([plan.id, fresh.map((e) => e.key).sort()]);
+}
+function caseSignals(n, events) {
+  return events.filter(
+    (e) =>
+      e.issue === n &&
+      e.bug &&
+      e.decision === "duplicate" &&
+      ["report", "repeat", "followup"].includes(e.kind) &&
+      e.key,
+  );
+}
 export async function enqueue({ c, state, rows, events, plans, dispatch = dispatchDevelopment }) {
   if (!enabled(c)) return;
   for (const row of rows) {
@@ -73,6 +98,11 @@ export async function enqueue({ c, state, rows, events, plans, dispatch = dispat
     if (!eligible(c, row, events)) continue;
     if (previous?.stage === "proposed") {
       const plan = plans.get(previous.plan);
+      const evidence = newEvidence(n, events, previous, plan);
+      if (evidence) {
+        await dispatch(c, n, previous.attempts, "evidence-" + evidence);
+        continue;
+      }
       if (!plan || plan.invalid || plan.claimed || !["approve", "revise"].includes(plan.decision)) continue;
       await dispatch(c, n, previous.attempts, "review-" + plan.id + "-" + plan.decision);
       continue;
@@ -150,7 +180,8 @@ export async function develop({
   if (saved.plan && (!prior || prior.repo !== c.repo || prior.number !== number || prior.invalid))
     throw Error("invalid_approval_scope");
   if (prior?.claimed) return save({ ...saved, stage: "blocked", reason: "review_used" });
-  if (prior && !["approve", "revise"].includes(prior.decision)) return saved;
+  const resume = newEvidence(number, events, saved, prior);
+  if (prior && !["approve", "revise"].includes(prior.decision) && !resume) return saved;
   const attempts = (saved.attempts || 0) + 1;
   try {
     if (
@@ -177,7 +208,7 @@ export async function develop({
       );
       return await confirm(pr);
     }
-    await save({ stage: "diagnosing", revision, attempts });
+    await save({ ...saved, stage: "diagnosing", revision, attempts });
     const related = await api.candidates(issue);
     const analysis = await investigate(
       c,
@@ -186,10 +217,24 @@ export async function develop({
       null,
       api,
       undefined,
-      prior?.decision === "revise" ? prior.note : undefined,
+      resume
+        ? { previous: prior.analysis.brief, gap: prior.analysis.gap, note: prior.note }
+        : prior?.decision === "revise"
+          ? prior.note
+          : undefined,
     );
+    if (resume) {
+      const latest = plans.get(prior.id);
+      if (latest?.decision !== prior.decision || latest?.invalid || latest?.claimed) return save(saved);
+    }
     const plan = plans.propose(c.repo, number, p.title || issue.title, revision, analysis);
-    return await save({ stage: "proposed", plan: plan.id, attempts, revision });
+    return await save({
+      stage: "proposed",
+      plan: plan.id,
+      attempts,
+      revision,
+      observed: caseSignals(number, events).map((e) => e.key),
+    });
   } catch (error) {
     const latest = state.get(key(number));
     if (latest?.stage === "repairing") {
@@ -224,7 +269,7 @@ export function deliveryStage(row, work) {
           ask: "等待补充信息",
           approve: "已批准，等待修复",
           revise: "已打回，等待重查",
-        }[work.decision] || "修复方案待审核",
+        }[work.decision] || (work.eligible === 0 ? "排查未定，有新线索时继续" : "修复方案待审核"),
       repairing: "已批准，修复和回归验证中",
       publishing: "已验证，核对草稿 PR",
       failed: "自动修复未完成，等待重试",
