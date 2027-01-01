@@ -1,0 +1,72 @@
+import { cardLayout, feedbackForm as form } from "../../../packages/a2ui/design.mjs";
+import { saveView } from "@agent-autoloop/a2ui";
+import { savePlan, origin } from "../../../packages/a2ui/pages.mjs";
+import { choices } from "./bug-review.mjs";
+import { privateData } from "./tools.mjs";
+const status = { reproduced: "已复现", not_reproduced: "未复现", not_run: "未实测" };
+export function planView(p, { url, edit = false } = {}) {
+  const a = p.analysis,
+    result = p.invalid ? "已被新方案替代" : p.decision ? choices[p.decision] : p.eligible ? "等你审核" : "需要补充证据";
+  const model = {},
+    c = cardLayout(url ? "reply" : "feedback", "修复方案 · " + p.repo + " #" + p.number + " · " + result, model);
+  const line = (id, s, variant) => {
+    model[id] = s;
+    c.children.push(c.text(id, { "@path": "/" + id }, variant));
+  };
+  const title = privateData(p.title) ? "查看原工单" : p.title.replace(/[<>@\r\n]/g, " ").slice(0, 78);
+  line("headline", title);
+  if (p.decision === "ask")
+    line("question", "请反馈人补充 · " + (p.note || a.gap || "请补充版本、具体操作和异常结果。"));
+  if (p.result === "stale" || p.result === "failed") line("failed", "修复未提交，需人工复核。");
+  line("summary", a.symptom);
+  line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
+  line("reason", (a.ready && !a.gap ? "原因" : "初步判断") + " · " + (a.root || "尚未定位"));
+  line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
+  if (a.gap || a.emergency) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);
+  c.children.push(c.node("split", "Divider"));
+  line("fix", "修复方案 · " + (a.fix || "暂不修改"));
+  line("scope", "范围 · " + a.scope + "\n风险 · " + a.risk + "\n预计工作量 · " + a.estimate);
+  line("tests", "验收 · " + a.test);
+  if (a.next) line("next", "下一步 · " + a.next);
+  line("ref", p.branch + " · " + a.base.slice(0, 10) + "　仅指定的超级管理员可批准修复。", "caption");
+  if (url) {
+    c.children.push(
+      c.link("review", "打开方案审核", url, true),
+      c.link("issue", "查看 Issue", "https://github.com/" + p.repo + "/issues/" + p.number),
+    );
+  } else if (edit) {
+    model[form.name] = { relation: [], note: "" };
+    const field = (id, label, options) =>
+      c.node(id, options ? "ChoicePicker" : "TextField", {
+        label,
+        value: { "@path": "/" + form.name + "/" + id },
+        ...(options ? { options } : {}),
+      });
+    const items = Object.entries(choices)
+      .filter(([k]) => (k !== "approve" || p.eligible) && k !== p.decision)
+      .map(([value, label]) => ({ value, label }));
+    const fields = [
+      field("relation", "请选择审核决定（必选）", items),
+      field("note", "意见（选填，选择补充信息时会发到群里）"),
+    ];
+    fields.push(
+      c.node("submit", "Button", {
+        variant: "primary",
+        child: c.text("submitLabel", "提交审核决定"),
+        action: { event: { name: form.actions[0] } },
+      }),
+    );
+    c.children.push(c.node(form.name, "Card", { child: c.node("inputs", "Column", { children: fields }) }));
+  }
+  return c.view();
+}
+export function planNotice(c, p) {
+  const id = savePlan(c.viewStore, {
+    source: "confirmation",
+    scope: c.bugGovernance.target,
+    draft: p.id,
+    review: true,
+  });
+  const view = planView(p, { url: origin + "/v/" + id });
+  return { title: view.title, text: saveView(c.stateDir, view) };
+}

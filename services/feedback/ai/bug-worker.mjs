@@ -1,3 +1,4 @@
+import { reviewStore } from "./bug-review.mjs";
 import { catalog, repoConfig, repoState, splitRequests, verifyRepository } from "./bug-repositories.mjs";
 import { progressNotices } from "./bug-progress.mjs";
 import { deliveryStage, develop, enabled, enqueue, requestedCases } from "./bug-delivery.mjs";
@@ -71,6 +72,7 @@ if (command === "check") {
   const db = new DatabaseSync(join(g.work, "queue.sqlite"));
   db.exec("PRAGMA busy_timeout=5000");
   db.exec("CREATE TABLE IF NOT EXISTS facts(k TEXT PRIMARY KEY,v TEXT NOT NULL)");
+  const planDb = enabled(c) ? new DatabaseSync(join(c.stateDir, "feedback.sqlite")) : null;
   const get = db.prepare("SELECT v FROM facts WHERE k=?");
   const set = db.prepare("INSERT OR REPLACE INTO facts VALUES(?,?)");
   const state = { get: (k) => JSON.parse(get.get(k)?.v ?? "null"), set: (k, v) => set.run(k, JSON.stringify(v)) };
@@ -88,6 +90,7 @@ if (command === "check") {
           name,
           {
             c: config,
+            plans: planDb ? reviewStore(planDb, config) : undefined,
             state: repoState(config, state),
             api: github(config),
             events: events.filter((e) => e.repo === name),
@@ -133,6 +136,8 @@ if (command === "check") {
           });
           const receipt = ctx.state.get("delivery:" + row.number);
           const work = receipt && {
+            plan: receipt.plan,
+            decision: receipt.plan ? ctx.plans?.get(receipt.plan)?.decision : undefined,
             stage: receipt.stage,
             reason: receipt.reason,
             attempts: receipt.attempts,
@@ -178,7 +183,7 @@ if (command === "check") {
         for (const n of numbers) {
           const onChange =
             command === "develop"
-              ? (work) => signal(ctx.c, ["work", n, work.stage, work.attempts, work.pr])
+              ? (work) => signal(ctx.c, ["work", n, work.stage, work.attempts, work.pr, work.plan])
               : undefined;
           const result = await develop({ ...ctx, rows, number: n, investigate, onChange });
           console.log("Bug", repo, n, result.stage, result.pr || result.reason || "");
@@ -222,7 +227,10 @@ if (command === "check") {
           }
           if (command === "tick" && enabled(c)) await enqueue({ ...ctx, rows: localRows });
         }
-        const cards = [...finalNotices(c, rows, known), ...progressNotices(c, rows, known, events)];
+        const cards = [
+          ...finalNotices(c, rows, known),
+          ...progressNotices(c, rows, known, events, (id) => contexts.get(c.repo).plans?.get(id)),
+        ];
         if (command === "tick" && cards.length > 10) await signal(c, ["remaining", cards.map((x) => x.key)]);
         if (command === "baseline") for (const card of cards) state.set(card.key, true);
         await submit("已核对 " + rows.length + " 张 Bug。", command === "baseline" ? [] : cards.slice(0, 10));
@@ -263,6 +271,7 @@ if (command === "check") {
     console.error("Bug 任务未完成", e.errors?.map((x) => x.code || x.name) || e.code || e.name);
     process.exitCode = 1;
   } finally {
+    planDb?.close();
     hub.close();
     db.close();
   }

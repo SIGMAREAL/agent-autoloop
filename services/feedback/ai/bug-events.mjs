@@ -16,7 +16,11 @@ export function dispatchDevelopment(c, n, attempt = 0, stage = "new", send = fet
 export function validMode(g) {
   return (
     (g?.mode === "tracking" && g.live === false) ||
-    (g?.mode === "delivery" && g.live === true && !g.confirmation && !!g.delivery?.rule)
+    (g?.mode === "review" &&
+      g.delivery?.reviewer === "owner" &&
+      g.live === true &&
+      !g.confirmation &&
+      !!g.delivery?.rule)
   );
 }
 async function emit(c, key, send, rule, type, number) {

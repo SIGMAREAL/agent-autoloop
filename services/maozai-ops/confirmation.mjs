@@ -3,6 +3,40 @@ import { join } from "node:path";
 import { z } from "zod";
 import { deny, hash } from "./access.mjs";
 import { confirmationView, BugConfirmations, isReporter } from "../feedback/ai/bug-confirm.mjs";
+import { reviewStore } from "../feedback/ai/bug-review.mjs";
+import { planView } from "../feedback/ai/bug-review-view.mjs";
+import { catalog } from "../feedback/ai/bug-repositories.mjs";
+const decision = z
+  .object({
+    choice: z.literal("confirm"),
+    relation: z.enum(["approve", "revise", "ask", "hold", "decline"]),
+    note: z.string().max(200).optional(),
+  })
+  .strict();
+function review(config, id, actor, op, edits) {
+  const db = new DatabaseSync(join(config.stateDir, "feedback.sqlite"));
+  try {
+    const plans = reviewStore(db, config);
+    let p = plans.get(id);
+    if (!p || !catalog(config).includes(p.repo)) deny(404);
+    if (op === "answer") {
+      if (!plans.actionable(p, actor)) deny(p.decision ? 409 : 403);
+      const input = decision.safeParse(edits);
+      if (!input.success) deny(400);
+      try {
+        p = plans.answer(id, actor, input.data.relation, input.data.note);
+      } catch (e) {
+        if (e.message === "invalid_review") deny(409);
+        throw e;
+      }
+    }
+    const canAnswer = plans.actionable(p, actor);
+    const { title, messages } = planView(p, { edit: canAnswer });
+    return { status: 200, data: { title, document: true, surface: messages[0], canAnswer } };
+  } finally {
+    db.close();
+  }
+}
 const submission = z
   .object({
     choice: z.enum(["confirm", "cancel"]),
@@ -14,7 +48,8 @@ const submission = z
 export function openConfirmation(config, plan, actor, op, edits) {
   if (!config || plan.scope !== config.bugGovernance.target) deny();
   if (op !== "view" && op !== "answer") deny(400);
-  const archived = config.bugGovernance.mode === "delivery" && config.bugGovernance.live === true;
+  if (plan.review === true) return review(config, plan.draft, actor, op, edits);
+  const archived = ["delivery", "review"].includes(config.bugGovernance.mode) && config.bugGovernance.live === true;
   if (archived) {
     if (config.allowedConversations.length !== 1 || config.allowedConversations[0] !== hash(plan.scope)) deny();
     if (op !== "view") deny(409);

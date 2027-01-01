@@ -2,30 +2,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { develop, enqueue, enabled } from "../bug-delivery.mjs";
+import { fixturePlans, proposal, base } from "./review-fixture.mjs";
 function fixture() {
   const store = new Map(),
     calls = [];
   const c = {
     repo: "demo/app",
     bugGovernance: {
-      mode: "delivery",
+      mode: "review",
       live: true,
       base: "master",
       since: 10,
-      delivery: { since: 20, rule: "repair", include: [41] },
+      delivery: { reviewer: "owner", since: 20, rule: "repair", include: [41] },
     },
   };
   const issue = { number: 41, state: "open", body: "evidence", title: "bug: save", labels: [], assignees: [] };
   const state = { get: (k) => store.get(k), set: (k, v) => store.set(k, v) };
-  const api = { get: async (path) => (path === "issues/41" ? issue : []), candidates: async () => [] };
-  const review = { ready: true, root: "cause", evidence: "file", test: "case", next: "fix", gap: "", emergency: false };
+  const api = {
+    get: async (path) =>
+      path === "issues/41" ? issue : path === "git/ref/heads/master" ? { object: { sha: base } } : [],
+    candidates: async () => [],
+  };
+  const plans = fixturePlans(c);
+  const review = {
+    ...proposal,
+    ready: true,
+    root: "cause",
+    evidence: "file",
+    test: "case",
+    next: "fix",
+    gap: "",
+    emergency: false,
+  };
   const investigate = async (_c, _issue, _related, a) => {
     calls.push(a ? "patch" : "diagnose");
     return a ? { number: 72, draft: true, state: "open" } : review;
   };
   const rows = [{ number: 41, historical: true }];
-  const run = async () => develop({ c, state, api, rows, number: 41, investigate });
-  return { c, state, api, issue, review, rows, calls, run };
+  const run = async () => develop({ c, plans, state, api, rows, number: 41, investigate });
+  return { c, plans, state, api, issue, review, rows, calls, run };
 }
 test("old backlog, drafts, duplicate reports, closed or already repaired issues stay out", async () => {
   const { c, state, rows } = fixture(),
@@ -55,8 +70,15 @@ test("old backlog, drafts, duplicate reports, closed or already repaired issues 
   c.bugGovernance.confirmation = { preview: true };
   assert.ok(!enabled(c));
 });
-test("diagnosis and tested patch run in one delivery and a replay cannot produce another draft", async () => {
-  const { run, calls } = fixture();
+test("diagnosis stops until the owner accepts the exact plan and replays cannot produce another draft", async () => {
+  const { run, calls, plans } = fixture();
+  const first = await run();
+  assert.equal(first.stage, "proposed");
+  assert.equal((await run()).stage, "proposed");
+  assert.deepEqual(calls, ["diagnose"]);
+  assert.throws(() => plans.answer(first.plan, "other", "approve", ""));
+  plans.answer(first.plan, "owner", "approve", "");
+  assert.throws(() => plans.answer(first.plan, "owner", "approve", ""));
   assert.equal((await run()).pr, 72);
   assert.equal((await run()).pr, 72);
   assert.deepEqual(calls, ["diagnose", "patch"]);
@@ -64,7 +86,7 @@ test("diagnosis and tested patch run in one delivery and a replay cannot produce
 test("unconfirmed diagnosis and manual cases stop without writes", async () => {
   const a = fixture();
   a.review.ready = false;
-  assert.equal((await a.run()).stage, "blocked");
+  assert.equal((await a.run()).stage, "proposed");
   assert.deepEqual(a.calls, ["diagnose"]);
   for (const edit of [
     { state: "closed" },
@@ -101,6 +123,12 @@ test("only an exact verified remote head may finish publication after a lost rep
     };
   const { digest } = await import("../governance.mjs");
   proof.revision = digest([a.issue.title, a.issue.body]);
+  const { plan } = await a.run();
+  a.plans.answer(plan, "owner", "approve", "");
+  a.plans.claim(plan, a.c.repo, 41, proof.revision, base);
+  proof.plan = plan;
+  proof.base = base;
+  proof.analysis = a.plans.get(plan).analysis;
   a.state.set("delivery:41", proof);
   let head = "3".repeat(40);
   a.api.get = async (path) =>
@@ -201,4 +229,68 @@ test("the draft reports executed regression proof without repeating an obsolete 
     body.includes(proof.specs[0]) && body.includes("Refs #41") && body.includes(a.next) && !body.includes(a.test),
   );
   assert.throws(() => draftBody(41, a, { ...proof, green: false }), /unverified_fix/);
+});
+
+test("a changed issue, stale branch or forged publishing record cannot reuse an approval", async () => {
+  const a = fixture(),
+    p = await a.run();
+  a.plans.answer(p.plan, "owner", "approve", "");
+  a.issue.body = "edited";
+  await a.run();
+  assert.ok(!a.calls.includes("patch"));
+  assert.throws(() => a.plans.claim(p.plan, a.c.repo, 41, p.revision, "e".repeat(40)));
+  const b = fixture();
+  b.state.set("delivery:41", {
+    stage: "publishing",
+    revision: p.revision,
+    red: true,
+    green: true,
+    sha: base,
+    analysis: a.review,
+    specs: ["x"],
+  });
+  let wrote = false;
+  await develop({
+    ...b,
+    number: 41,
+    events: [],
+    publish: () => {
+      wrote = true;
+    },
+  });
+  assert.equal(wrote, false);
+});
+test("return creates a new review while pause, query and decline never spend repair tokens", async () => {
+  for (const choice of ["revise", "hold", "ask", "decline"]) {
+    const a = fixture(),
+      p = await a.run();
+    a.plans.answer(p.plan, "owner", choice, "核对触发条件");
+    const next = await a.run();
+    assert.deepEqual(a.calls, choice === "revise" ? ["diagnose", "diagnose"] : ["diagnose"]);
+    if (choice === "revise") {
+      assert.notEqual(p.plan, next.plan);
+      assert.throws(() => a.plans.answer(p.plan, "owner", "approve", ""));
+    }
+  }
+});
+test("unproven and emergency cases show evidence without offering repair", async () => {
+  for (const patch of [{ gap: "缺少系统版本" }, { emergency: true }, { ready: false }]) {
+    const a = fixture();
+    Object.assign(a.review, patch);
+    const p = await a.run();
+    assert.ok(p.plan);
+    assert.throws(() => a.plans.answer(p.plan, "owner", "approve", ""));
+  }
+});
+test("a newer default branch requires a fresh proposal, not a patch on an unreviewed commit", async () => {
+  const a = fixture(),
+    p = await a.run();
+  a.plans.answer(p.plan, "owner", "approve", "");
+  const get = a.api.get;
+  a.api.get = (path) => (path === "git/ref/heads/master" ? { object: { sha: "8".repeat(40) } } : get(path));
+  a.review.base = "8".repeat(40);
+  const next = await a.run();
+  assert.equal(next.stage, "proposed");
+  assert.notEqual(next.plan, p.plan);
+  assert.deepEqual(a.calls, ["diagnose", "diagnose"]);
 });

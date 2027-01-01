@@ -368,11 +368,11 @@ test("live bug intake queues one new redacted issue without uploading raw chat a
     ...cfg,
     stateDir: inbox.dir,
     bugGovernance: {
-      mode: "delivery",
+      mode: "review",
       live: true,
       changeRule: "changes",
       since: 1,
-      delivery: { rule: "repair", include: [], since: 2 },
+      delivery: { reviewer: "owner", rule: "repair", include: [], since: 2 },
     },
     github: tools.github,
     multiIssue: true,

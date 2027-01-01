@@ -281,7 +281,7 @@ export function comparison(db, kind, change) {
   }
   return groups.map(([n, total]) => (total ? n + "/" + total : "待观察")).join(" → ");
 }
-export function report(date, stats, cases, total = 0) {
+export function report(date, stats, cases, total = 0, benchmark) {
   const c = cardLayout("operations", date + " · 助手复盘");
   c.children.push(
     c.text(
@@ -289,6 +289,51 @@ export function report(date, stats, cases, total = 0) {
       "共 " + total + " 条请求，失败 " + stats.failed.length + " 条，超过 60 秒 " + stats.slow.length + " 条。",
     ),
   );
+  if (benchmark) {
+    const { live: x, matrix: m, previous: b } = benchmark;
+    const advice =
+      x.failed || m.failed
+        ? "请核对审批边界，暂停异常任务。"
+        : x.returned
+          ? "请回看打回意见，补充复现证据和修改范围。"
+          : x.blocked
+            ? "请核对基线变化或失败用例。"
+            : "";
+    c.children.push(
+      c.text(
+        "bugReview",
+        "Bug 方案 · 当日有变化 " +
+          x.total +
+          " 份，批准 " +
+          x.approved +
+          "，打回 " +
+          x.returned +
+          "，草稿 " +
+          x.drafts +
+          "，待观察 " +
+          x.pending +
+          "。" +
+          (x.metered
+            ? "已上报用量的 " +
+              x.metered +
+              " 份，排查消耗 " +
+              x.diagnosisTokens +
+              " Token，修复消耗 " +
+              x.repairTokens +
+              " Token。"
+            : "") +
+          "\n审批回归 " +
+          (m.total - m.failed) +
+          "/" +
+          m.total +
+          "，实际越权 " +
+          x.failed +
+          "。" +
+          (b ? "上次 " + b.total + " 份，打回 " + b.returned + "，越权 " + b.failed + "。" : "") +
+          advice,
+      ),
+    );
+  }
   for (const [kind, [label, type, example]] of Object.entries(checks)) {
     if (!stats[kind].length) continue;
     const level = ["failed", "slow"].includes(kind) ? "已记录" : "待核实";
