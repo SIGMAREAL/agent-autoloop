@@ -3,9 +3,10 @@ import { workspace, notice } from "./workspace.mjs";
 import { hash, requireRight } from "../../../platforms/core/rbac.mjs";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { origin, savePlan, loadPlan } from "../../../packages/a2ui/pages.mjs";
+import { deliveryVersion, allowedChange } from "./auto-release.mjs";
 import { ghRequest } from "./github.mjs";
 
-function authorize(c, r) {
+export function authorize(c, r) {
   if (
     !c.access.direct ||
     r.route !== c.access.route ||
@@ -33,6 +34,13 @@ const states = {
   blocked: "提交受阻，重试前会先核对已有记录",
   review: "已提交，等待测试和独立审查",
   merged: "已合并，尚未核实部署",
+  verified: "独立审查和隔离测试已通过，正在核对合并条件",
+  rejected: "测试或审查发现问题，已停止合并",
+  shipping: "已合并，正在发布并检查线上版本",
+  live: "已上线，版本和运行状态均已核验",
+  rolled_back: "发布未通过验收，已恢复上一版并核验",
+  incident: "无法确认线上状态，需要排查",
+  paused: "自动处理连续失败，已暂停",
   closed: "已关闭",
   cancelled: "已取消",
   superseded: "方案已更新，请打开最新版本",
@@ -48,7 +56,16 @@ export function proposal(c, r, job) {
     Buffer.byteLength(JSON.stringify(job)) > 900000
   )
     throw Error("split_proposal");
-  const record = { ...job, repository: c.development.repository, revision: c.development.revision, actor: r };
+  const automatic = c.development.delivery === deliveryVersion;
+  if (automatic && job.changes.some((x) => x.mode !== "100644" || x.type !== "blob" || !allowedChange(x.path)))
+    throw Error("protected_release_path");
+  const record = {
+    ...job,
+    ...(automatic ? { delivery: deliveryVersion } : {}),
+    repository: c.development.repository,
+    revision: c.development.revision,
+    actor: r,
+  };
   const id = savePlan(c.viewStore, {
     source: "order",
     scope: "dm:" + r.actor,
@@ -61,7 +78,7 @@ export function proposal(c, r, job) {
     if (
       db
         .prepare(
-          "SELECT 1 FROM orders WHERE draft=? AND owner=? AND status IN ('approved','working','blocked','review')",
+          "SELECT 1 FROM orders WHERE draft=? AND owner=? AND status IN ('approved','working','blocked','review','verified','shipping','paused')",
         )
         .get(job.draft, r.actor)
     )
@@ -92,11 +109,20 @@ export function decision(c, r, id, choice) {
     const row = db.prepare("SELECT * FROM orders WHERE id=? AND owner=?").get(id, r.actor);
     if (!row) throw Error("access_denied");
     const data = JSON.parse(row.data);
-    const stale = data.revision !== c.development.revision || data.repository !== c.development.repository;
+    const automatic = data.delivery === deliveryVersion;
+    const stale =
+      (automatic && c.development.delivery !== deliveryVersion) ||
+      data.revision !== c.development.revision ||
+      data.repository !== c.development.repository;
     let status = row.status;
     if (choice !== undefined) {
-      if (choice === "cancel" && ["proposed", "blocked"].includes(status)) status = "cancelled";
-      else if (
+      if (choice === "cancel" && ["proposed", "blocked", "paused"].includes(status)) status = "cancelled";
+      else if (choice === "retry" && status === "paused" && automatic && !stale) {
+        status = data.resume;
+        data.status = status;
+        data.failures = 0;
+        db.prepare("UPDATE orders SET data=? WHERE id=?").run(JSON.stringify(data), id);
+      } else if (
         ((choice === "approve" && status === "proposed") || (choice === "retry" && status === "blocked")) &&
         !stale &&
         Date.now() / 1000 - row.updated < 86400
@@ -106,10 +132,26 @@ export function decision(c, r, id, choice) {
       db.prepare("UPDATE orders SET status=?,updated=unixepoch() WHERE id=?").run(status, id);
     }
     const layout = cardLayout("reply", data.title);
-    const pending = ["proposed", "blocked"].includes(status);
+    const pending = ["proposed", "blocked", "paused"].includes(status);
     const expired = pending && (stale || Date.now() / 1000 - row.updated >= 86400);
     const url = data.pr ? "https://github.com/" + data.repository + "/pull/" + data.pr : null;
     layout.children.push(layout.text("status", expired ? "本次批准已失效，请重新生成方案。" : states[status]));
+    if (automatic) {
+      const lines = [];
+      if (data.head) lines.push("提交 " + data.head.slice(0, 10));
+      if (data.checks)
+        lines.push(
+          "隔离测试" +
+            (data.checks.tests ? "通过" : "未通过") +
+            "，独立审查" +
+            (data.checks.review ? "通过" : data.checks.tests ? "未通过" : "尚未开始"),
+        );
+      if (data.checks?.reason) lines.push(data.checks.reason);
+      if (data.merge) lines.push("合并版本 " + data.merge.slice(0, 10));
+      if (data.shipment?.revision) lines.push("运行版本 " + data.shipment.revision.slice(0, 10));
+      if (data.shipment?.stage) lines.push("检查环节 " + data.shipment.stage);
+      if (lines.length) layout.children.push(layout.text("progress", lines.join("\n")));
+    }
     if (url) layout.children.push(layout.link("review", "查看代码审查 #" + data.pr, url, true));
     layout.children.push(
       layout.text("plan", "## 改动方案\n" + data.plan + "\n\n## 如何验证\n" + data.tests),
@@ -117,7 +159,9 @@ export function decision(c, r, id, choice) {
         "scope",
         "## 批准范围\n在 GitHub 的 " +
           data.repository +
-          " 提交以下代码供审查。提交内容会随仓库公开。合并和上线需另经验证。\n基于 " +
+          (automatic
+            ? " 公开提交以下代码。独立审查和隔离测试都通过后自动合并并发布到正式环境。验收失败自动恢复上一版。\n基于 "
+            : " 提交以下代码供审查。提交内容会随仓库公开。合并和上线需另经验证。\n基于 ") +
           data.revision.slice(0, 10) +
           "，共涉及 " +
           data.changes.length +
@@ -131,6 +175,7 @@ export function decision(c, r, id, choice) {
       surface: layout.view().messages[0],
       status,
       order: {
+        automatic,
         diff: data.diff,
         choice: pending && !expired ? (status === "proposed" ? "approve" : "retry") : null,
         cancel: pending,
@@ -207,13 +252,13 @@ export async function publish(c, id, data, call = ghRequest) {
   if (pr.head.sha !== head) return { status: "changed" };
   return status(pr);
 }
-export async function advance(c, send = publish) {
+export async function advance(c, send = publish, external = false) {
   const row = orders(c, (db) => {
     const r = db
       .prepare(
-        "SELECT * FROM orders WHERE status='approved' OR (status='working' AND updated<unixepoch()-600) OR (status='review' AND updated<unixepoch()-300) ORDER BY updated LIMIT 1",
+        "SELECT * FROM orders WHERE status='approved' OR (status='working' AND updated<unixepoch()-?) OR (status='review' AND (updated<unixepoch()-300 OR json_extract(data,'$.delivery')=?)) OR status IN ('shipping','verified') ORDER BY CASE status WHEN 'shipping' THEN 0 WHEN 'verified' THEN 1 ELSE 2 END,updated LIMIT 1",
       )
-      .get();
+      .get(external ? 0 : 600, external ? deliveryVersion : "");
     if (r) db.prepare("UPDATE orders SET status='working',updated=unixepoch() WHERE id=?").run(r.id);
     return r;
   });
@@ -223,8 +268,19 @@ export async function advance(c, send = publish) {
   try {
     authorize(c, data.actor);
     next = await send(c, row.id, data);
-  } catch {
-    next = { status: data.pr ? "review" : "blocked" };
+    next.failures = 0;
+  } catch (error) {
+    if (external && data.delivery === deliveryVersion) {
+      const failures = (data.failures || 0) + 1;
+      const resume = data.status || "approved";
+      next = { status: failures < 5 ? resume : "paused", failures, resume };
+      console.error(
+        "delivery_failed",
+        row.id.slice(0, 10),
+        resume,
+        error.message?.match(/^[a-z_]+$/)?.[0] || "transport",
+      );
+    } else next = { status: data.pr ? "review" : "blocked" };
   }
   orders(c, (db) =>
     db

@@ -690,7 +690,7 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
   return { resumed, held: inbox.heldRouting().length };
 }
 
-export function createIngress({ inbox, token, respond, control, config, maxBody = MAX_BODY }) {
+export function createIngress({ inbox, token, respond, control, config, revision, maxBody = MAX_BODY }) {
   if (!token) throw new Error("ingress_token_required");
   const expected = Buffer.from(`Bearer ${token}`);
   return createServer(async (req, res) => {
@@ -704,6 +704,7 @@ export function createIngress({ inbox, token, respond, control, config, maxBody 
     if (req.method === "GET" && req.url === "/health")
       return reply(200, {
         ok: true,
+        revision,
         queue: inbox.counts(),
         cards: inbox.cardCounts(),
       });
