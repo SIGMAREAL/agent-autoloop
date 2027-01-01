@@ -183,6 +183,15 @@ export async function openTools(path, contextPath, remote) {
                 };
           } catch (error) {
             failure = String(error);
+            if (remote && name === "pair_browser") {
+              outcome = "denied";
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "配对未成功。请确认是本人在这个对话里打开的网页，并使用页面上最新的配对码。" },
+                ],
+              };
+            }
             if (
               remote &&
               [
@@ -255,6 +264,7 @@ export async function openTools(path, contextPath, remote) {
                   elapsed: Date.now() - started,
                   result: outcome,
                   operation:
+                    output?._meta?.pairedOperation ??
                     output?._meta?.operation?.id ??
                     (name === "operate" || name === "operation_status" ? args.id : undefined),
                 }) + "\n",

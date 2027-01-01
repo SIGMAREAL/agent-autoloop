@@ -32,7 +32,7 @@ const action = z
     body: z.unknown().optional(),
   })
   .strict();
-function check(c, r, kind) {
+export function checkControl(c, r, kind) {
   if (
     !c.access?.direct ||
     r.route !== c.access.route ||
@@ -145,12 +145,12 @@ async function screen(item, c, r, db, deps) {
       result.batch = { rows: item.codes, unavailable: true };
     }
   }
-  check(c, r, kind);
+  checkControl(c, r, kind);
   return result;
 }
 export async function openControl(c, event, kind, args, deps = {}) {
   const r = event.actor;
-  check(c, r, kind);
+  checkControl(c, r, kind);
   const id = savePlan(c.viewStore, {
     source: "control",
     ...(event.binding ? { ...event.binding, route: r.route } : {}),
@@ -193,7 +193,7 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
   const plan = loadPlan(c.viewStore, id);
   if (plan.source !== "control" || plan.scope !== "dm:" + r.actor || plan.realm !== r.realm)
     throw Error("access_denied");
-  check(c, r, plan.kind);
+  checkControl(c, r, plan.kind);
   checkGrant(c, r, plan);
   const db = database(c.viewStore);
   try {
@@ -214,7 +214,7 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
         if (item.kind === "business" || (plan.grant && item.kind === "access" && item.boundChange))
           throw Error("stale_control");
         const next = await preview(item.kind, body, admin);
-        check(c, r, item.kind);
+        checkControl(c, r, item.kind);
         item = update(
           db,
           item,
@@ -501,7 +501,7 @@ export function callbackHandler(c, path) {
     const plan = loadPlan(c.viewStore, e.control);
     if (!e.ref || plan.scope !== "dm:" + r.actor || plan.realm !== r.realm || plan.source !== "control")
       throw Error("invalid_control");
-    check(c, r, plan.kind);
+    checkControl(c, r, plan.kind);
     checkGrant(c, r, plan);
     const db = database(c.viewStore);
     try {
@@ -520,7 +520,7 @@ export function callbackHandler(c, path) {
 
 // Only verified, same-sender receipts are imported. No write is ever sent to the invitation API here.
 export function importReceipt(c, r, delivery, codes) {
-  check(c, r, "invite");
+  checkControl(c, r, "invite");
   if (!/^[a-f0-9]{64}$/.test(delivery) || !codes.length || codes.some((v) => !/^[A-Za-z0-9_-]{1,64}$/.test(v.code)))
     throw Error("invalid_receipt");
   const id = savePlan(c.viewStore, {
