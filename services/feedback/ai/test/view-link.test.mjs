@@ -17,7 +17,11 @@ test("identical plans link to live views, without embedding the last response, P
     viewStore: dir,
     stateDir: dir,
   };
-  const args = { invitationCodes: "configured", view: { metric: "signups", blocks: ["Ranking", "Records"] } };
+  const args = {
+    presentation: "dashboard",
+    invitationCodes: "configured",
+    view: { metric: "signups", blocks: ["Ranking", "Records"] },
+  };
   const first = attachView(config, args, { totals: { signups: 17 }, invitations: [] }, dir);
   const again = attachView(config, args, { totals: { signups: 22 }, invitations: [] }, dir);
   assert.equal(first.viewUrl, again.viewUrl);
@@ -60,4 +64,43 @@ test("school activation follow-ups show the filtered drag cohort in Feishu as we
   assert.match(ui, /尚无拖拽 1 人/);
   assert.match(ui, /团团/);
   assert(!JSON.stringify(result).includes("团团"));
+});
+
+test("querying with a grouping alone must not persist a page or expose a detail card (#68)", () => {
+  const cfg = { viewStore: "unused" };
+  for (const presentation of [undefined, "answer", "daily", "report"]) {
+    const args = { presentation, view: { metric: "newUsers", group: "channel", blocks: ["MetricStrip", "Notes"] } };
+    const card = { title: "运营数据", text: "a2ui:" + "b".repeat(64) };
+    const stats = { totals: { newUsers: 2 }, uiCards: [card] };
+    const out = attachView(cfg, args, stats, "private");
+    assert.equal(out.viewUrl, undefined);
+    assert.equal(out.viewCard, undefined);
+    assert.equal(out.presentation, presentation ?? "answer");
+    assert.deepEqual(out.uiCards, presentation === "report" ? [card] : undefined);
+    assert.deepEqual(out.totals, stats.totals);
+  }
+});
+
+test("table-only activation keeps the authorized breakdown without record fields or a saved page", async () => {
+  const { activationReply } = await import("../view-link.mjs");
+  for (const group of ["system", "channel", "day"]) {
+    const key = { system: "macOS 15", channel: "官网", day: "2027-01-01" }[group];
+    const totals = { newUsers: 3, withDrag: 2, withoutDrag: 1 };
+    const page = {
+      asOf: "2027-01-01 10:00",
+      range: ["2027-01-01", "2027-01-01"],
+      surface: {
+        createSurface: {
+          dataModel: {
+            MetricStrip: { totals },
+            Ranking: { group, metric: "withDrag", ranking: [{ key, ...totals, email: "private@example.test" }] },
+          },
+        },
+      },
+    };
+    const stats = attachView({}, { presentation: "answer" }, activationReply(undefined, page));
+    assert.deepEqual(stats.breakdown, { group, metric: "withDrag", rows: [{ key, ...totals }] });
+    assert.deepEqual(stats.totals, totals);
+    assert.doesNotMatch(JSON.stringify(stats), /private|uiCards|viewUrl/);
+  }
 });

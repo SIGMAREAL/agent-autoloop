@@ -35,7 +35,16 @@ test("statistics clients can request periods but never raw SQL, PII filters or p
   const tool = tools.find((x) => x.name === "get_operations_stats");
   assert.equal(tool?.annotations.readOnlyHint, true);
   assert.ok(!tools.some((t) => t.name === "bind_invitation_labels"));
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["days", "from", "includeActivity", "to"]);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    "days",
+    "from",
+    "includeActivity",
+    "presentation",
+    "to",
+  ]);
+  assert.deepEqual(tool.inputSchema.properties.presentation.enum, ["answer", "daily", "report"]);
+  const invalid = await client.callTool({ name: tool.name, arguments: { presentation: "dashboard" } });
+  assert.equal(invalid.isError, true);
   assert.ok(!tools.some((x) => ["get_new_user_drag_report", "query_production_data"].includes(x.name)));
   for (const name of ["get_new_user_drag_report", "query_production_data"]) {
     const result = await client.callTool({ name, arguments: { sql: "SELECT 1" } });

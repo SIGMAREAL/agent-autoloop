@@ -82,7 +82,7 @@ const answer =
   JSON.stringify({ notice: [{ key, title: "运营", text: "有一位创建用户", fyi: true }] }) +
   "\n```";
 async function tables(d, rows) {
-  const result = { ...stats, uiCards: operationsCards(d, stats, rows) };
+  const result = { ...stats, presentation: "report", uiCards: operationsCards(d, stats, rows) };
   assert.doesNotMatch(JSON.stringify(result), /real-id|12345678901|example.test/);
   assert.equal(operationsReceipt(answer, result, "wrong"), answer);
   const notices = readMessage(operationsReceipt(answer, result, key)).receipt.notice;

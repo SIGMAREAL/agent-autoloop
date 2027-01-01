@@ -9,6 +9,7 @@ const key = "d".repeat(64);
 const answer = (text) =>
   "完成\n\n```agent-autoloop\n" + JSON.stringify({ notice: [{ key, title: "运营统计", text, fyi: true }] }) + "\n```";
 const report = {
+  presentation: "daily",
   daily: [
     { date: "2026-12-23", newUsers: 1, withDrag: 1, withoutDrag: 0, registrations: 1 },
     { date: "2026-12-24", newUsers: 2, withDrag: 1, withoutDrag: 1, registrations: 1 },
@@ -51,8 +52,34 @@ test("a long window keeps a totals table within the hub text limit", async () =>
 
 test("a journey-only reply attaches the saved live card without requiring a daily activity table", () => {
   const card = { title: "新手引导", text: "a2ui:" + "f".repeat(64) };
-  const result = operationsReceipt(answer("入口有人停下"), { totals: { people: 3 }, viewCard: card }, key);
+  const result = operationsReceipt(
+    answer("入口有人停下"),
+    { presentation: "dashboard", totals: { people: 3 }, viewCard: card },
+    key,
+  );
   const messages = readMessage(result).receipt.notice;
-  assert.equal(messages.length, 2);
-  assert.equal(messages[1].text, card.text);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].key, key);
+  assert.equal(messages[0].text, card.text);
+  assert.equal(
+    operationsReceipt(result, { presentation: "dashboard", totals: { people: 3 }, viewCard: card }, key),
+    result,
+  );
+});
+
+test("a stats lookup must not change an authored answer or append a separate report (#68)", async () => {
+  const viewCard = { title: "运营数据", text: "a2ui:" + "c".repeat(64) };
+  for (const presentation of ["answer", undefined]) {
+    for (const text of ["共三人。", "|日期|渠道|人数|\n|---|---|---:|\n|12-23|官网|2|"]) {
+      const message = answer(text);
+      for (const extra of [{}, { viewCard }, { viewCard, uiCards: [viewCard] }]) {
+        const output = operationsReceipt(message, { ...report, ...extra, presentation }, key);
+        assert.equal(output, message);
+        const [notice] = readMessage(output).receipt.notice;
+        const card = await renderReply({ ...notice, rule: "ops", kind: "notice", state: "closed" }, "ops");
+        assert.equal(card.body.elements.filter((e) => e.tag === "table").length, Number(text.startsWith("|")));
+        assert.doesNotMatch(JSON.stringify(card), /"tag":"button"/);
+      }
+    }
+  }
 });
