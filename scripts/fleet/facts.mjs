@@ -22,3 +22,15 @@ export function apply(db, chunk) {
   if (!fmt) throw Error("missing_projection");
   if (rows.length) commit(db, openView(db, fmt), () => rows);
 }
+
+// A crash can leave a committed prefix but no cursor. Compare that prefix before replaying the remainder.
+export function replay(db, chunk) {
+  const n = position(db);
+  if (n < chunk.after || anchor(db, chunk.after) !== chunk.anchor) throw Error("divergent_log");
+  for (const row of chunk.rows) {
+    if (row.seq > n) break;
+    if (db.prepare("SELECT fact FROM facts WHERE seq=?").get(row.seq)?.fact !== JSON.stringify(row))
+      throw Error("divergent_log");
+  }
+  apply(db, { after: n, anchor: anchor(db, n), rows: chunk.rows.filter((r) => r.seq > n) });
+}

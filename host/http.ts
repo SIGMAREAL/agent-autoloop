@@ -21,6 +21,15 @@ export function serve(port: number, host = "127.0.0.1", { commit = "dev" }: { co
         ...body,
       });
       const answer = await runtime.handle(request);
+      // An accepted event, a claimed job or an acknowledged result must survive loss of this machine.
+      const persist = (globalThis as typeof globalThis & { autoloopPersist?: () => Promise<void> }).autoloopPersist;
+      if (
+        persist &&
+        answer.ok &&
+        (req.method !== "GET" || ["/v1/work", "/v1/cards/next"].includes(new URL(request.url).pathname))
+      ) {
+        await persist();
+      }
       // The rest of an unread body would be taken for the next request on this connection.
       if (!req.complete) res.setHeader("connection", "close");
       res.writeHead(answer.status, Object.fromEntries(answer.headers));

@@ -161,7 +161,11 @@ export async function start(business) {
             writeFileSync(discoveredPath, JSON.stringify({ chatIds: [...discovered] }) + "\n", { mode: 0o600 });
             log("group_metadata_discovered");
           }
-        } else if (bot.receive(event)) log("message_queued");
+        } else {
+          const queued = bot.receive(event);
+          await globalThis.autoloopPersist?.();
+          if (queued) log("message_queued");
+        }
         return {};
       },
     });

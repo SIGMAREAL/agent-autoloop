@@ -229,6 +229,7 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
           item = update(db, item, { status: "cancelled", confirm: null, preview: null, notice: "已取消，未执行变更" });
         else {
           item = update(db, item, { status: "running" });
+          await globalThis.autoloopPersist?.();
           try {
             if (item.kind === "business") {
               const receipt = await performApproved(db, c, r, id, item.body);
@@ -282,6 +283,7 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
         }
       }
     }
+    if (edits?.op) await globalThis.autoloopPersist?.();
     const result = await screen(item, c, r, db, deps);
     if (edits?.op && item.ref && deps.patch) {
       try {

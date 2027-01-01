@@ -726,12 +726,17 @@ export function createIngress({ inbox, token, respond, control, config, revision
       const e = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (req.headers["idempotency-key"] !== e.deliveryId) throw new Error("idempotency_key_mismatch");
       if (config && e.schema !== "ops.confirm.v1") check(config, e.source, "chat");
+      const acknowledge = async (result) => {
+        const value = await result;
+        await globalThis.autoloopPersist?.();
+        reply(200, value);
+      };
       if (e.schema === "ops.control.v1") {
         if (!control || !config?.access?.direct) throw Error("invalid_control");
-        return reply(200, control(e));
+        return await acknowledge(control(e));
       }
-      if (respond && e.schema === "ops.confirm.v1") return reply(200, respond(e));
-      reply(200, admit(config, inbox, e));
+      if (respond && e.schema === "ops.confirm.v1") return await acknowledge(respond(e));
+      await acknowledge(admit(config, inbox, e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {

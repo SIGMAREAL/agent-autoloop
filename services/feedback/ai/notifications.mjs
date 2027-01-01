@@ -35,6 +35,7 @@ export async function notifyOne(
   }
 
   if (!inbox.claimCard(row.feedback_id, row.action_key ?? null)) return false;
+  await globalThis.autoloopPersist?.();
   try {
     const messageId = await sendCard({
       conversationId,
@@ -49,7 +50,6 @@ export async function notifyOne(
       result: "ok",
     });
     inbox.finishCard(row.feedback_id, "sent", messageId, row.action_key ?? null);
-    return { status: "issue_card_sent" };
   } catch (error) {
     void capture(config, {
       event: "send",
@@ -61,6 +61,9 @@ export async function notifyOne(
     });
     const state = error.definitelyNotSent ? "rejected" : "uncertain";
     inbox.finishCard(row.feedback_id, state, null, row.action_key ?? null);
+    await globalThis.autoloopPersist?.();
     return { status: `issue_card_${state}` };
   }
+  await globalThis.autoloopPersist?.();
+  return { status: "issue_card_sent" };
 }

@@ -140,7 +140,9 @@ export async function openTools(path, contextPath, remote) {
             const scoped = requestScope(config, inbox, context, name, args, remote);
             subjects = Array.from(new Set(scoped.map((e) => e.actor.actor)));
             outcome = "failed";
+            if (!readOnly) await globalThis.autoloopPersist?.();
             let value = await handler(args, extra, scoped);
+            if (!readOnly) await globalThis.autoloopPersist?.();
             if (remote) value = remoteOutput(name, value, local.dir, inbox.dir) ?? value;
             output = value;
             if (!value?.isError) outcome = value?._meta?.operation?.status ?? "ok";

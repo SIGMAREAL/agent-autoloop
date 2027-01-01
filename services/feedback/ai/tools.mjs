@@ -292,6 +292,7 @@ export class FeedbackTools {
         });
       }
     }
+    await globalThis.autoloopPersist?.();
     try {
       const draft = {
         title,
