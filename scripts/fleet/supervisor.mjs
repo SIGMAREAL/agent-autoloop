@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { once } from "node:events";
 import { poolStatus, settings } from "../../services/feedback/ai/pool-protocol.mjs";
 import { atomic, link, verified } from "./release.mjs";
-import { source, synchronize } from "./replica.mjs";
+import { createJournal } from "./journal.mjs";
 
 process.umask(0o077);
 const config = process.argv[2],
@@ -41,12 +41,6 @@ const env = {
 };
 const ai = join(app, "services/feedback/ai");
 const own = join(home, ".config/autoloop-fleet");
-const tls = {
-  key: readFileSync(join(own, node + ".key")),
-  cert: readFileSync(join(own, node + ".pem")),
-  ca: readFileSync(join(own, c.other + ".pem")),
-};
-const sync = { ...c, tls, known: {} };
 const jobs = new Map();
 let epoch = get("epoch.json", 0),
   deadline = 0,
@@ -58,15 +52,31 @@ let epoch = get("epoch.json", 0),
   failed = false,
   lastSync = get("synced.json", 0);
 let draining = false;
+let nextCheck = 0;
+import { reconcile } from "./reconcile.mjs";
 const grant = () => (leader && Date.now() < deadline ? epoch : 0);
+const journal = createJournal(c, session, grant);
 function launch(id, args, guard = true) {
   const file = openSync(path("logs/" + id + ".log"), "a", 0o600);
   const child = spawn(process.execPath, guard ? ["--import", join(app, "scripts/fleet/guard.mjs"), ...args] : args, {
     cwd: app,
-    stdio: ["ignore", file, file],
+    stdio: guard ? ["ignore", file, file, "ipc"] : ["ignore", file, file],
     env,
   });
   closeSync(file);
+  child.on("message", (m) => {
+    if (!Number.isSafeInteger(m?.persist)) return;
+    const reply = (ok) => {
+      if (child.connected) child.send({ persist: m.persist, ok }, () => {});
+    };
+    journal.flush().then(
+      () => reply(true),
+      (err) => {
+        log("persist_failed", { reason: err.code ?? err.message.slice(0, 48) });
+        reply(false);
+      },
+    );
+  });
   jobs.set(id, child);
   child.on("exit", (code) => {
     if (jobs.get(id) === child) {
@@ -98,7 +108,7 @@ async function demote() {
   active = false;
   draining = false;
   peer = "";
-  sync.known = {};
+  await journal.settle();
   permit(0);
   await stop([...jobs.keys()]);
 }
@@ -164,7 +174,8 @@ async function tick() {
     ready,
     failed,
     drained: draining,
-    observe: get("observe.json", false) || (!leader && epoch > 0 && lastSync > 0 && now - lastSync > 120000),
+    cursor: journal.cursor(),
+    observe: get("observe.json", false),
   };
   const response = await fetch(c.url, {
     method: "POST",
@@ -184,8 +195,11 @@ async function tick() {
     log("switch", { from: running, to: s.release });
     process.exit(0);
   }
+  if (!Number.isSafeInteger(s.tip)) throw Error("journal_not_supported");
   const elected = s.owner === node && s.session === session;
   if (!elected && leader) await demote();
+  if (quitting) return;
+  if (!leader) await journal.catchUp(s.tip);
   if (quitting) return;
   if (peer && peer !== s.owner) {
     await stop(["peer"]);
@@ -203,11 +217,23 @@ async function tick() {
     leader = true;
     permit(now + 39000);
     if (!s.drain) draining = false;
-    if (!draining) start();
+    if (!draining) {
+      await journal.flush();
+      if (!quitting) start();
+    }
     if (now - since > 45000 && !draining && !(await healthy()) && !(await healthy())) {
       log("health_failed");
       failed = true;
       await demote();
+    }
+    if (active && !s.drain && now > nextCheck && now - since > 12000) {
+      nextCheck = now + 60000;
+      void reconcile(c, grant).then(
+        (count) => {
+          if (count) log("repaired", { count });
+        },
+        () => log("reconcile_pending"),
+      );
     }
     if (s.drain && active && !draining) {
       const pool = await poolStatus(c.server.socket);
@@ -215,13 +241,14 @@ async function tick() {
         await stop([...jobs.keys()]);
         active = false;
         peer = "";
+        await journal.flush();
         draining = true;
       }
     }
-  } else if (s.owner && s.owner !== node) {
+  } else if (!leader) {
     failed = false;
-    executor(s.owner);
-    if (await synchronize(sync, s.epoch, () => !leader && !quitting)) {
+    if (s.owner && s.owner !== node) executor(s.owner);
+    if (journal.cursor() === s.tip) {
       epoch = s.epoch;
       atomic(path("epoch.json"), epoch);
       lastSync = Date.now();
@@ -239,22 +266,20 @@ async function tick() {
     ready,
     expected: s.release,
     peers: s.peers,
+    cursor: journal.cursor(),
+    durable: journal.position(),
     lastSync,
     draining,
     failed,
     services: [...jobs.keys()],
   });
 }
-const server = source(sync, grant);
-server.on("error", (e) => {
-  log("replica_error", { code: e.code });
-  shutdown();
-});
 async function shutdown() {
   if (quitting) return;
   quitting = true;
+  if (grant()) await journal.flush().catch(() => {});
   await demote();
-  server.close();
+
   process.exit();
 }
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, shutdown);

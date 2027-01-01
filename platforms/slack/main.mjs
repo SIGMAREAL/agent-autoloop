@@ -1,4 +1,4 @@
-import { App, LogLevel } from "@slack/bolt";
+import { SocketModeReceiver, LogLevel } from "@slack/bolt";
 import { writeFileSync, renameSync, mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { renderSlackA2ui } from "./ui.mjs";
@@ -27,22 +27,33 @@ export async function connect(config, { known, accept }) {
     api,
   });
   const source = { teamId: slack.teamId, channelIds: [slack.channelId], botUserId: slack.botUserId };
-  const app = new App({
-    token: credentials.SLACK_BOT_TOKEN,
+  // Bolt App acknowledges Events API messages before listener middleware. Own the receiver acknowledgement here.
+  const app = new SocketModeReceiver({
     appToken: credentials.SLACK_APP_TOKEN,
-    socketMode: true,
     logLevel: LogLevel.ERROR,
+    processEventErrorHandler: async () => {
+      console.log(JSON.stringify({ status: "slack_receiver_error" }));
+      return false;
+    },
   });
-  app.event("message", async ({ body, event }) => {
-    const normalized = normalizeMessage(source, body, event);
-    if (!normalized || known(normalized.deliveryId)) return;
-    const path = join(incoming, normalized.deliveryId + ".json");
-    if (existsSync(path)) return;
-    const tmp = path + ".tmp";
-    writeFileSync(tmp, JSON.stringify({ normalized, files: event.files || [] }), { mode: 0o600 });
-    renameSync(tmp, path);
+  app.init({
+    async processEvent({ body, ack }) {
+      if (body.event?.type === "message") {
+        const event = body.event;
+        const normalized = normalizeMessage(source, body, event);
+        if (normalized && !known(normalized.deliveryId)) {
+          const path = join(incoming, normalized.deliveryId + ".json");
+          if (!existsSync(path)) {
+            const tmp = path + ".tmp";
+            writeFileSync(tmp, JSON.stringify({ normalized, files: event.files || [] }), { mode: 0o600 });
+            renameSync(tmp, path);
+          }
+        }
+        await globalThis.autoloopPersist?.();
+      }
+      await ack();
+    },
   });
-  app.error(async () => console.log(JSON.stringify({ status: "slack_receiver_error" })));
   await app.start();
   console.log(JSON.stringify({ status: "slack_receiver_started" }));
   return {
@@ -59,6 +70,7 @@ export async function connect(config, { known, accept }) {
           raw.normalized.attachments = await downloadAttachments(raw.files, credentials.SLACK_BOT_TOKEN);
           accept(raw.normalized);
         }
+        await globalThis.autoloopPersist?.();
         unlinkSync(raw.path);
       }
     },

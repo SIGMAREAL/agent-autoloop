@@ -1,4 +1,5 @@
-// One SQLite Durable Object serializes elections. It never receives jobs, credentials or user data.
+// A single SQLite object orders leases and opaque, encrypted log records.
+import { logStore, authorized } from "./log.mjs";
 export const ttl = 60000;
 const sha = (x) => /^[0-9a-f]{40}$/.test(x);
 export function step(last, r, now) {
@@ -15,7 +16,7 @@ export function step(last, r, now) {
   const other = node === "book" ? "mini" : "book";
   const peer = s.peers[other];
   if (s.expires <= now) s.owner = null;
-  s.peers[node] = { running, ready, at: now, epoch };
+  s.peers[node] = { running, ready, at: now, epoch, cursor: r.cursor };
   if (!s.owner && running === s.release && epoch === s.epoch && !r.failed && !r.observe) {
     if (s.last !== node || s.epoch === 0) s.epoch++;
     s.owner = s.last = node;
@@ -58,17 +59,63 @@ export class Election {
     this.ctx = ctx;
   }
   async fetch(req) {
-    const input = await req.json();
+    const write = req.headers.get("x-log");
+    const input = write ? null : await req.json();
+    const data = write === "append" ? await req.arrayBuffer() : null;
     return this.ctx.blockConcurrencyWhile(async () => {
       const db = this.ctx.storage;
+      const old = await db.get("state");
+      const queue = (this.queue ??= logStore(db.sql));
+      const tip = queue.tip();
+      if (write) {
+        const index = Number(req.headers.get("x-index"));
+        if (!Number.isSafeInteger(index) || index < 0) return new Response(null, { status: 400 });
+        if (write === "read") {
+          if (index < 1 || index > tip) return new Response(null, { status: 404 });
+          return new Response(queue.read(index));
+        }
+        if (
+          !authorized(
+            old,
+            req.headers.get("x-host"),
+            req.headers.get("x-session"),
+            Number(req.headers.get("x-epoch")),
+            Date.now(),
+          )
+        )
+          return new Response(null, { status: 409 });
+        const id = req.headers.get("x-id");
+        if (!data?.byteLength || !/^[a-f0-9]{64}$/.test(id)) return new Response(null, { status: 400 });
+        try {
+          const seq = db.transactionSync(() => queue.append(index, id, data));
+          return Response.json({ seq });
+        } catch {
+          return new Response(null, { status: 409 });
+        }
+      }
       let state;
       try {
-        state = step(await db.get("state"), input, Date.now());
+        if (
+          input.cursor !== undefined &&
+          (!Number.isSafeInteger(input.cursor) || input.cursor < 0 || input.cursor > tip)
+        )
+          throw Error("invalid_cursor");
+        if (tip && input.cursor === undefined) return new Response(null, { status: 409 });
+        if (tip && input.cursor < tip && !(old?.owner === input.node && old.session === input.session))
+          input.observe = true;
+        if (!tip && input.cursor === 0 && old?.last && old.last !== input.node) input.observe = true;
+        if (tip && input.cursor === tip && old) input.epoch = old.epoch;
+        state = step(old, input, Date.now());
       } catch {
         return new Response(null, { status: 400 });
       }
       await db.put("state", state);
-      return Response.json(state);
+      const both = Math.min(state.peers.book?.cursor ?? 0, state.peers.mini?.cursor ?? 0);
+      if (both > 1 && both > (this.cleaned ?? 0)) {
+        db.transactionSync(() => queue.trim(both));
+        this.cleaned = both;
+      }
+      return Response.json({ ...state, tip });
     });
   }
 }
@@ -79,9 +126,22 @@ export async function handler(req, env) {
     !secret ||
     req.method !== "POST" ||
     req.headers.get("authorization") !== "Bearer " + secret ||
-    new URL(req.url).pathname !== "/lease"
+    !["/lease", "/journal"].includes(new URL(req.url).pathname)
   )
     return new Response(null, { status: 403 });
+  if (new URL(req.url).pathname === "/journal") {
+    const op = req.headers.get("x-log");
+    if (!["read", "append"].includes(op) || Number(req.headers.get("content-length") ?? 0) > 12 * 1024 * 1024)
+      return new Response(null, { status: 400 });
+    const headers = new Headers();
+    for (const name of ["x-log", "x-host", "x-session", "x-epoch", "x-index", "x-id"])
+      if (req.headers.has(name)) headers.set(name, req.headers.get(name));
+    return env.ELECTION.get(env.ELECTION.idFromName("fleet")).fetch("https://internal/journal", {
+      method: "POST",
+      headers,
+      body: req.body,
+    });
+  }
   if (Number(req.headers.get("content-length") ?? Infinity) > 1024) return new Response(null, { status: 413 });
   const data = await req.json().catch(() => null);
   if (!data || data.node !== node) return new Response(null, { status: 400 });
