@@ -1,3 +1,4 @@
+import { quality } from "./quality.mjs";
 // Outbound only. One connection and at most one Codex process per registered machine.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -92,6 +93,7 @@ export function joinPool({ url, id, token, peerFile, caFile, revision, maxLoadPe
         }
         if (!frame.id || !frame.turn) throw Error();
         checkTurn(frame.turn.args);
+        frame.turn.args.splice(-1, 0, "-c", "developer_instructions=" + JSON.stringify(quality()));
         job = frame.id;
         ready = undefined;
         child = spawn(

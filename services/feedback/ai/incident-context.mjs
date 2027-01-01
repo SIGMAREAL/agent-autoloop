@@ -80,7 +80,7 @@ function sourceRecord(c, issue) {
     db.close();
   }
 }
-export async function transitionTrail({ sid, owner, at }, query) {
+export async function transitionTrail({ sid, owner, at, started }, query) {
   if (
     !/^[a-zA-Z0-9_-]{16,128}$/.test(sid) ||
     !owner ||
@@ -88,7 +88,10 @@ export async function transitionTrail({ sid, owner, at }, query) {
     !Number.isSafeInteger(at)
   )
     return [];
-  const start = at - 600000,
+  const start =
+      Number.isSafeInteger(started) && started <= at
+        ? Math.max(at - 86400000, Math.min(started, at - 600000))
+        : at - 600000,
     end = at + 120000;
   const { results } = await query(
     "SELECT toUnixTimestamp64Milli(timestamp), properties.to_state, properties.environment FROM events WHERE distinct_id='" +
@@ -101,7 +104,7 @@ export async function transitionTrail({ sid, owner, at }, query) {
       start +
       ") AND fromUnixTimestamp64Milli(" +
       end +
-      ") ORDER BY timestamp LIMIT 100",
+      ") ORDER BY timestamp LIMIT 1000",
   );
   return results
     .filter(
@@ -110,9 +113,11 @@ export async function transitionTrail({ sid, owner, at }, query) {
     )
     .map(
       ([ms, state, env]) =>
-        new Date(+ms + 28800000).toISOString().slice(11, 19) + " " + state + (env === "dev" ? " [dev]" : ""),
-    )
-    .slice(-32);
+        new Date(+ms + 28800000).toISOString().slice(0, 19).replace("T", " ") +
+        " " +
+        state +
+        (env === "dev" ? " [dev]" : ""),
+    );
 }
 function versionRef(g, v) {
   if (!g.source || !/^\d+\.\d+\.\d+$/.test(v)) return;
@@ -168,6 +173,7 @@ export async function collectIncident(c, issue, retain) {
     if (evidence?.state === "candidate") {
       facts.environment = evidence.environment;
       facts.timeline = evidence.timeline;
+      facts.events = evidence.events;
       facts.release = await inspect("github.release", () => versionRef(g, evidence.version));
       facts.transitions = await inspect("posthog.transitions", () =>
         transitionTrail(identity, (q) => queryEvents(readFileSync(g.diagnostics.onboardingKeyFile, "utf8").trim(), q)),

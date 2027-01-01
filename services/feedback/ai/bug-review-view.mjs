@@ -15,41 +15,66 @@ export function planView(p, { url, edit = false } = {}) {
     c.children.push(c.text(id, { "@path": "/" + id }, variant));
   };
   const title = privateData(p.title) ? "查看原工单" : p.title.replace(/[<>@\r\n]/g, " ").slice(0, 78);
-  line("headline", title);
+  const b = a.brief;
+  line("headline", b?.title || title);
   if (p.decision === "ask")
     line("question", "请反馈人补充 · " + (p.note || a.gap || "请补充版本、具体操作和异常结果。"));
   if (p.result === "stale" || p.result === "failed") line("failed", "修复未提交，需人工复核。");
   line("summary", a.symptom);
-  const incident = incidentSection(a.runtime);
-  if (!url && incident) line("incident", incident);
-  if (!url) line("experiment", "## 复现实验");
-  line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
-  if (a.runtime) {
-    const { host, unit, browser, video, failed, model } = a.runtime;
-    const node = host === "mini" ? "Mac mini" : host === "book" ? "MacBook" : "本机";
-    const details = Number.isInteger(browser)
-      ? " · 单测 " +
-        unit +
-        " 组 · 浏览器 " +
-        browser +
-        " 次 · 录像 " +
-        video +
-        " 段" +
-        (failed ? " · 失败尝试 " + failed + " 次" : "")
-      : "";
-    line("environment", "排查环境 · " + node + (model ? " · " + model : "") + details, "caption");
+  if (b) {
+    line("outcome", "最后怎么样了　" + b.outcome);
+    line("cause", "为什么会这样　" + b.cause);
+    line("intent", "建议　" + b.change);
+    line("decision", p.eligible ? "**本次批准能解决什么**" : "**目前能确定什么**");
+    line("benefit", (p.eligible ? "✅ " : "") + b.benefit);
+    line("remaining", "❌ " + b.remaining);
+    line("followup", "继续追查　" + b.investigation);
   }
-  line("reason", (a.ready && !a.gap ? "原因" : "初步判断") + " · " + (a.root || "尚未定位"));
-  line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
-  if (a.gap || a.emergency) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);
-  c.children.push(c.node("split", "Divider"));
-  if (!url) line("proposal", "## 建议与验收");
-  line("fix", "修复方案 · " + (a.fix || "暂不修改"));
-  if (!url && a.design?.length) line("design", designSection(a.design));
-  line("scope", "范围 · " + a.scope + "\n风险 · " + a.risk + "\n预计工作量 · " + a.estimate);
-  line("tests", "验收 · " + a.test);
-  if (a.next) line("next", "下一步 · " + a.next);
-  line("ref", p.branch + " · " + a.base.slice(0, 10) + "　仅指定的超级管理员可批准修复。", "caption");
+  if (!url) {
+    const incident = incidentSection(a.runtime);
+    if (incident) {
+      model.incident = incident;
+      c.children.push(
+        c.node("history", "Modal", {
+          trigger: c.text("openHistory", "查看完整时间线与现场证据（北京时间）"),
+          content: c.node("eventList", "Column", { children: [c.text("incident", { "@path": "/incident" })] }),
+        }),
+      );
+    }
+  }
+  if (!url || !b) {
+    if (!url) line("experiment", "## 复现实验");
+    line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
+    if (a.runtime) {
+      const { host, unit, browser, video, failed, model } = a.runtime;
+      const node = host === "mini" ? "Mac mini" : host === "book" ? "MacBook" : "本机";
+      const details = Number.isInteger(browser)
+        ? " · 单测 " +
+          unit +
+          " 组 · 浏览器 " +
+          browser +
+          " 次 · 录像 " +
+          video +
+          " 段" +
+          (failed ? " · 失败尝试 " + failed + " 次" : "")
+        : "";
+      line("environment", "排查环境 · " + node + (model ? " · " + model : "") + details, "caption");
+    }
+    line("reason", (a.ready && !a.gap ? "原因" : "初步判断") + " · " + (a.root || "尚未定位"));
+    line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
+    if (a.gap || a.emergency) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);
+    c.children.push(c.node("split", "Divider"));
+    if (!url) line("proposal", "## 建议与验收");
+    line("fix", "修复方案 · " + (a.fix || "暂不修改"));
+    if (!url && a.design?.length) line("design", designSection(a.design));
+    line("scope", "范围 · " + a.scope + "\n风险 · " + a.risk + "\n预计工作量 · " + a.estimate);
+    line("tests", "验收 · " + a.test);
+    if (a.next) line("next", "下一步 · " + a.next);
+  } else {
+    line("verified", "复现情况　" + (status[a.reproduction] || "未实测") + " · 证据及技术方案见报告");
+    if (a.emergency || a.gap) line("missing", a.emergency ? "紧急问题，请人工接手。" : "待补充 · " + a.gap);
+  }
+  if (!url || !b) line("ref", p.branch + " · " + a.base.slice(0, 10) + "　仅指定的超级管理员可批准修复。", "caption");
   if (url) {
     c.children.push(
       c.link("review", "打开方案审核", url, true),

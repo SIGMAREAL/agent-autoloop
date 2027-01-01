@@ -32,6 +32,16 @@ const report = z.strictObject({
   ready: z.boolean(),
   obstacle: z.enum([...Object.keys(measures), "none"]),
   related: z.array(z.number().int().positive()).max(8),
+  brief: z
+    .strictObject(
+      Object.fromEntries(
+        ["title", "outcome", "cause", "change", "benefit", "remaining", "investigation"].map((k) => [
+          k,
+          safe.refine((t) => !!t.trim()),
+        ]),
+      ),
+    )
+    .optional(),
   symptom: safe,
   reproduction: z.enum(["not_run", "reproduced", "not_reproduced"]),
   steps: safe,
@@ -50,7 +60,7 @@ export function outputSchema(review) {
   const schema = z.toJSONSchema(review ? z.strictObject({ verified: z.boolean() }) : report, { io: "input" });
   if (!review) {
     schema.properties.impact.enum = [1, 3, 8];
-    schema.required = [...new Set([...schema.required, "design"])];
+    schema.required = Object.keys(schema.properties);
   }
   delete schema.$schema;
   return JSON.stringify(schema);
