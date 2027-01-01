@@ -480,3 +480,5 @@ app 为服务入口软链，releases 为版本目录，template 为固定依赖�
 ### Cloudflare 入口
 
 也可以用现有看板的 WebSocket 转发机制。安装 services/maozai-ops 的锁定依赖，配置 wrangler.mcp.toml 中的 ORIGIN，保持与 settings.json 的 origin 完全一致。为 MCP 单独生成 32 字节随机十六进制 connectorKey，私下写入 settings.json 和同名 Worker 的 CONNECTOR 密钥。用 wrangler deploy -c wrangler.mcp.toml --keep-vars 发布。密钥只用于主机连接，不能授权业务操作。此模式的单次转发等待上限为 54 秒，超时应先查审计和回执，禁止直接重试写入。
+
+连接成功后请在 ChatGPT 插件详情中展开应用，核实读写工具清单。若显示暂无工具，先检查服务日志中的 tools/list，再在设置中刷新工具。导出清单时内联本地引用，省略客户端不兼容的 Unicode 类和十六进制控制字符正则，执行时仍使用原始 Zod 规则。主机日志只记录协议操作、字节数、状态与请求编号，按编号对照权限审计中的 tool_result。手机发送气泡和工具列表均不能证明调用成功。

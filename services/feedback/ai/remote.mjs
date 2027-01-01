@@ -6,6 +6,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { authorization, database, approve } from "./remote-auth.mjs";
 import { openTools } from "./mcp.mjs";
+import { catalog } from "./remote-catalog.mjs";
 import { relay } from "./remote-relay.mjs";
 import { workers } from "./remote-socket.mjs";
 export { approve };
@@ -40,7 +41,22 @@ export function gateway(settings) {
       : "metadata";
     res.once("finish", () =>
       console.log(
-        JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, id: res.get("X-Request-Id") }),
+        JSON.stringify({
+          at: new Date().toISOString(),
+          route,
+          status: res.statusCode,
+          rpc: ["initialize", "tools/list", "tools/call", "notifications/initialized", "ping"].includes(
+            req.body?.method,
+          )
+            ? req.body.method
+            : undefined,
+          bytes: res.get("content-length"),
+          method: req.method,
+          version: /^\d{4}-\d{2}-\d{2}$/.test(req.headers["mcp-protocol-version"])
+            ? req.headers["mcp-protocol-version"]
+            : undefined,
+          id: res.get("X-Request-Id"),
+        }),
       ),
     );
     next();
@@ -83,6 +99,13 @@ export function gateway(settings) {
     });
     try {
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      if (req.body?.method === "tools/list") {
+        const send = transport.send.bind(transport);
+        transport.send = (message, options) => {
+          if (message.result?.tools) message.result.tools = catalog(message.result.tools);
+          return send(message, options);
+        };
+      }
       await session.server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } finally {

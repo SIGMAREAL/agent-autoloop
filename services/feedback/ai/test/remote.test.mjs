@@ -118,6 +118,22 @@ test("web pairing, PKCE, discovery, private tool invocation, live denial and rev
   assert.equal((await token(grant)).status, 400);
   const list = await (await rpc(access_token, "tools/list")).json();
   assert.ok(list.result.tools.some((x) => x.name === "my_permissions"));
+  const spec = list.result.tools.find((t) => t.name === "open_request").inputSchema;
+  assert.equal(spec.properties.attachments.items.properties.name.pattern, undefined);
+  assert.ok(
+    (
+      await (
+        await rpc(access_token, "tools/call", {
+          name: "open_request",
+          arguments: {
+            key: "reject-bad-file",
+            text: "x",
+            attachments: [{ name: "bad/filename", mimeType: "image/png", base64: "eA==" }],
+          },
+        })
+      ).json()
+    ).result.isError,
+  );
   const query = async () =>
     (await (await rpc(access_token, "tools/call", { name: "my_permissions", arguments: {} })).json()).result;
   assert.equal(JSON.parse((await query()).content[0].text).role, "超级管理员");
@@ -201,3 +217,37 @@ test(
     await once(bad, "close");
   },
 );
+
+test("ChatGPT discovery preserves every tool without nonportable patterns or schema references", async () => {
+  const { catalog } = await import("../remote-catalog.mjs");
+  const inputSchema = {
+    type: "object",
+    $schema: "http://json-schema.org/draft-07/schema#",
+    properties: {
+      name: { type: "string", pattern: "^[^\\p{Cc}|]+$" },
+      filename: { type: "string", pattern: "^[^/\\\\\\x00-\\x1f]+$" },
+      key: { type: "string", pattern: "^[a-f0-9]{64}$" },
+      copy: { $ref: "#/properties/key" },
+    },
+  };
+  const tools = Array.from({ length: 33 }, (_, n) => ({
+    name: "test_" + n,
+    inputSchema,
+    annotations: { readOnlyHint: n % 2 === 0 },
+  }));
+  const out = catalog(tools);
+  assert.deepEqual(
+    out.map((x) => x.name),
+    tools.map((x) => x.name),
+  );
+  assert.deepEqual(
+    out.map((x) => x.annotations),
+    tools.map((x) => x.annotations),
+  );
+  const p = out[0].inputSchema.properties;
+  assert.equal(p.name.pattern, undefined);
+  assert.equal(p.filename.pattern, undefined);
+  assert.deepEqual(p.copy, inputSchema.properties.key);
+  assert.ok(inputSchema.properties.name.pattern);
+  assert.throws(() => catalog([{ inputSchema: { $ref: "https://invalid.example" } }]), /external_reference/);
+});
