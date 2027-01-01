@@ -813,15 +813,17 @@ export async function openTools(path, contextPath, remote) {
             const page = await onboardingData(config, viewPlan(args, "", false), extra?.signal);
             return attachView(viewConfig, args, journeyReply(page), dir);
           }
-          if (
-            config.viewStore &&
-            dir &&
-            args.invitationCodes !== undefined &&
-            ["newUsers", "withDrag", "withoutDrag"].includes(args.view?.metric)
-          ) {
+          const prepared = ["report", "dashboard"].includes(args.presentation);
+          const cohort =
+            args.invitationCodes !== undefined && ["newUsers", "withDrag", "withoutDrag"].includes(args.view?.metric);
+          const bySystem = !prepared && args.invitationCodes === undefined && args.view?.group === "system";
+          if (config.viewStore && (cohort || bySystem)) {
+            if (!dir) throw Error("invalid_detail_scope");
             const { liveData } = await import("../../maozai-ops/data.mjs");
             const plan = viewPlan(args, config.operationsDetailChatId, true);
-            const data = await liveData(config, { ...plan, blocks: ["MetricStrip", "Records"] }, extra?.signal);
+            if (bySystem && plan.group !== "system") throw Error("incompatible_group_filter");
+            const blocks = ["MetricStrip", prepared ? "Records" : "Ranking"];
+            const data = await liveData(config, { ...plan, blocks }, extra?.signal);
             return attachView(viewConfig, args, activationReply(dir, data), dir);
           }
           if (args.invitationCodes !== undefined)
@@ -832,7 +834,7 @@ export async function openTools(path, contextPath, remote) {
               dir,
             );
           if (["activeUsers", "interactingUsers"].includes(args.view?.metric)) args.includeActivity = true;
-          const includeDetails = Boolean(dir) && ["report", "dashboard"].includes(args.presentation);
+          const includeDetails = Boolean(dir) && prepared;
           const { details, ...stats } = await queryOperationsStats(
             config.operationsStats,
             args,

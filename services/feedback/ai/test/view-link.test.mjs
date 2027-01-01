@@ -80,3 +80,27 @@ test("querying with a grouping alone must not persist a page or expose a detail 
     assert.deepEqual(out.totals, stats.totals);
   }
 });
+
+test("table-only activation keeps the authorized breakdown without record fields or a saved page", async () => {
+  const { activationReply } = await import("../view-link.mjs");
+  for (const group of ["system", "channel", "day"]) {
+    const key = { system: "macOS 15", channel: "官网", day: "2027-01-01" }[group];
+    const totals = { newUsers: 3, withDrag: 2, withoutDrag: 1 };
+    const page = {
+      asOf: "2027-01-01 10:00",
+      range: ["2027-01-01", "2027-01-01"],
+      surface: {
+        createSurface: {
+          dataModel: {
+            MetricStrip: { totals },
+            Ranking: { group, metric: "withDrag", ranking: [{ key, ...totals, email: "private@example.test" }] },
+          },
+        },
+      },
+    };
+    const stats = attachView({}, { presentation: "answer" }, activationReply(undefined, page));
+    assert.deepEqual(stats.breakdown, { group, metric: "withDrag", rows: [{ key, ...totals }] });
+    assert.deepEqual(stats.totals, totals);
+    assert.doesNotMatch(JSON.stringify(stats), /private|uiCards|viewUrl/);
+  }
+});
