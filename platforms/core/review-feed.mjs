@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 const omit = "[已移除]";
 export function clean(value, depth = 0) {
-  if (depth > 18) return omit;
+  if (depth > 18 || (value && typeof value === "object" && value.id === "codes")) return omit;
   if (typeof value === "string") {
     if (/^[\s]*[\[{]/.test(value))
       try {
@@ -18,7 +18,7 @@ export function clean(value, depth = 0) {
         omit,
       )
       .replace(
-        /(?:[\w-]{0,24}(?:token|password|secret|cookie|authorization|api[_-]?key)|key|口令|密码|密钥|验证码|邀请码(?=[:：=]))\s*["']?\s*[:=：]?\s*["']?[^\s"',，;}]+/gi,
+        /(?:[\w-]{0,24}(?:token|password|secret|cookie|authorization|api[_-]?key)|key|口令|密码|密钥|验证码|邀请码(?=\s*[:：=]))\s*["']?\s*[:=：]?\s*["']?[^\s"',，;}]+/gi,
         omit,
       )
       .replace(/[A-Za-z0-9+/_=-]{80,}/g, omit);
@@ -28,7 +28,7 @@ export function clean(value, depth = 0) {
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
         k,
-        /secret|password|credential|token|cookie|privatekey|authorization|signature|^key$|api.?key|^codes?$|^bytes$|^base64$|^image_key$/i.test(
+        /secret|password|credential|token|cookie|privatekey|authorization|signature|^key$|api.?key|invitation_?codes?|^codes?$|^bytes$|^base64$|^image_key$/i.test(
           k,
         )
           ? omit

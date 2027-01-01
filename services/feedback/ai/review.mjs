@@ -124,6 +124,16 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
         "SELECT count(*) n,count(DISTINCT actor) people,count(actor) known,max(elapsed) duration FROM review_hits WHERE id=?",
       )
       .get(row.id);
+    if (
+      row.reason &&
+      (!hits.n ||
+        db
+          .prepare(
+            "SELECT 1 FROM review_hits h JOIN review_stream s ON s.ref=h.ref JOIN review_decisions d ON h.ref=d.ref WHERE h.id=? AND s.rowid>d.revision LIMIT 1",
+          )
+          .get(row.id))
+    )
+      continue;
     const digest = hash(JSON.stringify(hits));
     if (dirtyOnly && row.issue && row.digest === digest) continue;
     const lease = Date.now() + 600000;
@@ -230,6 +240,8 @@ export async function follow(db, api, { dirtyOnly = false } = {}) {
       }
       if (!Number.isSafeInteger(issue?.number)) throw Error("missing_issue");
       if (!related && automated && !created && row.digest !== digest && hits.n) {
+        const me = await api("GET", "user");
+        if (!Number.isSafeInteger(me?.id) || me.id !== issue.user?.id) throw Error("unowned_issue");
         const body = issue.body || "",
           from = body.indexOf(start),
           to = body.indexOf(end, from);

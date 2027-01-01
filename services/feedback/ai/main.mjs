@@ -53,7 +53,19 @@ const control =
   config.access?.direct && config.viewStore
     ? (await import("./controls.mjs")).callbackHandler(config, path)
     : undefined;
-const server = createIngress({ inbox, config, control, token: config.token, respond: confirmations?.respond });
+const revision = config.development?.delivery
+  ? (await import("node:child_process"))
+      .execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8", timeout: 5000 })
+      .trim()
+  : undefined;
+const server = createIngress({
+  inbox,
+  revision,
+  config,
+  control,
+  token: config.token,
+  respond: confirmations?.respond,
+});
 let confirmBusy = false,
   nextConfirmation = 0;
 const confirmTimer =
@@ -74,7 +86,8 @@ server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 server.listen(config.port, "127.0.0.1", () => console.log(JSON.stringify({ status: "ai_ingress_started" })));
 let working = false;
-const orders = config.development?.repository ? await import("./work-orders.mjs") : null;
+const orders =
+  config.development?.repository && !config.development.delivery ? await import("./work-orders.mjs") : null;
 const jobTimer = orders
   ? setInterval(async () => {
       if (working) return;

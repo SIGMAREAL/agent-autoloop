@@ -65,28 +65,20 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
       `SELECT ref,min(at) at,max(rowid) revision,min(rowid) first FROM review_stream GROUP BY ref
  HAVING max(rowid)>coalesce((SELECT revision FROM review_decisions d WHERE d.ref=review_stream.ref),0)
  AND coalesce((SELECT retry FROM review_decisions d WHERE d.ref=review_stream.ref),0)<=?
- AND (max(at)<=? OR min(at)<=? OR ?=1) ORDER BY at,first LIMIT ?`,
+ AND (max(at)<=? OR min(at)<=? OR ?=1) ORDER BY at,first`,
     )
     .all(
       Date.now(),
       Number.isFinite(ready) ? ready - 3000 : 0,
       Number.isFinite(ready) ? ready - 90000 : 0,
       Number(!Number.isFinite(ready)),
-      Math.max(100, limit),
     );
   let count = 0;
   for (const { ref, revision, at, first } of queue) {
     if (count >= limit) break;
     const current = conversation(db, ref);
     if (!authorized(current)) continue;
-    if (
-      Number.isFinite(ready) &&
-      !current.sent.length &&
-      ready - at < 90000 &&
-      !current.failed &&
-      !current.tools.some((t) => t.result === "denied")
-    )
-      continue;
+    if (Number.isFinite(ready) && current.sent.at(-1)?.result !== "ok" && ready - at < 90000) continue;
     const previous = !current.actor
       ? []
       : db
@@ -105,7 +97,9 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
     if (!lock.changes) continue;
     try {
       const answer =
-        current.platform === "wecom" && !current.failed ? { verdict: "normal" } : await evaluate({ current, previous });
+        current.platform === "wecom" && !current.failed
+          ? { verdict: "normal" }
+          : { ...(await evaluate({ current, previous })) };
       if (db.prepare("SELECT max(rowid) n FROM review_stream WHERE ref=?").get(ref).n !== revision) {
         db.prepare("UPDATE review_decisions SET retry=0 WHERE ref=?").run(ref);
         continue;
@@ -137,7 +131,7 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
           )) ||
         (reason === "delivery" && current.sent.at(-1)?.result !== "failed") ||
         (reason === "false_refusal" && (denied || current.historical)) ||
-        (reason === "permission" && current.historical);
+        (reason === "permission" && (denied || current.historical));
       if (answer.verdict === "confirmed" && unverified) answer.verdict = "uncertain";
       const problem = answer.verdict === "confirmed";
       if (
@@ -150,6 +144,11 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
         throw Error("invalid_classification");
       db.exec("BEGIN IMMEDIATE");
       try {
+        if (!problem) {
+          db.prepare(
+            "DELETE FROM review_hits WHERE ref=? AND id IN (SELECT id FROM cases WHERE issue IS NULL AND state='new')",
+          ).run(ref);
+        }
         if (problem && !db.prepare("SELECT 1 FROM review_hits WHERE ref=?").get(ref)) {
           db.prepare("INSERT OR IGNORE INTO evidence VALUES(?,?,?,?)").run(day(at), kind, ref, current.elapsed);
           const id = confirm(db, kind, ref, "problem", scenario, reason);

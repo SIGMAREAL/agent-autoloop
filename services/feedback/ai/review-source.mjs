@@ -1,3 +1,5 @@
+import { snapshot } from "./authorization.mjs";
+import { source } from "../../../platforms/core/policy.mjs";
 // Resolve transport ids only against an admitted inbox and its hub rule, never a supplied actor or directory.
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -47,26 +49,25 @@ export function authorized(cfg, e) {
     }
     const c = approved(cfg).get(e.route);
     if (!c || e.platform !== c.platform) return false;
-    decide(policy(cfg.file), { ...c.access, platform: c.platform, actor: e.subject, conversation: e.room }, "chat");
+    const p = policy(cfg.file),
+      r = { ...c.access, platform: c.platform, actor: e.subject, conversation: e.room };
+    for (const right of new Set([
+      "chat",
+      ...(e.rights || []),
+      ...(e.tools || []).flatMap((t) => t.rights || []),
+      ...(e.sent || []).flatMap((t) => t.rights || []),
+    ]))
+      decide(p, r, right);
     return true;
   } catch {
     return false;
   }
 }
-function eventScope(c, entry) {
+export function eventScope(c, entry) {
   const { source } = JSON.parse(entry.envelope);
-  const r = principal(c, source),
-    p = policy(c.access.file);
-  decide(p, r, "chat");
+  const r = principal(c, source);
   const scope = hash(r.realm + r.conversation);
-  const rights = p.routes[r.route].allow.filter((k) => {
-    try {
-      decide(p, r, k);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  const rights = snapshot(c, source);
   return {
     id: entry.id,
     subject: r.actor,
@@ -79,7 +80,7 @@ function eventScope(c, entry) {
   };
 }
 function answer(c, text) {
-  if (!text?.startsWith("a2ui:")) return text;
+  if (typeof text !== "string" || !text.startsWith("a2ui:")) return text;
   try {
     const view = loadView(c.stateDir, text);
     const surface = view.messages[0].createSurface;
@@ -89,12 +90,20 @@ function answer(c, text) {
     return "[无法读取历史卡片]";
   }
 }
+function bindings(c) {
+  const route = source(c.eventType || c.platform + ".feedback"),
+    out = [[c.rule, route.eventType]];
+  if (c.bugGovernance?.queryRule && route.queryType) out.push([c.bugGovernance.queryRule, route.queryType]);
+  return out;
+}
 function link(hub, c, card) {
-  return hub
-    .prepare(
-      `SELECT e.id,e.subject FROM cards k JOIN run_events re ON re.run_id=k.run_id JOIN events e ON e.id=re.event_id WHERE k.id=? AND k.rule=? AND e.source=? AND e.type=?`,
-    )
-    .all(card, c.rule, c.access.source, c.platform + ".feedback");
+  return bindings(c).flatMap(([rule, type]) => {
+    return hub
+      .prepare(
+        `SELECT e.id,e.subject FROM cards k JOIN run_events re ON re.run_id=k.run_id JOIN events e ON e.id=re.event_id WHERE k.id=? AND k.rule=? AND e.source=? AND e.type=?`,
+      )
+      .all(card, rule, c.access.source, type);
+  });
 }
 export function ingest(cfg, db, { backfill = 0 } = {}) {
   const routes = approved(cfg);
@@ -134,7 +143,7 @@ export function ingest(cfg, db, { backfill = 0 } = {}) {
           }
           const inbox = open(c);
           const entries =
-            e.event === "send"
+            e.event === "send" && !e.id
               ? link(hub, c, e.card).flatMap((v) =>
                   inbox.prepare("SELECT id,envelope FROM feedback WHERE hub_event=?").all(v.id),
                 )
@@ -142,7 +151,13 @@ export function ingest(cfg, db, { backfill = 0 } = {}) {
           for (const entry of entries) {
             const binding = eventScope(c, entry);
             const { source, ...data } = e;
-            accept(db, { ...data, ...binding, text: answer(c, e.text), call: name });
+            accept(db, {
+              ...data,
+              ...binding,
+              rights: e.rights ?? binding.rights,
+              text: e.event === "send" ? answer(c, e.text) : e.text,
+              call: name,
+            });
           }
         }
         unlinkSync(file);
@@ -156,16 +171,14 @@ export function ingest(cfg, db, { backfill = 0 } = {}) {
       if (!Number.isInteger(backfill) || backfill < 1 || backfill > 24) throw Error("invalid_window");
       for (const c of routes.values()) {
         const inbox = open(c);
-        const rows = hub
-          .prepare(
-            `SELECT e.id,e.received_at,r.id run,r.finished_at,r.error,r.state FROM events e JOIN run_events re ON re.event_id=e.id JOIN runs r ON r.id=re.run_id WHERE e.source=? AND e.type=? AND r.rule=? AND e.received_at>=? AND r.finished_at IS NOT NULL ORDER BY e.received_at`,
-          )
-          .all(
-            c.access.source,
-            c.platform + ".feedback",
-            c.rule,
-            new Date(Date.now() - 3600000 * backfill).toISOString(),
-          );
+        const rows = bindings(c).flatMap(([rule, type]) =>
+          hub
+            .prepare(
+              `SELECT e.id,e.received_at,r.id run,r.finished_at,r.error,r.state FROM events e JOIN run_events re ON re.event_id=e.id JOIN runs r ON r.id=re.run_id WHERE e.source=? AND e.type=? AND r.rule=? AND e.received_at>=? AND r.finished_at IS NOT NULL ORDER BY e.received_at`,
+            )
+            .all(c.access.source, type, rule, new Date(Date.now() - 3600000 * backfill).toISOString())
+            .map((v) => ({ ...v, rule })),
+        );
         for (const row of rows) {
           const entry = inbox.prepare("SELECT id,envelope FROM feedback WHERE hub_event=?").get(row.id);
           if (!entry) continue;
@@ -185,7 +198,7 @@ export function ingest(cfg, db, { backfill = 0 } = {}) {
           });
           for (const card of hub
             .prepare("SELECT id,version,text,title,result FROM cards WHERE run_id=? AND rule=?")
-            .all(row.run, c.rule))
+            .all(row.run, row.rule))
             accept(db, {
               ...base,
               event: "send",

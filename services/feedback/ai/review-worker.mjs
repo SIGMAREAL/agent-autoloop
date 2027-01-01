@@ -1,7 +1,7 @@
 import { observeDeliveries } from "./review-deliveries.mjs";
 import { queryProductionData } from "./production-data.mjs";
 import { jobRight } from "../../../platforms/core/rbac.mjs";
-import { readdirSync } from "node:fs";
+import { realpathSync, readdirSync } from "node:fs";
 // Private sidecar. One inference at a time; transport and user replies do not wait for it.
 import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -51,10 +51,12 @@ export async function cycle(path, { once = false } = {}) {
       db,
       async (ctx) => {
         const answer = await evaluate(cfg, ctx, (existing ??= await catalog(api)));
+        ingest(privateFile(path), db);
         return answer;
       },
       { limit: once ? 30 : 4, ready: Date.now(), authorized: (e) => authorized(privateFile(path), e) },
     );
+    ingest(privateFile(path), db);
     await follow(db, api, { dirtyOnly: true });
     if (collected || count || once) console.log(JSON.stringify({ collected, reviewed: count }));
     return count;
@@ -62,7 +64,7 @@ export async function cycle(path, { once = false } = {}) {
     db.close();
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.umask(0o077);
   const [path, cmd] = process.argv.slice(2);
   if (cmd === "once") {

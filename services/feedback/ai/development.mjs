@@ -145,7 +145,7 @@ export function developmentTool(register, z, c) {
   if (!c.access?.direct || !c.development) return;
   register(
     "develop_assistant",
-    "Only for the superadmin's explicit private request to develop this assistant. Start a draft, list by path prefix, read and write full files with their current sha (new for a new file), then check the patch. Use recent to resume. For a requested implementation call propose with a public-safe title, plan and tests to offer a private review page. Only owner approval there may open a PR. Never include private data. Do not claim deployment.",
+    "Only for the superadmin's explicit private request to develop this assistant. Start a draft, list by path prefix, read and write full files with their current sha (new for a new file), then check the patch. Use recent to resume. For a requested implementation call propose with a public-safe title, plan and tests to offer a private review page. Only the owner can approve the displayed scope there. When automatic delivery is enabled this covers testing, review, merge, deployment and rollback. Use recent to verify progress. Never include private data. Do not claim deployment.",
     {
       action: z.enum(actions),
       title: z.string().trim().min(1).max(80).optional(),

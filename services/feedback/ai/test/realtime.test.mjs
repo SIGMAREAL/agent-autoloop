@@ -74,13 +74,16 @@ test("two people, replay, concurrent reviewers, publish recovery and private fie
     body = "",
     fail = true;
   const api = async (method, path, payload) => {
+    if (path === "user") return { id: 1 };
     if (method === "GET")
-      return path.includes("search") ? { items: [], total_count: 0 } : { number: 10, state: "open", body };
+      return path.includes("search")
+        ? { items: [], total_count: 0 }
+        : { user: { id: 1 }, number: 10, state: "open", body };
     assert.doesNotMatch(JSON.stringify(payload), /private@|没懂|secret/);
     if (method === "POST") {
       created++;
       body = payload.body;
-      return { number: 10, state: "open", body };
+      return { user: { id: 1 }, number: 10, state: "open", body };
     }
     if (fail) {
       fail = false;
@@ -88,7 +91,7 @@ test("two people, replay, concurrent reviewers, publish recovery and private fie
     }
     patched++;
     body = payload.body;
-    return { number: 10, state: "open", body };
+    return { user: { id: 1 }, number: 10, state: "open", body };
   };
   const add = async (id, actor) => {
     accept(db, input(id, actor));
@@ -113,12 +116,13 @@ test("semantic matches get an idempotent evidence comment, leaving the author's 
   let note,
     writes = 0;
   const api = async (method, path, data) => {
+    if (path === "user") return { id: 1 };
     if (method === "GET" && path.endsWith("/comments/98")) return note;
     if (method === "GET" && path.endsWith("/comments")) return note ? [note] : [];
     if (method === "GET" && path.endsWith("/42")) return { number: 42, state: "open", body: "reported independently" };
     assert.ok(path.endsWith("/42/comments") || path.endsWith("/comments/98"));
     writes++;
-    note = { id: 98, body: data.body };
+    note = { user: { id: 1 }, id: 98, body: data.body };
     return note;
   };
   for (const id of ["first", "second"]) {
@@ -232,12 +236,24 @@ test("Feishu and Slack bind replies and tools to the admitted conversation and l
     h.prepare("INSERT INTO events VALUES(?,?,?,?)").run(platform, room, platform, platform + ".feedback");
     h.prepare("INSERT INTO run_events VALUES(?,?)").run(platform, platform);
     h.prepare("INSERT INTO cards VALUES(?,?,?)").run(platform, platform, platform);
-    await capture(c, { id, event: "receive", text: "同一轮" });
+    const { admit } = await import("../intake.mjs");
+    admit(
+      c,
+      { accept: () => ({ accepted: true }) },
+      {
+        deliveryId: id,
+        source: JSON.parse(d.prepare("select envelope from feedback where id=?").get(id).envelope).source,
+        message: { text: "同一轮" },
+      },
+    );
+    for (let n = 0; n < 100 && !readdirSync(dir).some((x) => x.endsWith(".json")); n++)
+      await new Promise((r) => setTimeout(r, 10));
     await capture(c, { id, event: "tool", tool: "read_request", result: "ok", out: "checked" });
     await capture(c, { card: platform, event: "send", text: "已完成", result: "ok" });
     ingest(cfg, db);
     const x = conversation(db, hash(id));
     assert.ok(authorized(cfg, x));
+    assert.equal(x.text, "同一轮");
     assert.equal(x.sent[0].text, "已完成");
     assert.equal(x.tools[0].out, "checked");
     p.routes[platform].disabled = ["chat"];
@@ -247,4 +263,54 @@ test("Feishu and Slack bind replies and tools to the admitted conversation and l
   d.close();
   h.close();
   db.close();
+});
+test("invitations in nested payloads and A2UI components are excluded", () => {
+  assert.doesNotMatch(
+    JSON.stringify(
+      clean({
+        invitationCodes: ["hidden"],
+        parts: [{ id: "codes", text: "hidden" }],
+        message: JSON.stringify({ invitationCode: "hidden" }),
+      }),
+    ),
+    /hidden/,
+  );
+});
+test("retries before publication invalidate stale failures, revoked turns cannot starve the queue", async () => {
+  const db = store(":memory:");
+  for (let i = 0; i < 101; i++) accept(db, input("revoked" + i));
+  const allowed = (e) => e.id === "live";
+  const a = input("live");
+  accept(db, a);
+  accept(db, { ...a, event: "tool", tool: "find_issues", at: now + 100, result: "failed" });
+  const review = async () => ({ ...result, reason: "tool_failure" });
+  assert.equal(await judge(db, review, { authorized: allowed, ready: now + 5000 }), 0);
+  assert.equal(await judge(db, review, { authorized: allowed, ready: now + 99000 }), 1);
+  accept(db, { ...a, event: "tool", tool: "find_issues", at: now + 110000, result: "ok" });
+  await follow(db, async () => assert.fail("stale"));
+  await judge(db, review, { authorized: allowed });
+  assert.equal(db.prepare("select count(*) n from review_hits").get().n, 0);
+});
+test("a forged public marker cannot authorize editing another person's issue", async () => {
+  const db = store(":memory:");
+  accept(db, input("live"));
+  await judge(db, async () => ({ ...result }));
+  const id = db.prepare("select id from cases").get().id;
+  let writes = 0;
+  await follow(db, async (m, p) => {
+    if (m !== "GET") writes++;
+    return p === "user"
+      ? { id: 1 }
+      : {
+          items: [
+            {
+              number: 10,
+              user: { id: 2 },
+              body: "<!-- assistant-regression-" + id + " --><!-- /assistant-regression-" + id + " -->",
+            },
+          ],
+          total_count: 1,
+        };
+  }).catch(() => {});
+  assert.equal(writes, 0);
 });

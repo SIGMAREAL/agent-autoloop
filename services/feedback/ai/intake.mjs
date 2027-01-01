@@ -1,5 +1,5 @@
 import { capture } from "../../../platforms/core/review-feed.mjs";
-import { check } from "./authorization.mjs";
+import { check, snapshot } from "./authorization.mjs";
 import { source } from "../../../platforms/core/policy.mjs";
 import { statusRequest } from "./bug-question.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -691,7 +691,7 @@ export async function reconcileRouting(inbox, config, fetchImpl = fetch) {
   return { resumed, held: inbox.heldRouting().length };
 }
 
-export function createIngress({ inbox, token, respond, control, config, maxBody = MAX_BODY }) {
+export function createIngress({ inbox, token, respond, control, config, revision, maxBody = MAX_BODY }) {
   if (!token) throw new Error("ingress_token_required");
   const expected = Buffer.from(`Bearer ${token}`);
   return createServer(async (req, res) => {
@@ -705,6 +705,7 @@ export function createIngress({ inbox, token, respond, control, config, maxBody 
     if (req.method === "GET" && req.url === "/health")
       return reply(200, {
         ok: true,
+        revision,
         queue: inbox.counts(),
         cards: inbox.cardCounts(),
       });
@@ -729,16 +730,7 @@ export function createIngress({ inbox, token, respond, control, config, maxBody 
         return reply(200, control(e));
       }
       if (respond && e.schema === "ops.confirm.v1") return reply(200, respond(e));
-      const receipt = inbox.accept(e);
-      reply(200, receipt);
-      if (receipt.accepted && !receipt.duplicate)
-        void capture(config, {
-          event: "receive",
-          id: e.deliveryId,
-          source: e.source,
-          text: e.message?.text,
-          at: Date.now(),
-        });
+      reply(200, admit(config, inbox, e));
     } catch (error) {
       const known = /^(invalid_|unauthorized_|delivery_conflict|idempotency_)/.test(error.message);
       reply(known || error instanceof SyntaxError ? 400 : 500, {
@@ -746,4 +738,21 @@ export function createIngress({ inbox, token, respond, control, config, maxBody 
       });
     }
   });
+}
+
+export function admit(config, inbox, e) {
+  const receipt = inbox.accept(e);
+  if (receipt?.accepted && config?.reviewHook)
+    try {
+      void capture(config, {
+        event: "receive",
+        id: e.deliveryId,
+        text: e.message?.text,
+        at: Date.now(),
+        rights: snapshot(config, e.source),
+      });
+    } catch {
+      console.error("review_snapshot_unavailable");
+    }
+  return receipt;
 }

@@ -7,7 +7,7 @@ import { managementTool } from "./manage-access.mjs";
 import { decide, policy, hash } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
 import { businessTools } from "./business.mjs";
-import { requestScope, accountTools } from "./authorization.mjs";
+import { requestScope, accountTools, snapshot } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { activationReply, attachView, onboardingView, viewInput, viewPlan } from "./view-link.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -61,6 +61,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
     },
     async (args, extra) => {
       const started = Date.now();
+      const permissions = new Map();
       let ids = [],
         output,
         failure;
@@ -74,6 +75,8 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
               .filter((e) => e.type === inbox.eventType || e.type === inbox.platform.queryType)
               .map((e) => JSON.parse(e.detail).deliveryId);
             finish = beginActivity(inbox.db, ids, name);
+            if (config.reviewHook)
+              for (const id of ids) permissions.set(id, snapshot(config, inbox.get(id).envelope.source));
           } catch {
             console.error("activity_unavailable");
           }
@@ -146,6 +149,7 @@ function register(name, description, inputSchema, handler, readOnly, openWorld =
             void capture(config, {
               id,
               event: "tool",
+              rights: permissions.get(id),
               tool: name,
               args,
               out: output,

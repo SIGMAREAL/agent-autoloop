@@ -5,6 +5,19 @@ export function check(c, source, operation) {
   if (!c.access) throw Error("access_denied");
   return requireRight(c.access.file, principal(c, source), operation);
 }
+export function snapshot(c, source) {
+  const r = principal(c, source),
+    p = policy(c.access.file);
+  decide(p, r, "chat");
+  return p.routes[r.route].allow.filter((action) => {
+    try {
+      decide(p, r, action);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 export function requestScope(c, inbox, context, name, args) {
   if (!Object.hasOwn(tools, name)) throw Error("unregistered_tool");
   if (!c.access) {

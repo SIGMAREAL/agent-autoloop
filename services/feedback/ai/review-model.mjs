@@ -31,6 +31,8 @@ export async function evaluate(cfg, { current, previous }, existing = []) {
     const args = [
       "exec",
       "--ephemeral",
+      "-c",
+      "developer_instructions=" + JSON.stringify(task),
       "--ignore-user-config",
       "--ignore-rules",
       "--skip-git-repo-check",
@@ -80,7 +82,7 @@ export async function evaluate(cfg, { current, previous }, existing = []) {
       child.on("error", () => reject(Error("review_model_unavailable")));
       child.on("close", (code) => (code === 0 ? resolve(out) : reject(Error("review_model_failed"))));
       child.stdin.on("error", () => {});
-      child.stdin.end(task + JSON.stringify(payload));
+      child.stdin.end(JSON.stringify(payload));
     });
     const choice = JSON.parse(output);
     if (!existing.some((i) => i.number === choice.existing)) choice.existing = 0;

@@ -517,3 +517,13 @@ test("an exact status ping bypasses the Codex queue only when progress replies a
   );
   await assert.rejects(dispatchOne(inbox, cfg, noHub), /hub called/);
 });
+test("only the authenticated probe sees the version loaded at startup", async (t) => {
+  const { inbox } = fixture(t);
+  const revision = "a".repeat(40);
+  const url = await listen(t, createIngress({ inbox, token: "secret", revision }));
+  assert.equal((await fetch(url + "/health")).status, 401);
+  assert.equal(
+    (await (await fetch(url + "/health", { headers: { Authorization: "Bearer secret" } })).json()).revision,
+    revision,
+  );
+});

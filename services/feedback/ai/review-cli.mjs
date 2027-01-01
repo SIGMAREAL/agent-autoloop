@@ -1,5 +1,5 @@
 import { observed, prune } from "./realtime.mjs";
-import { authorized } from "./review-source.mjs";
+import { authorized, eventScope } from "./review-source.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -47,12 +47,19 @@ export function records(config, date) {
           if (!entry) continue;
           const { source, message } = JSON.parse(entry.envelope);
           if (source.conversationId !== row.subject) continue;
+          let binding;
+          try {
+            binding = eventScope(c, entry);
+          } catch {
+            continue;
+          }
+          if (!authorized(config, binding)) continue;
           const tools = activity
             ? db.prepare("select tool,result,elapsed from feedback_activity where id=?").all(entry.id)
             : [];
           items.push({
             id: entry.id,
-            actor: route.direct ? route.only : source.actorKey && hash(row.subject + source.actorKey),
+            actor: binding.actor,
             elapsed: row.finished_at
               ? Date.parse(row.finished_at) - Date.parse(row.received_at)
               : Date.now() - Date.parse(row.received_at),
@@ -91,7 +98,23 @@ async function main() {
     if (!["review", "report", "preview"].includes(cmd)) throw Error("unknown_task");
     prune(db);
     const recent = cfg.feed ? observed(db, date).filter((e) => authorized(cfg, e)) : [];
-    const list = [...new Map([...records(cfg, date), ...recent].map((e) => [e.id, e])).values()];
+    const merged = new Map(records(cfg, date).map((e) => [e.id, e]));
+    for (const e of recent) {
+      const old = merged.get(e.id);
+      merged.set(
+        e.id,
+        old
+          ? {
+              ...old,
+              ...e,
+              failed: old.failed || e.failed,
+              elapsed: Math.max(old.elapsed, e.elapsed),
+              tools: e.tools.length ? e.tools : old.tools,
+            }
+          : e,
+      );
+    }
+    const list = [...merged.values()];
     const stats = record(db, date, list);
     if (cmd === "review")
       await follow(db, (...args) => {
