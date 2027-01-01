@@ -1,3 +1,4 @@
+import { pullFeed } from "./pull-feed.mjs";
 import { checkGrant, pass } from "../feedback/ai/operation-scope.mjs";
 import { paired, pairBrowser, forgetBrowser } from "../feedback/ai/browser-pair.mjs";
 import { decision } from "../feedback/ai/work-orders.mjs";
@@ -188,6 +189,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       }
       if (document) {
         if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);
+        if (plan.feed === "pulls") return pullFeed(c, store, plan, id);
         return { status: 200, data: { title: plan.title, surface: plan.surface, document: true } };
       }
       let effective;
