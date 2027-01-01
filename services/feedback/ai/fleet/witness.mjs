@@ -100,7 +100,13 @@ export class Election {
           (!Number.isSafeInteger(input.cursor) || input.cursor < 0 || input.cursor > tip)
         )
           throw Error("invalid_cursor");
-        if (tip && input.cursor === undefined) return new Response(null, { status: 409 });
+        // A legacy controller must learn the release before it can present a cursor.
+        // It cannot vote, update the peer watermark or obtain a lease here.
+        if (tip && input.cursor === undefined) {
+          if (old?.release && input.running !== old.release && sha(input.running))
+            return Response.json({ release: old.release });
+          return new Response(null, { status: 409 });
+        }
         if (tip && input.cursor < tip && !(old?.owner === input.node && old.session === input.session))
           input.observe = true;
         if (!tip && input.cursor === 0 && old?.last && old.last !== input.node) input.observe = true;

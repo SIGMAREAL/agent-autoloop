@@ -144,6 +144,16 @@ test("witness fences a partitioned writer and blocks promotion until the standby
     );
   assert.equal((await pulse("book", 0)).owner, "book");
   assert.equal((await append()).status, 200);
+  // During the first rollout the old standby can miss the cutover heartbeat.
+  const legacy = await object.fetch(
+    new Request("https://test", {
+      method: "POST",
+      body: JSON.stringify({ node: "mini", running: b, ready: a, session: b, epoch: 1 }),
+    }),
+  );
+  assert.deepEqual(await legacy.json(), { release: a });
+  assert.equal(storage.state.owner, "book");
+  assert.equal(storage.state.peers.mini, undefined);
   storage.state.expires = 0;
   assert.equal((await pulse("mini", 0)).owner, null);
   assert.equal((await pulse("mini", 1)).owner, "mini");
