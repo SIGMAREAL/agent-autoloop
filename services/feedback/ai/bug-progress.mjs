@@ -1,8 +1,9 @@
 // Send status transitions with the existing A2UI view and the hub's durable delivery keys.
+import { planNotice } from "./bug-review-view.mjs";
 import { messageView, saveView } from "@agent-autoloop/a2ui";
 import { issueCard } from "./bug-status.mjs";
 import { digest } from "./governance.mjs";
-export function progressNotices(c, rows, known, events = []) {
+export function progressNotices(c, rows, known, events = [], getPlan = () => null) {
   const since = c.bugGovernance.notifySince;
   if (!Number.isSafeInteger(since) || since <= 0) return [];
   const cards = new Map();
@@ -68,14 +69,25 @@ export function progressNotices(c, rows, known, events = []) {
       continue;
     }
     const work = row.work;
+    if (work?.stage === "proposed" && work.plan) {
+      const p = getPlan(work.plan);
+      if (p && !p.invalid && p.repo === repo && p.number === row.number) {
+        if (!p.decision || p.decision === "ask" || p.decision === "hold")
+          add(digest(["repair-plan", p.id, p.decision, p.at]), () => planNotice(c, p));
+        else notify("decision", [p.id, p.decision], row.stage);
+      }
+      continue;
+    }
     if (work && work.at >= since && (work.stage !== "publishing" || Date.now() - work.at > 600000)) {
       const detail =
         work.stage === "blocked"
-          ? work.reason === "manual_or_closed"
-            ? "工单由人工接手。"
-            : work.reason === "insufficient_evidence"
-              ? "尚不能安全确认修复范围，请核对复现条件。"
-              : "未通过自动修复或测试检查，请人工核对。"
+          ? work.reason === "stale"
+            ? "工单或代码基线已变更，原审批失效，请重新核对方案。"
+            : work.reason === "manual_or_closed"
+              ? "工单由人工接手。"
+              : work.reason === "insufficient_evidence"
+                ? "尚不能安全确认修复范围，请核对复现条件。"
+                : "未通过自动修复或测试检查，请人工核对。"
           : undefined;
       const link = work.stage === "draft" && work.pr ? { linked: true, number: work.pr } : undefined;
       if (link)

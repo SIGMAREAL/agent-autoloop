@@ -140,3 +140,60 @@ test("plain answers and single entities do not create shadow documents", async (
     assert.equal(idOf(await renderA2ui(v, { page: { dir, user: actor } })), undefined);
   }
 });
+
+test("a forwarded plan opens read-only, only the authenticated owner can approve once", async (t) => {
+  const { dir, scope, actor, cfg, login, run } = setup(t);
+  const { writeFileSync } = await import("node:fs");
+  const { reviewStore } = await import("../../feedback/ai/bug-review.mjs");
+  const { planNotice } = await import("../../feedback/ai/bug-review-view.mjs");
+  const { proposal } = await import("../../feedback/ai/test/review-fixture.mjs");
+  const realm = hash("test"),
+    file = join(dir, "access.json");
+  const bind = (who) =>
+    writeFileSync(
+      file,
+      JSON.stringify({ operator: { actor: hash(who), realm, platform: "feishu" }, owner: [realm + ":" + hash(who)] }),
+      { mode: 0o600 },
+    );
+  bind(actor);
+  Object.assign(cfg, {
+    repo: "org/main",
+    platform: "feishu",
+    access: { file, realm, route: "bugs" },
+    viewStore: dir,
+    bugGovernance: {
+      target: scope,
+      live: true,
+      mode: "review",
+      ownerOpenId: actor,
+      base: "master",
+      delivery: { reviewer: "owner" },
+    },
+  });
+  const db = new DatabaseSync(join(dir, "feedback.sqlite"));
+  t.after(() => db.close());
+  db.exec("CREATE TABLE bug_pending(feedback TEXT,action TEXT,issue INTEGER,PRIMARY KEY(feedback,action,issue))");
+  const plans = reviewStore(db, cfg);
+  const doc = plans.propose(cfg.repo, 7, "保存", hash("task"), proposal);
+  const { loadView } = await import("../../../platforms/feishu/ui.mjs");
+  const card = await renderA2ui(loadView(dir, planNotice(cfg, doc).text));
+  const id = idOf(card);
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const request = (session, op = "view", edits) => run({ id, session, op, edits });
+  const owner = await login(id),
+    other = await login(id, "ou_else");
+  const view = (await request(owner)).data;
+  assert.equal(view.canAnswer, true);
+  assert.match(JSON.stringify(await resolveDocument(view)), /批准修复/);
+  const approve = { choice: "confirm", relation: "approve" };
+  assert.equal((await request(other)).data.canAnswer, false);
+  await assert.rejects(request(other, "answer", approve));
+  await assert.rejects(request(owner, "answer", { choice: "confirm" }));
+  bind("ou_else");
+  await assert.rejects(request(owner, "answer", approve));
+  bind(actor);
+  assert.equal((await request(owner, "answer", approve)).data.canAnswer, false);
+  await assert.rejects(request(owner, "answer", approve));
+  assert.equal(db.prepare("select count(*) n from bug_pending").get().n, 1);
+  assert.equal(plans.get(doc.id).decision, "approve");
+});

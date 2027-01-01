@@ -122,11 +122,11 @@ test("one secondary repository receives diagnosis, failed-first regression, draf
     sourceToken: "fake",
     bugGovernance: {
       ...c.bugGovernance,
-      mode: "delivery",
+      mode: "review",
       live: true,
       eventSource: "bug-group",
       since: 1,
-      delivery: { include: [], since: 2, rule: "develop" },
+      delivery: { reviewer: "owner", include: [], since: 2, rule: "develop" },
     },
   };
   const repo = "acme/server",
@@ -145,30 +145,40 @@ test("one secondary repository receives diagnosis, failed-first regression, draf
       get: async (path) =>
         !path
           ? { id: 2, owner: { id: 13 }, full_name: repo, default_branch: "main", has_issues: true }
-          : path === "issues/7"
-            ? { number: 7, title: "bug: test", state: "open", assignees: [], labels: [] }
-            : [],
+          : path === "git/ref/heads/main"
+            ? { object: { sha: "b".repeat(40) } }
+            : path === "issues/7"
+              ? { number: 7, title: "bug: test", state: "open", assignees: [], labels: [] }
+              : [],
       candidates: async () => [],
     };
-  const result = await develop({
-    c: secondary,
-    api,
-    number: 7,
-    state: work,
-    rows: [{ repo, number: 7, created: true }],
-    events: [{ repo, issue: 7, decision: "created", at: 5, bug: true }],
-    onChange: async (v) => phases.push(v.stage),
-    investigate: async (cfg, _i, _r, a, _api, proof) => {
-      assert.equal(cfg.repo, repo);
-      if (!a) return { ready: true, root: "reason", evidence: "location", test: "plan" };
-      await proof({ red: true, green: true, sha: "c".repeat(40) });
-      return { number: 12, state: "open", draft: true };
-    },
-  });
+  const { fixturePlans, proposal } = await import("./review-fixture.mjs");
+  const plans = fixturePlans(secondary);
+  const run = () =>
+    develop({
+      plans,
+      c: secondary,
+      api,
+      number: 7,
+      state: work,
+      rows: [{ repo, number: 7, created: true }],
+      events: [{ repo, issue: 7, decision: "created", at: 5, bug: true }],
+      onChange: async (v) => phases.push(v.stage),
+      investigate: async (cfg, _i, _r, a, _api, proof) => {
+        assert.equal(cfg.repo, repo);
+        if (!a) return { ...proposal, ready: true, root: "reason", evidence: "location", test: "plan" };
+        await proof({ base: a.base, red: true, green: true, sha: "c".repeat(40) });
+        return { number: 12, state: "open", draft: true };
+      },
+    });
+  const first = await run();
+  assert.equal(first.stage, "proposed");
+  plans.answer(first.plan, "owner", "approve", "");
+  const result = await run();
   assert.equal(result.pr, 12);
   assert.equal(work.get("delivery:7").green, true);
   assert.equal(state.get("delivery:7"), undefined);
-  assert.deepEqual(phases, ["diagnosing", "verified_cause", "draft"]);
+  assert.deepEqual(phases, ["diagnosing", "proposed", "repairing", "draft"]);
 });
 test("a managed branch name alone is never proof of a green test", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "progress-"));

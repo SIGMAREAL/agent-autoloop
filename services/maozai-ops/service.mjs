@@ -177,7 +177,11 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
           throw e;
         }
       }
-      if (confirmation) return openConfirmation(c.bugs, plan, actor, op, edits);
+      if (confirmation) {
+        const result = openConfirmation(c.bugs, plan, actor, op, edits);
+        if (plan.review === true && op === "answer") await globalThis.autoloopPersist?.();
+        return result;
+      }
       if (plan.source === "library") {
         if (op !== "view" || (edits && Object.keys(edits).length) || c.ai?.viewStore !== store) deny(400);
         return { status: 200, data: libraryPage(c.ai, plan) };

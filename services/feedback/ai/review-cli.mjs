@@ -1,3 +1,4 @@
+import { collectPlans } from "./bug-review-benchmark.mjs";
 import { observed, prune } from "./realtime.mjs";
 import { authorized, eventScope } from "./review-source.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -128,12 +129,14 @@ async function main() {
       )
       .all()
       .map((r) => ({ ...r, comparison: comparison(db, r.kind, r.changed) }));
-    const view = report(date, stats, cases, list.length);
+    const benchmark = collectPlans(cfg, read, date, db, cmd === "review");
+    const view = report(date, stats, cases, list.length, benchmark);
     const print = {
       date,
       total: list.length,
       signals: Object.fromEntries(Object.entries(stats).map(([k, a]) => [k, a.length])),
       cases: cases.length,
+      benchmark,
     };
     if (cmd !== "review") {
       jobRight({ file, job: "report" }, "report", "notify");

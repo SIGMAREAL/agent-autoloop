@@ -95,7 +95,21 @@ test("enterprise bot and chat identity must both match, no source fallback", () 
   assert.ok(!buildNotice(p, "demo/test").includes("secret"));
 });
 test("only verified candidate references and safe diagnostics can leave the model", () => {
-  const a = { ...item.analysis, related: [6, 9], gap: "", evidence: "", ready: false, emergency: false };
+  const a = {
+    symptom: "故障",
+    reproduction: "not_run",
+    steps: "待测",
+    risk: "低",
+    fix: "待确认",
+    scope: "待确认",
+    estimate: "待确认",
+    ...item.analysis,
+    related: [6, 9],
+    gap: "",
+    evidence: "",
+    ready: false,
+    emergency: false,
+  };
   assert.deepEqual(validateAnalysis(a, [6]).related, [6]);
   assert.throws(() => validateAnalysis({ ...a, next: "@all ou_private" }, []));
 });
@@ -234,7 +248,21 @@ test(
 );
 
 test("diagnosis preserves technical comparisons in plain text and reports only invalid field names", () => {
-  const a = { ...item.analysis, related: [], gap: "", evidence: "length > 2000", ready: false, emergency: false };
+  const a = {
+    symptom: "症状",
+    reproduction: "not_run",
+    steps: "待测",
+    risk: "低",
+    fix: "待确认",
+    scope: "待确认",
+    estimate: "待确认",
+    ...item.analysis,
+    related: [],
+    gap: "",
+    evidence: "length > 2000",
+    ready: false,
+    emergency: false,
+  };
   assert.equal(validateAnalysis(a, []).evidence, "length ＞ 2000");
   for (const next of [
     "private@example.org",
