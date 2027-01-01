@@ -290,7 +290,7 @@ export function projection(c, table) {
 }
 const measure = z.object({ label, value: z.number().finite(), unit: label.optional() }).strict();
 export const answerInput = {
-  delivery: z.enum(["inline", "page"]).optional(),
+  delivery: z.enum(["auto", "inline", "page"]).optional(),
   title: label,
   answer: z.string().trim().min(1).max(600),
   blocks: z
@@ -357,12 +357,15 @@ export function composeAnswer(c, scope, input) {
     )
       throw Error("invalid_funnel");
   for (const [position, block] of charts) compose(view, [block], position);
-  if (Buffer.byteLength(JSON.stringify(view)) > 200000) throw Error("document_too_large");
-  if (delivery === "inline") {
-    if (Buffer.byteLength(JSON.stringify(view)) > 12000 || blocks.filter((b) => b.type === "table").length > 5)
-      throw Error("inline_answer_too_large");
-    view.messages[0].createSurface.dataModel.inline = true;
-    return { uiCards: [{ title, text: saveView(c.stateDir, view) }] };
+  const bytes = Buffer.byteLength(JSON.stringify(view));
+  if (bytes > 200000) throw Error("document_too_large");
+  if (delivery === "auto" || delivery === "inline") {
+    const fits = bytes <= 12000 && blocks.filter((b) => b.type === "table").length <= 5;
+    if (fits) {
+      if (delivery === "inline") view.messages[0].createSurface.dataModel.inline = true;
+      return { uiCards: [{ title, text: saveView(c.stateDir, view) }] };
+    }
+    if (delivery === "inline") throw Error("inline_answer_too_large");
   }
   const url = origin + "/v/" + savePlan(c.viewStore, { source: "document", scope, title, surface: view.messages[0] });
   return notice(c, title, answer, url, "查看详情");

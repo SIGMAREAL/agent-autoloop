@@ -848,7 +848,7 @@ export async function openTools(path, contextPath, remote) {
             .enum(config.viewStore ? ["answer", "daily", "report", "dashboard"] : ["answer", "daily", "report"])
             .optional()
             .describe(
-              "Choose how to reply. Default answer: write a concise answer or one complete Markdown table. Feishu tables automatically link to the full scoped page where available. Prefer compose_answer with page for long reports or inline for explicit no-link requests. daily: add the standard daily counts table to a short intro. report: use prepared authorized detail or invitation cards without a web page. Use only a format the user wants.",
+              "Choose how to reply. Default answer: write a concise answer or one complete Markdown table. Feishu tables automatically link to the full scoped page where available. Use compose_answer for custom reports. Preserve the data scope on follow-ups. Reassess the value of a link on every turn. daily: add the standard daily counts table to a short intro. report: use prepared authorized detail or invitation cards without a web page. Use only a format the user wants.",
             ),
           ...(config.viewStore && config.onboardingKeyFile
             ? {
@@ -1003,7 +1003,7 @@ export async function openTools(path, contextPath, remote) {
       const member = api.member;
       api.member = (e, g) => member({ ...e, id: remote.historyId }, g);
     }
-    workspaceTools(register, config, api, remote?.cache.evidence);
+    workspaceTools(register, config, api, remote?.cache);
     developmentTool(register, z, config);
     accountTools(register, z, config, () => requestScope(config, inbox, readContext(), "my_permissions", {}, remote));
     return {
