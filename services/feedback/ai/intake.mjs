@@ -15,10 +15,10 @@ const MAX_RESOURCE = MAX_MEDIA_BYTES;
 const MAX_BODY = 72 * 1024 * 1024;
 
 export class Inbox {
-  constructor(dir, allowedConversations, eventType) {
+  constructor(dir, allowedConversations, eventType, remote = false) {
     const p = source(eventType);
     this.eventType = p.eventType;
-    this.schema = p.schema;
+    this.schema = remote ? "petwins.mcp.request.v1" : p.schema;
     this.platform = p;
     if (!isAbsolute(dir) || !allowedConversations.length || !allowedConversations.every(isId))
       throw new Error("invalid_ai_config");

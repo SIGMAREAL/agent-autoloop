@@ -85,7 +85,7 @@ async function accountRoles(c, actor) {
   }
   return result;
 }
-export function workspaceTools(register, c, api) {
+export function workspaceTools(register, c, api, evidence = new Map()) {
   if (!c.access || !c.viewStore || !c.library) return;
   const single = (events) => {
     if (events.length !== 1) throw Error("single_delivery_required");
@@ -116,7 +116,7 @@ export function workspaceTools(register, c, api) {
       false,
     );
   if (!api) return;
-  const evidence = new Map();
+
   const access = async (e, name, write, rights) =>
     groupAccess(c, e.actor, name, (g) => api.member(e, g), write, rights);
   register(

@@ -51,6 +51,7 @@ const rights = {
   superadmin: all,
 };
 export const tools = {
+  open_request: "chat",
   read_context: "chat",
   compose_answer: "pages",
   reply_settings: "self",

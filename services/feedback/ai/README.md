@@ -444,3 +444,39 @@ node diagnostics/check-creation.mjs "$CONFIG" "$DESKTOP_ROOT" "$FROM" "$UNTIL" "
 app 为服务入口软链，releases 为版本目录，template 为固定依赖目录，modules 列出带 node_modules 的相对目录。服务启动项和包装脚本都从入口软链启动。agents 只列需要重载的 launchd 标签，交付进程不加入该列表。origin 为网页源站，probe 为一个需登录的视图编号。部署前检查当前版本和待发布提交的父提交与文件树。切换前写入恢复记录。涉及网页时保留上一个 Worker 版本并核对线上资源。服务恢复和验收由独立进程负责。验收未通过时恢复运行版本和网页，保留 Git 历史及业务数据。状态无法确认时停止，避免把未恢复的服务报为正常。
 
 自动发布仅限 auto-release.mjs 明列的业务模块、助手说明和测试、消息及报表模板。素材分享页使用另一套服务，单独发布。审查结论按提交保存，状态同步失败也不会重新判定。正在发布的任务先检查本机恢复记录，即使 GitHub 不可用也能恢复。审批、权限、交付程序及依赖变更需独立维护。独立审查存在中高风险、测试失败或目标变动时不会自动合并。
+
+## 独立的猫在 MCP
+
+飞书消息仍由平台验签，Autoloop 选择 AI，AI 通过私有 Unix socket 调用工具。ChatGPT Dot 使用同一目录的 HTTPS Streamable HTTP 接口。两条路都在 mcp.mjs 登记和执行工具，在 authorization.mjs 逐次读取原权限。在独立进程运行 remote.mjs，无需启动第二个消息监听器。独立进程和平台执行器需要读同一份受保护的配置、收件箱、业务凭证和权限文件。
+
+### 部署
+
+使用支持 node:sqlite 的 Node 24+，在仓库根执行 npm run feedback:install。在助手主机创建 0700 目录，将下面的设置存成 0600 JSON。所有路径用绝对路径。subject 是原权限表中经核对的 realm 和本人账号散列，不能使用姓名、客户端声称的身份或群 ID。一个实例只绑定一个已核实的私聊主体。其他人的私聊或群权限仍按各自原路由执行。
+
+```json
+{
+  "origin": "https://mcp.example.org",
+  "port": 47861,
+  "db": "/private/mcp/oauth.sqlite",
+  "config": "/private/owner-ai.json",
+  "subject": "<realm>:<actor>",
+  "socket": "/private/mcp/agent.sock",
+  "configs": ["/private/owner-ai.json", "/private/group-ai.json"]
+}
+```
+
+1. 启动 `node services/feedback/ai/remote.mjs /private/mcp/settings.json`。独立守护该进程。仅代理到回环地址，代理端固定公网主机名，开启 HTTPS，禁用响应缓存和含密钥的日志。GET /health 检查进程，未授权的 POST /mcp 必须返回 401。
+2. 在 configs 指定的已验签平台配置内设置 mcpSocket 为该 socket 路径。Codex 仍然启动原 MCP 命令。socket 传递工作进程给出的配置和上下文路径，随后只传协议帧。目录、配置白名单、上下文根、原会话与每条消息的权限必须均匹配。故障时不切换权限或自动重放写入。
+3. 在 ChatGPT 网页插件中添加 origin 下的 /mcp，选择 OAuth。只在自己的浏览器上核对 ChatGPT 回调和 5 分钟配对编号，服务主机执行 `node services/feedback/ai/remote.mjs /private/mcp/settings.json approve 配对编号`，再在原浏览器确认。不要根据别人转发的编号批准。授权仅适用于该实例，访问令牌有效一小时，刷新令牌滚动 30 天。解绑时在 ChatGPT 断开连接，主机上的 revoke-all 命令会使本实例所有配对、注册和令牌失效。
+4. 从手机 Dot 调用 my_permissions 和 business_catalog，只核对权限和数量。对照 HTTP 请求编号和权限文件旁的 .audit 中的 tool_result 事件。若需隔离写入验证，用 open_request 存一条不含隐私的测试文本，read_feedback 读回。不要把浏览器授权成功当成手机调用成功。
+5. 回滚时先从各路由移除 mcpSocket，让新任务恢复进程内执行。等已开始的工具执行完再停独立服务和入口，保留审计、授权库及请求回执。更新版本时保持调度器与服务使用同一发布提交。
+
+### 操作范围
+
+- open_request 只存放本次提交的材料。每个授权有独立收件箱，重试复用同一 key，同 key 内容改变会拒绝。仅将返回的 deliveryId 交给反馈、工单、文档和素材工具。HTTP 请求上限 12 MiB，含 Base64 编码。原始材料按私有收件箱管理，撤销授权不会删除历史记录。
+- 查询关联私聊附件时用服务器选定的 historyId，锚点为该私聊最新一条已验证记录，仍需平台在线复核。群资料另行校验成员资格、群及个人授权。没有锚点时不能借用其他群的记录。
+- 任务上下文和原消息工具只供平台执行器。Dot 用 my_permissions、manage_access 和原有审批页面，不能以模型输出冒充授权口令。对需要原始私聊确认的业务写入，先展示预览，再由本人在绑定的私聊按原流程确认。后台变更以业务回执为准。
+
+### Cloudflare 入口
+
+也可以用现有看板的 WebSocket 转发机制。安装 services/maozai-ops 的锁定依赖，配置 wrangler.mcp.toml 中的 ORIGIN，保持与 settings.json 的 origin 完全一致。为 MCP 单独生成 32 字节随机十六进制 connectorKey，私下写入 settings.json 和同名 Worker 的 CONNECTOR 密钥。用 wrangler deploy -c wrangler.mcp.toml --keep-vars 发布。密钥只用于主机连接，不能授权业务操作。此模式的单次转发等待上限为 54 秒，超时应先查审计和回执，禁止直接重试写入。

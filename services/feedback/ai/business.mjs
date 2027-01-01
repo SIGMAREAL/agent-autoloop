@@ -183,7 +183,13 @@ export function businessTools(register, z, c, inbox, scope, controls) {
     ) {
       const message = events[0].message.text;
       return reply(
-        await controls(c, inbox, events[0], "invite", hasQuantity(message, request.body.count) ? request.body : {}),
+        await controls(
+          c,
+          inbox,
+          events[0],
+          "invite",
+          events[0].remotePreview || hasQuantity(message, request.body.count) ? request.body : {},
+        ),
       );
     }
     const service = load(c.businessFile);
