@@ -14,7 +14,7 @@ const families = {
   Report: ["数据摘要", ChartBarIcon],
   Form: ["反馈确认", ClipboardTextIcon],
 };
-export function Document({ screen, theme, logout, busy, submit }) {
+export function Document({ screen, theme, logout, busy, submit, authorizeExport }) {
   const { blocks, title, surface, canAnswer } = screen;
   const type = templateFor(surface.createSurface.surfaceId).name;
   const [label, Icon] = families[type];
@@ -35,6 +35,14 @@ export function Document({ screen, theme, logout, busy, submit }) {
       );
     }
   }
+  async function answerOrder(choice) {
+    fail("");
+    try {
+      await submit({ choice });
+    } catch {
+      fail("请刷新页面核对当前状态。");
+    }
+  }
   function draw(n) {
     const { type, id, children } = n;
     const edit = (v) => set((prev) => ({ ...prev, [id]: v || undefined }));
@@ -52,7 +60,7 @@ export function Document({ screen, theme, logout, busy, submit }) {
             {n.text}
           </p>
         ) : (
-          <RichText key={id} text={n.text} />
+          <RichText key={id} text={n.text} authorizeExport={screen.live ? authorizeExport : undefined} />
         );
       case "Divider":
         return <hr key={id} />;
@@ -148,15 +156,45 @@ export function Document({ screen, theme, logout, busy, submit }) {
   return (
     <>
       <Header name="助手" theme={theme} logout={logout} actions={<Share />} />
-      <main className="canvas document">
+      <main className="canvas document" data-live={screen.live || undefined}>
         <div className="doc-label">
           <Icon size={20} weight="duotone" />
           {label}
-          <Badge variant="secondary">{type === "Form" ? (canAnswer ? "待你确认" : "只读") : "发送时快照"}</Badge>
+          <Badge variant="secondary">
+            {screen.order
+              ? "开发任务"
+              : screen.live
+                ? "实时资料"
+                : type === "Form"
+                  ? canAnswer
+                    ? "待你确认"
+                    : "只读"
+                  : "发送时快照"}
+          </Badge>
         </div>
         <h1>{title}</h1>
         <LayerCard className="doc-body">
           {draw(blocks)}
+          {screen.order && (
+            <>
+              <details>
+                <summary>查看代码改动</summary>
+                <pre style={{ overflow: "auto", maxHeight: "50vh", whiteSpace: "pre" }}>{screen.order.diff}</pre>
+              </details>
+              <div className="doc-row">
+                {screen.order.choice && (
+                  <Button variant="primary" disabled={busy} onClick={() => answerOrder(screen.order.choice)}>
+                    {screen.order.choice === "approve" ? "批准提交审查" : "核对后重试"}
+                  </Button>
+                )}
+                {screen.order.cancel && (
+                  <Button variant="outline" disabled={busy} onClick={() => answerOrder("cancel")}>
+                    取消
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
           {error && <p role="alert">{error}</p>}
         </LayerCard>
         <p className="doc-footer">仅限原会话成员查看 · 复制链接不会改变访问权限</p>

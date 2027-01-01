@@ -27,6 +27,8 @@ const ops = ["statistics", "invite", "labels", "pages"];
 const dev = ["issues", "pulls", "bugs"];
 const admin = ["business", "roles", "audit", "jobs", "configuration"];
 const restricted = [
+  "knowledge",
+  "maintain",
   "raw",
   "detail",
   "review",
@@ -50,6 +52,11 @@ const rights = {
 };
 export const tools = {
   read_context: "chat",
+  compose_answer: "pages",
+  reply_settings: "self",
+  find_evidence: "knowledge",
+  read_table: "knowledge",
+  maintain_table: "maintain",
   read_request: "chat",
   read_feedback: "chat",
   record_decision: "chat",

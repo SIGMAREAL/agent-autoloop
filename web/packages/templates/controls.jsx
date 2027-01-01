@@ -55,7 +55,7 @@ function History({ meta }) {
   );
 }
 function InvitationDraft({ meta, draft, submit, busy }) {
-  const [values, set] = useState({ batchLabel: "", prefix: "", note: "", count: 1, maxUses: 1, ...draft });
+  const [values, set] = useState({ batchLabel: "", prefix: "", note: "", count: "", maxUses: 1, ...draft });
   const invalid =
     !Number.isSafeInteger(+values.count) ||
     +values.count < 1 ||
@@ -81,7 +81,7 @@ function InvitationDraft({ meta, draft, submit, busy }) {
     <div className="desk-split">
       <LayerCard className="desk-panel">
         <div className="desk-line">
-          <h2>{ready ? "确认本次创建" : "创建邀请码"}</h2>
+          <h2>{meta.rehearsal ? "试填邀请码" : ready ? "确认本次创建" : "创建邀请码"}</h2>
           <Badge variant="secondary">仅本人可管理</Badge>
         </div>
         <div className="desk-fields">
@@ -101,7 +101,9 @@ function InvitationDraft({ meta, draft, submit, busy }) {
             </label>
           ))}
         </div>
-        {invalid ? (
+        {values.count === "" ? (
+          <p>先填要生成的数量。</p>
+        ) : invalid ? (
           <p role="alert">数量限 1 至 400，每码至少可用一次。请检查前缀格式。</p>
         ) : (
           <div className="desk-summary">
@@ -113,11 +115,17 @@ function InvitationDraft({ meta, draft, submit, busy }) {
           </div>
         )}
         <div className="desk-line">
-          <small>{ready ? "确认后立即创建，有效至 " + format(meta.expires) : "修改后请先核对参数"}</small>
+          <small>
+            {meta.rehearsal
+              ? "示例不能用于注册"
+              : ready
+                ? "确认后立即创建，有效至 " + format(meta.expires)
+                : "修改后请先核对参数"}
+          </small>
           <div className="desk-actions">
             {meta.status === "pending" && btn("取消", null, () => submit("cancel"), busy, "ghost")}
             {btn(
-              ready ? "确认创建" : "预览",
+              meta.rehearsal ? "看示例" : ready ? "确认创建" : "预览",
               ArrowRightIcon,
               () =>
                 ready
@@ -129,7 +137,29 @@ function InvitationDraft({ meta, draft, submit, busy }) {
           </div>
         </div>
       </LayerCard>
-      <History meta={meta} />
+      {meta.rehearsal ? (
+        <LayerCard className="desk-panel">
+          <h2>生成效果</h2>
+          {meta.status === "sample" ? (
+            <>
+              <p>
+                共 {draft.count} 个，每个可用 {draft.maxUses} 次。这里展示前 {Math.min(5, draft.count)} 个。
+              </p>
+              {Array.from({ length: Math.min(draft.count, 5) }, (_, i) => (
+                <p key={i}>
+                  <code>
+                    {draft.prefix}示例-{i + 1}
+                  </code>
+                </p>
+              ))}
+            </>
+          ) : (
+            <p>填写后点「看示例」，可以反复调整。</p>
+          )}
+        </LayerCard>
+      ) : (
+        <History meta={meta} />
+      )}
     </div>
   );
 }

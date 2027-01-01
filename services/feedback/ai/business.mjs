@@ -148,14 +148,44 @@ export async function issueConfirmed(db, c, actor, id, body) {
   if (!Array.isArray(result.codes) || result.codes.length !== body.count) throw Error("missing_receipt");
   return result.codes;
 }
+// A bare number elsewhere in a message may be a prefix, an expiry or a per-item limit.
+function hasQuantity(text, count) {
+  const digit = "零一二三四五六七八九";
+  const hundreds = Math.floor(count / 100),
+    tens = Math.floor(count / 10) % 10,
+    ones = count % 10;
+  const written =
+    (hundreds ? digit[hundreds] + "百" : "") +
+    (tens ? (tens === 1 && !hundreds ? "" : digit[tens]) + "十" : hundreds && ones ? "零" : "") +
+    (ones ? digit[ones] : "");
+  const source = text
+    .normalize("NFKC")
+    .replace(/@_user_\d+/g, "")
+    .replaceAll("两", "二")
+    .trim();
+  return Array.from(
+    source.matchAll(
+      /(?<![A-Za-z0-9零一二三四五六七八九十百])(\d+|[零一二三四五六七八九十百]+)\s*(?=个|枚|条|份|张|组|码|邀请码|codes?\b|$)/giu,
+    ),
+  ).some((m) => m[1] === String(count) || m[1] === written);
+}
 export function businessTools(register, z, c, inbox, scope, controls) {
   if (!c.businessFile || !c.access?.direct) return;
   const reply = (data) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
   const run = async (name, request) => {
     const events = scope(name);
     if (events.length !== 1) throw Error("single_delivery_required");
-    if (request.action === invite && controls && c.viewStore && !events[0].message.text.trim().startsWith("确认操作 "))
-      return reply(await controls(c, inbox, events[0], "invite", request.body));
+    if (
+      request.action === invite &&
+      controls &&
+      c.viewStore &&
+      !events[0].message.text.trim().startsWith("确认操作 ")
+    ) {
+      const message = events[0].message.text;
+      return reply(
+        await controls(c, inbox, events[0], "invite", hasQuantity(message, request.body.count) ? request.body : {}),
+      );
+    }
     const service = load(c.businessFile);
     const result = await execute(inbox.db, service, events[0], request);
     if (request.action !== invite || result.confirm) return reply(result);
@@ -166,18 +196,18 @@ export function businessTools(register, z, c, inbox, scope, controls) {
   if (controls && c.viewStore)
     register(
       "invitation_workspace",
-      "Open the private invitation manager to fill a new form. Return uiCards verbatim.",
-      {},
-      async () => {
+      "Use rehearsal for any demo or trial. Use manage only to open the real private manager. Return uiCards verbatim.",
+      { mode: z.enum(["rehearsal", "manage"]).default("rehearsal") },
+      async ({ mode }) => {
         const events = scope("invitation_workspace");
         if (events.length !== 1) throw Error("single_delivery_required");
-        return reply(await controls(c, inbox, events[0], "invite", {}));
+        return reply(await controls(c, inbox, events[0], "invite", mode === "manage" ? {} : { rehearsal: true }));
       },
       false,
     );
   register(
     "create_invitations",
-    "Only for the current sender's explicit invitation creation request. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
+    "Only for the current sender's explicit real invitation creation request with an exact count. Never invent a count. For a demo call invitation_workspace in rehearsal mode. Return every uiCards title and text unchanged as notices. If confirm is returned, show the exact preview and ask them to reply with confirm.",
     invitationFields(z),
     (body) => run("create_invitations", { action: invite, body }),
     false,

@@ -73,6 +73,21 @@ const confirmTimer =
 server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 server.listen(config.port, "127.0.0.1", () => console.log(JSON.stringify({ status: "ai_ingress_started" })));
+let working = false;
+const orders = config.development?.repository ? await import("./work-orders.mjs") : null;
+const jobTimer = orders
+  ? setInterval(async () => {
+      if (working) return;
+      working = true;
+      try {
+        await orders.advance(config);
+      } catch {
+        console.error("work_queue_unavailable");
+      } finally {
+        working = false;
+      }
+    }, 30000)
+  : undefined;
 let busy = false;
 const timer = setInterval(async () => {
   if (busy) return;
@@ -94,11 +109,12 @@ const timer = setInterval(async () => {
 }, 220);
 async function stop() {
   clearInterval(timer);
+  clearInterval(jobTimer);
   clearInterval(confirmTimer);
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await control?.drain();
-  while (busy || confirmBusy) await new Promise((resolve) => setTimeout(resolve, 50));
+  while (busy || confirmBusy || working) await new Promise((resolve) => setTimeout(resolve, 50));
   inbox.close();
   release();
   process.exit(0);

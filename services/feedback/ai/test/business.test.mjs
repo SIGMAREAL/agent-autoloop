@@ -111,3 +111,23 @@ test("invitation counts and limits must be confirmed and fit the notice budget",
   await assert.rejects(execute(db, service, request, { ...payload, body: { count: 401 } }, send), /batch_limit/);
   assert.equal(invitationViews(Array.from({ length: 400 }, (_, i) => ({ code: String(i), maxUses: 1 }))).length, 10);
 });
+test("a quantity must come from the request, including Chinese numerals, never from a prefix or usage cap", async () => {
+  const { businessTools } = await import("../business.mjs");
+  const { z } = await import("zod");
+  async function send(text, count) {
+    const tools = {};
+    businessTools(
+      (k, d, s, f) => (tools[k] = f),
+      z,
+      { businessFile: "unused", access: { direct: true }, viewStore: "unused" },
+      {},
+      () => [{ ...event, message: { text } }],
+      async (c, inbox, event, kind, args) => args,
+    );
+    return JSON.parse((await tools.create_invitations({ count })).content[0].text);
+  }
+  assert.equal((await send("生成两个邀请码，每个最多使用三次", 2)).count, 2);
+  assert.equal((await send("生成二十三个", 23)).count, 23);
+  assert.equal((await send("帮我创建2个邀请码", 2)).count, 2);
+  assert.equal((await send("前缀 A2，每个用 2 次", 2)).count, undefined);
+});

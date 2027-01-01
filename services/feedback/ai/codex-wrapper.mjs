@@ -21,7 +21,16 @@ if (args[0] === "exec") {
   // Auth remains in the user's own Codex home; unrelated configuration/tools are not loaded.
   const drafting = Boolean(config.bugGovernance?.confirmation);
   const canLabel = config.operationsDetailChatId && config.operationsStats?.localSchoolLabels;
+  const workspace =
+    config.library && config.access && config.viewStore
+      ? [
+          "compose_answer",
+          ...(config.access.direct ? ["reply_settings"] : []),
+          ...(config.library.groups.length ? ["find_evidence", "read_table", "maintain_table"] : []),
+        ]
+      : [];
   const options = {
+    ...Object.fromEntries(workspace.map((k) => ["mcp_servers.feedback.tools." + k + ".approval_mode", "approve"])),
     model: config.model,
     ...(config.modelCatalog ? { model_catalog_json: config.modelCatalog } : {}),
     model_reasoning_effort: config.effort,
@@ -54,7 +63,8 @@ if (args[0] === "exec") {
       "find_issues",
       "read_issue",
       ...(config.prRepositoriesFile ? ["list_pull_requests"] : []),
-      ...(canLabel ? ["bind_invitation_labels"] : []),
+      ...workspace,
+      ...(canLabel && !config.operationsStats.labelTable ? ["bind_invitation_labels"] : []),
       ...(config.operationsStats ? ["get_operations_stats"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
       ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),

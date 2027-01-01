@@ -166,3 +166,14 @@ test("the Feishu card explains who entered the code when, without treating a gue
   assert.match(rendered, /1 次是访客用码/);
   assert.doesNotMatch(rendered, /去重注册|授权回调|合并后的账号/);
 });
+test("a statistics projection rejects swapped, fictitious or malformed keys before merging rows", async () => {
+  const { labelBinding } = await import("../school-labels.mjs");
+  const table = { name: "test", chat: "a", columns: ["编号", "渠道"] };
+  const binding = labelBinding({ labelTable: table }, async () => ({ complete: true, rows: [{ code: "CODE1111" }] }));
+  const text = "绑定一下 CODE1111 甲大学，CODE2222 乙大学";
+  const check = (values) => binding.validate({ rows: [{ values, quote: text }] }, { message: { text } });
+  await check(["CODE1111", "甲大学"]);
+  await assert.rejects(check(["CODE1111", "乙大学"]), /school_pair/);
+  await assert.rejects(check(["中文", "乙大学"]), /invalid_school/);
+  await assert.rejects(check(["CODE2222", "乙大学"]), /invitation_not_found/);
+});

@@ -26,6 +26,8 @@ const names = {
   pulls: "PR 查询",
   pages: "数据页面",
   labels: "邀请码标签",
+  knowledge: "群资料查询",
+  maintain: "群资料维护",
   invite: "私聊创建邀请码",
   bugs: "故障反馈",
 };

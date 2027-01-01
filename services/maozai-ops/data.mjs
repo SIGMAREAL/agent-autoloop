@@ -7,6 +7,7 @@ import { queryProductionData } from "../feedback/ai/production-data.mjs";
 import { channelCode, channelName, local, queryOperationsStats, systemVersion } from "../feedback/ai/new-user-drag.mjs";
 import { invitationQuery } from "../feedback/ai/invitation-stats.mjs";
 import { activityMetrics, invitationMetrics, viewInput, onboardingView, origin } from "../feedback/ai/view-link.mjs";
+import { projection } from "../feedback/ai/workspace.mjs";
 import { schoolLabels } from "../feedback/ai/school-labels.mjs";
 
 const dragFields = ["newUsers", "withDrag", "withoutDrag"];
@@ -253,7 +254,7 @@ export async function liveData(ai, plan, signal) {
     const db = new DatabaseSync(join(ai.stateDir, "feedback.sqlite"), { readOnly: true });
     let labels;
     try {
-      labels = schoolLabels(db, cfg.invitationLabels);
+      labels = cfg.labelTable ? projection(ai, cfg.labelTable) : schoolLabels(db, cfg.invitationLabels);
     } finally {
       db.close();
     }

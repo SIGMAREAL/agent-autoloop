@@ -37,6 +37,8 @@ export function requestScope(c, inbox, context, name, args) {
   const ids = events.map((e) => JSON.parse(e.detail).deliveryId);
   if (args.deliveryId && !ids.includes(args.deliveryId)) throw Error("wrong_request");
   const actions = [tools[name]];
+  if (name === "get_operations_stats" && args.invitationCodes && c.operationsStats?.labelTable)
+    actions.push("knowledge", "history");
   if (name === "bind_invitation_labels") actions.push("detail", "statistics");
   if (
     name === "get_operations_stats" &&
