@@ -1,5 +1,6 @@
 const viewId = /^[a-f0-9]{64}$/;
 export function route(path) {
+  if (path === "/components") return { kind: "components" };
   const [, prefix, id, ...extra] = path.split("/");
   if (!path.startsWith("/") || !id || extra.length) return null;
   if (prefix === "v" && viewId.test(id)) return { kind: "view", id };

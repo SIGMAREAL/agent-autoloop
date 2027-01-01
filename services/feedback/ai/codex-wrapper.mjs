@@ -23,6 +23,7 @@ if (args[0] === "exec") {
   const workspace =
     config.library && config.access && config.viewStore
       ? [
+          "show_component_library",
           "compose_answer",
           ...(config.access.direct ? ["reply_settings"] : []),
           ...(config.library.groups.length ? ["find_evidence", "read_table", "maintain_table"] : []),

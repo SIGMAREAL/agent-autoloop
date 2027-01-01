@@ -40,6 +40,8 @@ export function resolveDocument({ surface, title }) {
             label: value(props.label),
             options: props.options?.map((o) => ({ value: o.value, label: value(o.label) })),
           };
+        case "Steps":
+        case "DataTable":
         case "MetricStrip":
         case "Trend":
         case "Funnel":

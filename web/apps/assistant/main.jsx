@@ -9,6 +9,11 @@ async function render(root) {
     return share(root);
   }
   installDesign("operations");
+  if (page.kind === "components") {
+    document.title = "组件库 · 猫在助手";
+    const { library } = await import("@maozai/templates/components");
+    return library();
+  }
   const { View } = await import("./view.jsx");
   const request = viewClient(page);
   const launch = /^#open=([a-f0-9]{64})$/.exec(location.hash)?.[1];

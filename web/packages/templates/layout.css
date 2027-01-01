@@ -85,7 +85,7 @@ footer {
 }
 .metricset {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
 }
 .metriccell {
   position: relative;
@@ -184,9 +184,6 @@ footer {
 .sheethead {
   padding: 16px 20px;
 }
-.scroll {
-  overflow-x: auto;
-}
 .search {
   position: relative;
 }
@@ -204,9 +201,6 @@ footer {
   width: 181px;
 }
 .sheet table {
-  min-width: 700px;
-  width: 100%;
-  white-space: nowrap;
   font-size: 14px;
 }
 .sheet th,
@@ -236,7 +230,6 @@ footer {
   height: 47px;
 }
 .sheet tr[data-group] td:last-child {
-  width: 42px;
   padding-left: 5px;
 }
 .sheet tr[data-group] {
@@ -253,6 +246,10 @@ footer {
   width: 26%;
 }
 .sheet .namebtn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   font-weight: 500;
   height: auto;
   min-height: 24px;
@@ -278,7 +275,7 @@ footer {
   width: clamp(70px, 10vw, 148px);
   gap: 0;
 }
-.measure [role="meter"] > div:first-child,
+:is(.measure, .doc-series) [role="meter"] > div:first-child,
 .visuallyHidden {
   position: absolute;
   clip-path: inset(50%);
@@ -522,7 +519,6 @@ footer {
     max-width: 100%;
   }
   .sheet table {
-    min-width: 562px;
     font-size: 13px;
   }
   .sheet td,
@@ -638,18 +634,13 @@ footer {
     height: 34px;
     padding: 0 2px;
   }
-  .sheet tr[data-group] td:nth-child(2) {
-    width: 20%;
-  }
+
   .sheet th:not(:first-child) button {
     margin-inline: 0;
     padding-inline: 0;
   }
   .sheet th.em button {
     margin-right: 0;
-  }
-  .sheet tr[data-group] td:first-child {
-    width: 134px;
   }
 }
 
@@ -816,18 +807,6 @@ footer {
   flex-wrap: wrap;
 }
 .doc-row .doc-stack,
-.doc-count {
-  min-width: 120px;
-  flex: 1;
-  gap: 3px;
-  background: var(--color-kumo-canvas);
-  padding: 12px;
-  border-radius: 10px;
-}
-.doc-count b {
-  display: block;
-  font-size: 20px;
-}
 .doc-body .soft,
 .doc-footer {
   font-size: 13px;
@@ -847,12 +826,6 @@ footer {
 .doc-body [role="alert"] {
   color: var(--ui-error);
   margin-top: 12px;
-}
-.doc-body .scroll {
-  overflow: auto;
-}
-.doc-body table {
-  white-space: nowrap;
 }
 
 .doc-body section .doc-stack {
@@ -932,8 +905,7 @@ footer {
 }
 .desk-panel,
 .desk-confirm,
-.desk-table,
-.desk-metrics > div {
+.desk-table {
   background: var(--sheet);
   border: 1px solid var(--edge);
   border-radius: 14px;
@@ -1059,31 +1031,15 @@ footer {
 .desk-confirm h2 {
   margin-top: 8px;
 }
-.desk-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin-top: 22px;
-}
-.desk-metrics > div {
-  padding: 16px 20px;
-  color: var(--sub);
-}
-.desk-metrics b {
-  font-size: 26px;
-  font-weight: 600;
-  color: var(--ink);
-}
 .desk-table {
   margin: 18px 0 12px;
   overflow: hidden;
 }
+.desk > .metricset {
+  margin-top: 14px;
+}
 .desk-table .desk-line {
   padding: 16px;
-}
-.desk-table table {
-  width: 100%;
-  white-space: nowrap;
 }
 .desk-table code {
   font-size: 14px;
@@ -1122,14 +1078,14 @@ footer {
   border-radius: 10px;
   padding: 12px 20px;
 }
-:is(.desk, .doc-series) .usage {
+.desk .usage {
   height: 5px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--edge);
   margin-top: 12px;
 }
-:is(.desk, .doc-series) .usage div {
+.desk .usage div {
   background: var(--brand);
   height: 100%;
 }
@@ -1156,12 +1112,6 @@ footer {
   .desk-tabs {
     gap: 11px;
     font-size: 13px;
-  }
-  .desk-metrics {
-    grid-template-columns: 1fr 1fr;
-  }
-  .desk-metrics > div {
-    padding: 12px 16px;
   }
   .desk-actions {
     gap: 6px;
@@ -1193,10 +1143,8 @@ footer {
   margin: 12px 0;
   font-variant-numeric: tabular-nums;
 }
-.doc-series .usage {
-  margin: 0;
-}
 
+.grid-frame,
 .adaptive {
   container-type: inline-size;
   min-width: 0;
@@ -1250,9 +1198,6 @@ footer {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.doc-series .usage[data-funnel] div {
-  margin-inline: auto;
-}
 @container (max-width:480px) {
   .adaptive-grid:not([data-dense]) {
     --row-layout: grid;
@@ -1260,6 +1205,17 @@ footer {
     --field-layout: flex;
     --caption-display: block;
     --card-border: 1px solid var(--edge);
+  }
+  .adaptive-grid[data-sortable] :is(th, td):last-child,
+  .adaptive-grid[data-sortable] .measure [role="meter"] {
+    display: none;
+  }
+  .adaptive-grid[data-sortable] th button {
+    height: auto;
+    white-space: normal;
+    line-height: 1.4;
+    max-width: 100%;
+    text-align: right;
   }
   .adaptive-grid[data-dense] :is(th, td) {
     font-size: 13px;
@@ -1270,12 +1226,14 @@ footer {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }
-.adaptive-grid[data-wide] {
-  --row-layout: grid;
-  --head-display: none;
-  --field-layout: flex;
-  --caption-display: block;
-  --card-border: 1px solid var(--edge);
+@container (max-width:760px) {
+  .adaptive-grid[data-wide] {
+    --row-layout: grid;
+    --head-display: none;
+    --field-layout: flex;
+    --caption-display: block;
+    --card-border: 1px solid var(--edge);
+  }
 }
 .adaptive-grid thead {
   display: var(--head-display, table-header-group);
@@ -1302,12 +1260,6 @@ footer {
   flex-shrink: 0;
   max-width: 48%;
 }
-.doc-trend {
-  display: block;
-  width: 100%;
-  color: var(--ui-info);
-  margin: 15px 0;
-}
 
 .dot-code {
   padding: 16px 0;
@@ -1332,4 +1284,311 @@ footer {
 }
 .pair-help p {
   margin-top: 10px;
+}
+/* Shared grids and measures */
+.ui-grid {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.ui-grid th {
+  color: var(--sub);
+  font-size: 13px;
+  background: var(--color-kumo-canvas);
+  font-weight: 550;
+}
+.ui-grid tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--brand) 4%, var(--sheet));
+}
+.metriccell {
+  min-width: 0;
+}
+.metriclabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.metriclabel:before {
+  content: "";
+  background: var(--accent);
+  width: 7px;
+  height: 7px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.metriccell:not(button) {
+  border-bottom: 0;
+}
+.metriccell:not(button) .metricrow b {
+  font-size: clamp(18px, 3vw, 30px);
+  overflow-wrap: anywhere;
+}
+.metriccell:not(button) .metricrow {
+  line-height: 1.35;
+}
+:is(.desk, .doc-body) .metricset {
+  background: var(--sheet);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  margin: 0 0 20px;
+}
+.doc-body > .metricset + .doc-stack > .doc-text:last-child:not(:first-child):not(:has(.adaptive)) {
+  font-size: 13px;
+  color: var(--sub);
+}
+.doc-series [role="meter"] {
+  min-width: 0;
+  gap: 0;
+}
+.doc-series:has(small) {
+  grid-template-columns: minmax(5em, 25%) 1fr auto 3.7em;
+}
+.doc-series small {
+  text-align: right;
+  color: var(--sub);
+  font-size: 13px;
+}
+.doc-series b {
+  white-space: nowrap;
+}
+.ui-compare h2,
+.show-report h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ui-steps {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+  display: flex;
+  align-items: center;
+  color: var(--sub);
+  gap: 8px;
+}
+.ui-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.ui-steps li:not(:first-child) {
+  flex: 1;
+}
+.ui-steps li:not(:first-child):before {
+  content: "";
+  height: 1px;
+  background: var(--edge);
+  flex: 1;
+}
+.ui-steps li span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-kumo-canvas);
+}
+.ui-steps [data-mark="✓"] span {
+  background: var(--text-color-kumo-success);
+  color: var(--sheet);
+}
+.ui-steps [data-mark="×"] span {
+  color: var(--text-color-kumo-danger);
+}
+.ui-steps [data-mark="●"] span {
+  color: var(--brand);
+}
+.showcase {
+  max-width: 1000px;
+  padding: 36px 0 70px;
+}
+.showcase > header {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  color: var(--sub);
+  margin-bottom: 22px;
+}
+.showcase h1 {
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+.showcase > nav {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 15px;
+}
+.showcase > nav button {
+  height: 36px;
+  gap: 7px;
+  padding: 0 16px;
+}
+.show-parts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--sub);
+  gap: 12px;
+  font-size: 13px;
+  margin: 19px 0 15px;
+}
+.show-parts strong {
+  font-weight: 600;
+  color: var(--ink);
+  padding-right: 12px;
+  border-right: 1px solid var(--edge);
+}
+.show-report {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.show-report > [data-kind] {
+  min-width: 0;
+  overflow: hidden;
+}
+.show-report :is([data-kind="MetricStrip"], [data-kind="DataTable"]) {
+  grid-column: 1/-1;
+}
+.show-report [data-kind="MetricStrip"] .metriccell {
+  padding: 18px 24px;
+}
+.show-report [data-kind="Trend"] details {
+  padding: 0 20px 12px;
+  font-size: 13px;
+}
+.show-report summary {
+  color: var(--brand);
+  cursor: pointer;
+}
+.show-media,
+.show-report :is([data-kind="DataTable"], [data-kind="Funnel"]) {
+  padding: 20px;
+}
+.show-report .doc-series {
+  margin-top: 32px;
+}
+.show-report [data-kind="DataTable"] h2 {
+  margin: 0 0 14px;
+}
+.showcase .doc-body {
+  margin: 0;
+}
+@media (max-width: 860px) {
+  .show-report {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .show-report .doc-series {
+    margin-top: 20px;
+  }
+}
+@media (max-width: 640px) {
+  .showcase {
+    width: calc(100% - 28px);
+    padding-top: 18px;
+  }
+  .showcase > header {
+    margin-bottom: 14px;
+    font-size: 13px;
+  }
+  .showcase h1 {
+    font-size: 23px;
+  }
+  .showcase > nav {
+    justify-content: space-between;
+    gap: 2px;
+    padding-bottom: 12px;
+  }
+  .showcase > nav button {
+    padding: 0 6px;
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
+  }
+  .showcase > nav svg {
+    display: none;
+  }
+  .show-parts {
+    gap: 8px;
+    font-size: 12px;
+    margin: 12px 0;
+  }
+  .show-parts strong {
+    padding-right: 7px;
+  }
+  .show-report {
+    gap: 12px;
+  }
+  .show-report :is([data-kind="DataTable"], [data-kind="Funnel"]),
+  .show-media {
+    padding: 14px;
+  }
+  .metricset[data-count="3"] .spark {
+    display: none;
+  }
+  .metricset[data-count="3"] .metriccell {
+    padding-inline: 9px;
+  }
+
+  .metricset[data-count="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .metricset[data-count="3"] .metriccell:nth-child(2) {
+    border-right: 1px solid var(--edge);
+  }
+  .show-report [data-kind="MetricStrip"] .metriccell,
+  .metriccell:not(button) {
+    padding: 13px 8px;
+  }
+  .metriccell:not(button) .metriclabel {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .metriccell:not(button) .metricrow b {
+    font-size: 22px;
+  }
+  .metriccell:not(button) .unit {
+    margin-left: 3px;
+  }
+  .ui-steps,
+  .ui-steps li {
+    gap: 3px;
+    font-size: 12px;
+  }
+  .doc-series {
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+
+.sheet .measure [role="meter"] {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.desk-table .adaptive-grid tr > :last-child {
+  width: 100px;
+}
+@container (max-width:480px) {
+  .adaptive-grid:not([data-dense]) tbody td {
+    width: 100%;
+    text-align: right;
+    height: auto;
+    position: static;
+  }
+  .adaptive-grid:not([data-dense]) tbody tr {
+    margin: 8px;
+  }
+  .adaptive-grid:not([data-dense]) table {
+    display: block;
+  }
+  .adaptive-grid:not([data-dense]) tbody {
+    display: block;
+  }
 }

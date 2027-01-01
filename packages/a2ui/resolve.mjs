@@ -1,6 +1,6 @@
 import { Catalog, DynamicValueSchema } from "@a2ui/web_core/v1_0";
 import { z } from "zod";
-import { templateFor, cardModules, cardCatalogId, moduleDefinitions } from "./design.mjs";
+import { componentLibraryUrl, templateFor, cardModules, cardCatalogId, moduleDefinitions } from "./design.mjs";
 import { MessageProcessor, NodeResolver, getValue, ResolvedBinding } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
 const extended = new Catalog(
@@ -10,7 +10,9 @@ const extended = new Catalog(
   [...basicCatalog.functions.values()],
 );
 const supported = new Set(["Column", "Row", "Text", "Divider", "Button", "Image", "Modal"]);
+
 export function navigation(url) {
+  if (url === componentLibraryUrl) return url;
   if (typeof url === "string" && /^https:\/\/maozai-ops\.zhuyuxiang2xpi\.workers\.dev\/v\/[a-f0-9]{64}$/.test(url))
     return url;
   if (

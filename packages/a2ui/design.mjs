@@ -38,13 +38,48 @@ export const cardModules = {
 export const cardCatalogId = "https://maozai-ops.zhuyuxiang2xpi.workers.dev/catalog/cards/v1";
 export const moduleDefinitions = (names, z, DynamicValueSchema) =>
   names.map((name) => ({ name, schema: z.object({ payload: DynamicValueSchema }).strict() }));
-const templates = [
-  { name: "Message", ids: ["reply"] },
-  { name: "Entity", ids: ["github", "pr_list"] },
-  { name: "Report", ids: ["operations"], modules: [...Object.keys(reportSections), "Journey"] },
-  { name: "Resource", ids: ["assets", "sheet"], modules: ["Library"] },
+export const componentLibraryUrl = "https://maozai-ops.zhuyuxiang2xpi.workers.dev/components";
+export const components = {
+  Metric: "关键指标",
+  Table: "数据表格",
+  Chart: "趋势图",
+  Funnel: "转化漏斗",
+  Entity: "对象信息",
+  Gallery: "素材画廊",
+  Timeline: "处理进度",
+  Form: "交互表单",
+  Text: "富文本",
+};
+export function timeline(stage) {
+  const labels = {
+    queued: ["已接收", "处理中", "完成"],
+    working: ["已接收", "处理中", "完成"],
+    done: ["已接收", "已处理", "完成"],
+    stopped: ["已接收", "已停止"],
+  };
+  if (!Object.hasOwn(labels, stage)) throw Error("invalid_stage");
+  const progress = { queued: 0, working: 1, done: 3, stopped: 1 }[stage];
+  return labels[stage].map((label, i) => ({
+    label,
+    mark: i < progress ? "✓" : i > progress ? "○" : stage === "stopped" ? "×" : "●",
+    line: i === 0 ? "" : i <= Math.max(1, progress) ? "━━" : "──",
+  }));
+}
+export const templates = [
+  { name: "Message", label: "消息", preview: ["Timeline", "Text"], ids: ["reply"] },
+  { name: "Entity", label: "实体", preview: ["Entity", "Text"], ids: ["github", "pr_list"] },
+  {
+    name: "Report",
+    label: "报表",
+    preview: ["Metric", "Table", "Chart", "Funnel"],
+    ids: ["operations"],
+    modules: [...Object.keys(reportSections), "Journey"],
+  },
+  { name: "Resource", label: "资源", preview: ["Gallery"], ids: ["assets", "sheet"], modules: ["Library"] },
   {
     name: "Form",
+    label: "表单",
+    preview: ["Form"],
     ids: ["feedback", "controls"],
     modules: ["InvitationDraft", "InvitationBatch", "AccessMatrix", "ChangePreview", "Notice"],
   },

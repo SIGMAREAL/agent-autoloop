@@ -8,29 +8,19 @@ import { Header, Share } from "@maozai/ui";
 import { templateFor } from "@maozai/a2ui";
 import { RichText } from "./messages/rich-text.jsx";
 import { ArticleIcon, GitBranchIcon, ClipboardTextIcon, ChartBarIcon, ArrowUpRightIcon } from "@phosphor-icons/react";
-function TrendLine({ points }) {
-  const values = points.map((p) => p.value),
-    lo = Math.min(...values),
-    span = Math.max(...values) - lo;
-  const coords = values.map((v, i) => [10 + (i * 580) / (values.length - 1), span ? 94 - (84 * (v - lo)) / span : 52]);
-  return (
-    <svg viewBox="0 0 600 104" className="doc-trend" aria-hidden="true">
-      <polyline fill="none" stroke="currentColor" strokeWidth="3" points={coords.join(" ")} />
-      {coords.map(([x, y], i) => (
-        <circle key={i} fill="currentColor" cx={x} cy={y} r="4" />
-      ))}
-    </svg>
-  );
-}
+import { Entity, VisualBlock } from "./components/blocks.jsx";
+import { reportSummary } from "./components/summary.mjs";
+import { MetricStrip } from "./components/metric.jsx";
 const families = {
   Message: ["助手回答", ArticleIcon],
   Entity: ["开发动态", GitBranchIcon],
   Report: ["数据摘要", ChartBarIcon],
   Form: ["反馈确认", ClipboardTextIcon],
 };
-export function Document({ screen, theme, logout, busy, submit, authorizeExport }) {
+export function Document({ embedded, screen, theme, logout, busy, submit, authorizeExport }) {
   const { blocks, title, surface, canAnswer } = screen;
   const type = templateFor(surface.createSurface.surfaceId).name;
+  const summary = type === "Report" && reportSummary(blocks);
   const [label, Icon] = families[type];
   const [answers, set] = useState({}),
     [error, fail] = useState("");
@@ -63,6 +53,8 @@ export function Document({ screen, theme, logout, busy, submit, authorizeExport 
     switch (type) {
       case "Column":
       case "Row":
+        if (type === "Row" && children.some((c) => c.type === "Image"))
+          return <Entity key={id}>{children.map(draw)}</Entity>;
         return (
           <div key={id} className={type === "Column" ? "doc-stack" : "doc-row"}>
             {children.map(draw)}
@@ -136,46 +128,18 @@ export function Document({ screen, theme, logout, busy, submit, authorizeExport 
             />
           </label>
         );
-      case "MetricStrip":
+      default:
         return (
-          <div className="doc-row" key={id}>
-            {n.data.items.map((m) => (
-              <div className="doc-count" key={m.label}>
-                {m.label}
-                <b>
-                  {m.value} {m.unit}
-                </b>
-              </div>
-            ))}
-          </div>
-        );
-      case "Funnel":
-      case "Ranking":
-      case "Trend":
-        return (
-          <div key={id}>
-            <strong>{n.data.label}</strong>
-            {n.type === "Trend" && n.data.values.length > 1 && <TrendLine points={n.data.values} />}
-            {n.data.values.map(({ label, value }, i) => (
-              <div key={i} className="doc-series">
-                <span>{label}</span>
-                <div className="usage" data-funnel={n.type === "Funnel" || undefined}>
-                  <div
-                    style={{
-                      width:
-                        (Math.abs(value) * 100) / Math.max(1, ...n.data.values.map((row) => Math.abs(row.value))) + "%",
-                    }}
-                  />
-                </div>
-                <b>
-                  {value.toLocaleString()} {n.data.values[i].unit}
-                </b>
-              </div>
-            ))}
-          </div>
+          <VisualBlock
+            key={id}
+            node={n}
+            dark={theme.dark}
+            authorizeExport={screen.live ? authorizeExport : undefined}
+          />
         );
     }
   }
+  if (embedded) return <LayerCard className="doc-body">{draw(blocks)}</LayerCard>;
   return (
     <>
       <Header name="助手" theme={theme} logout={logout} actions={<Share />} />
@@ -197,6 +161,7 @@ export function Document({ screen, theme, logout, busy, submit, authorizeExport 
         </div>
         <h1>{title}</h1>
         <LayerCard className="doc-body">
+          {summary && <MetricStrip items={summary} dark={theme.dark} />}
           {draw(blocks)}
           {screen.order && (
             <>

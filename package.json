@@ -31,7 +31,7 @@
     "web:install": "npm --prefix web ci",
     "web:build": "npm --prefix web run build",
     "web:test": "npm --prefix web test",
-    "lint": "node scripts/lint-services.ts && node scripts/lint-access.mjs"
+    "lint": "node scripts/lint-services.ts && node scripts/lint-access.mjs && node scripts/lint-components.mjs"
   },
   "devDependencies": {
     "@babel/parser": "7.28.5",

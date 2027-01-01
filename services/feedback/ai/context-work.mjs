@@ -1,3 +1,4 @@
+import { componentLibraryUrl, templates, components } from "../../../packages/a2ui/design.mjs";
 import { createInterface } from "node:readline";
 import { labelBinding } from "./school-labels.mjs";
 import { roles } from "../../../platforms/core/rbac.mjs";
@@ -92,6 +93,29 @@ export function workspaceTools(register, c, api, remoteCache) {
     if (events.length !== 1) throw Error("single_delivery_required");
     return events[0];
   };
+  register(
+    "show_component_library",
+    "When asked to view the assistant UI components, templates or examples, send the component library. Return its uiCards unchanged or the exact URL in text.",
+    {},
+    (_args, _, events) => {
+      single(events);
+      return answer(
+        notice(
+          c,
+          "猫在助手 · 组件库",
+          "预览 " +
+            templates.length +
+            " 套模板和 " +
+            Object.keys(components).length +
+            " 个组件，可以切换图表、筛选表格和试填表单。",
+          componentLibraryUrl,
+          "打开组件库",
+        ),
+      );
+    },
+    true,
+    false,
+  );
   register(
     "compose_answer",
     (remoteCache

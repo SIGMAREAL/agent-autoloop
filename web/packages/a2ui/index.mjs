@@ -1,7 +1,20 @@
+export { githubView } from "../../../packages/a2ui/github-view.mjs";
 export { mediaType, durationLabel } from "../../../packages/a2ui/media-types.mjs";
 import * as core from "@a2ui/web_core/v1_0";
 import { z } from "zod";
-export { templateFor, metrics, unit, reportSections, pageSurface } from "../../../packages/a2ui/design.mjs";
+export {
+  components,
+  templates,
+  timeline,
+  cardLayout,
+  compose,
+  messageView,
+  templateFor,
+  metrics,
+  unit,
+  reportSections,
+  pageSurface,
+} from "../../../packages/a2ui/design.mjs";
 export { planTable, compactTable, splitText } from "../../../packages/a2ui/tables.mjs";
 import { gap, moduleDefinitions, templateFor, tones, catalogId } from "../../../packages/a2ui/design.mjs";
 

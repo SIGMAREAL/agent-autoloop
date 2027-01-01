@@ -1,12 +1,13 @@
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import { Journey } from "./journey.jsx";
 import { Header, Share } from "@maozai/ui";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Table } from "@cloudflare/kumo/components/table";
+import { DataGrid } from "../components/table.jsx";
+import { MetricStrip, liveMetrics } from "../components/metric.jsx";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Chart } from "@cloudflare/kumo/components/chart";
+
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Switch } from "@cloudflare/kumo/components/switch";
@@ -19,7 +20,6 @@ import {
   GraduationCapIcon,
   UsersIcon,
   DownloadSimpleIcon,
-  ChartBarIcon,
   ChartLineIcon,
   CodeIcon,
   XIcon,
@@ -41,12 +41,7 @@ import {
   ArrowCounterClockwiseIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
-import * as echarts from "echarts/core";
-import { LineChart, BarChart } from "echarts/charts";
-import { GridComponent, TooltipComponent } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
-echarts.use([GridComponent, TooltipComponent, LineChart, BarChart, CanvasRenderer]);
-
+import Series from "../components/chart.jsx";
 import { reportSections as modules, metrics, unit } from "@maozai/a2ui";
 export const labels = { school: "学校", day: "日期", system: "系统版本", channel: "下载渠道" };
 const channels = labels;
@@ -65,164 +60,6 @@ const tabs = choices.map((label, i) => {
     ),
   };
 });
-const chartTabs = [
-  {
-    value: "line",
-    label: (
-      <span className="flexor" aria-label="折线图" title="折线图">
-        <ChartLineIcon size={17} />
-      </span>
-    ),
-  },
-  {
-    value: "bar",
-    label: (
-      <span className="flexor" aria-label="柱状图" title="柱状图">
-        <ChartBarIcon size={17} />
-      </span>
-    ),
-  },
-];
-function chartColor(index, dark) {
-  return (dark ? ["#72acf9", "#49cfb3", "#bd9afe", "#edab70"] : ["#2665e6", "#0b9885", "#8057df", "#dd811f"])[index];
-}
-function Spark({ values, color }) {
-  const w = 86,
-    h = 30,
-    base = Math.max(1, ...values),
-    pts = values.map((y, i) => [1 + (84 * i) / Math.max(1, values.length - 1), h - 3 - ((h - 6) * y) / base]);
-  const id = React.useId().replace(/:/g, "");
-  if (values.length < 2 || values.length > 60) return null;
-  return (
-    <svg className="spark" viewBox="0 0 86 34" aria-hidden="true">
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity=".2" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={"1,34 " + pts.join(" ") + " 85,34"} fill={"url(#" + id + ")"} />
-      <polyline
-        fill="none"
-        stroke={color}
-        strokeWidth="1.55"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        points={pts.join(" ")}
-      />
-    </svg>
-  );
-}
-function Strip({ m, change, dark }) {
-  return (
-    <div className="metricset">
-      {m.fields.map((k, i) => (
-        <Button
-          key={k}
-          variant="ghost"
-          data-metric={k}
-          aria-pressed={k === m.metric}
-          onClick={() => change({ metric: k })}
-          className="metriccell"
-        >
-          <span className="metricbox">
-            <span className="metriclabel">{metrics[k]}</span>
-            <span className="metricrow">
-              <span>
-                <b>{m.totals[k]}</b>
-                <span className="unit">{unit(k)}</span>
-              </span>
-              <Spark values={m.series[k]} color={chartColor(i, dark)} />
-            </span>
-          </span>
-        </Button>
-      ))}
-    </div>
-  );
-}
-function Series({ trend, mode, setMode, dark, color }) {
-  const opts = useMemo(() => {
-    const xs = trend.chart.map((x) => x.date.slice(5).replace("-", "/")),
-      ys = trend.chart.map((x) => x.total),
-      bar = mode === "bar" || xs.length === 1;
-    const text = dark ? "#acb4c0" : "#667182",
-      line = dark ? "#30343c" : "#e7eaf0";
-    return {
-      animation: false,
-      backgroundColor: "transparent",
-      color: [color],
-      grid: { left: 32, right: 22, top: 13, bottom: 26 },
-      tooltip: {
-        trigger: "axis",
-        renderMode: "richText",
-        confine: true,
-        valueFormatter: (v) => v + " " + unit(trend.metric),
-        axisPointer: { type: bar ? "shadow" : "line", lineStyle: { color } },
-      },
-      xAxis: {
-        type: "category",
-        boundaryGap: bar,
-        axisLine: { show: false },
-        axisTick: { show: false },
-        data: xs,
-        axisLabel: { margin: 12, color: text, hideOverlap: true, fontSize: 11 },
-      },
-      yAxis: {
-        type: "value",
-        minInterval: 1,
-        min: 0,
-        max: Math.max(...ys, 0) === 0 ? 1 : undefined,
-        splitNumber: 4,
-        axisLabel: { margin: 12, fontSize: 11, color: text },
-        splitLine: { lineStyle: { type: "dashed", color: line } },
-      },
-      series: [
-        {
-          name: metrics[trend.metric],
-          data: ys,
-          type: bar ? "bar" : "line",
-          barMaxWidth: 38,
-          itemStyle: { color, borderRadius: bar ? [4, 4, 0, 0] : 0 },
-          lineStyle: { width: 2.25, color },
-          smooth: 0.16,
-          smoothMonotone: "x",
-          showSymbol: xs.length <= 31,
-          symbol: "emptyCircle",
-          symbolSize: 5.5,
-          areaStyle: bar
-            ? undefined
-            : {
-                opacity: 1,
-                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                  { offset: 0, color: color + "33" },
-                  { offset: 1, color: color + "02" },
-                ]),
-              },
-        },
-      ],
-    };
-  }, [trend, mode, dark, color]);
-  return (
-    <div className="series">
-      <div className="spread chartTitle">
-        <h2>
-          每日{metrics[trend.metric]}
-          <span className="smallunit">（{unit(trend.metric)}）</span>
-        </h2>
-        {trend.chart.length > 1 && (
-          <Tabs size="sm" tabs={chartTabs} aria-label="图表样式" value={mode} onValueChange={setMode} />
-        )}
-      </div>
-      <Chart
-        echarts={echarts}
-        options={opts}
-        optionUpdateBehavior={{ notMerge: true }}
-        isDarkMode={dark}
-        height={205}
-      />
-    </div>
-  );
-}
 function Ranking({ data, drill, change, groups }) {
   const { ranking, fields, group, metric } = data;
   const [filter, setFilter] = useState("");
@@ -254,61 +91,54 @@ function Ranking({ data, drill, change, groups }) {
           />
         </div>
       </div>
-      <div className="scroll">
-        <Table aria-label="分组排名">
-          <Table.Header>
-            <Table.Row>
-              <Table.Head sticky="left">{labels[group]}</Table.Head>
-              {fields.map((k, i) => (
-                <Table.Head key={k} className={i === 0 ? "em" : ""}>
-                  <Button variant="ghost" size="sm" onClick={() => change({ metric: k })}>
-                    {metrics[k]}
-                    {!i && <ArrowDownIcon size={13} />}
-                  </Button>
-                </Table.Head>
-              ))}
-              <Table.Head>
-                <span className="visuallyHidden">查看明细</span>
-              </Table.Head>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {view.map((r) => (
-              <Table.Row
-                key={r.key}
-                data-group={r.key}
-                onClick={drill ? () => drill(r.key) : undefined}
-                style={{ cursor: drill ? "pointer" : "default" }}
-              >
-                <Table.Cell sticky="left">
-                  <Button
-                    variant="ghost"
-                    className="namebtn"
-                    disabled={!drill}
-                    aria-label={drill ? "查看" + r.key + "明细" : r.key}
-                  >
-                    <span className="rank">{ranking.indexOf(r) + 1}</span>
-                    {r.key}
-                  </Button>
-                </Table.Cell>
-                {fields.map((k, j) => (
-                  <Table.Cell key={k}>
-                    {j ? (
-                      <span className="num">{r[k]}</span>
-                    ) : (
-                      <div className="measure">
-                        <Meter label={r.key + "的" + metrics[k]} value={r[k]} max={max} showValue={false} />
-                        <strong>{r[k]}</strong>
-                      </div>
-                    )}
-                  </Table.Cell>
-                ))}
-                <Table.Cell>{drill && <CaretRightIcon size={15} className="soft" />}</Table.Cell>
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table>
-      </div>
+      <DataGrid
+        label="分组排名"
+        dense
+        sortable
+        columns={[
+          { name: labels[group], sticky: "left" },
+          ...fields.map((k, i) => ({
+            name: metrics[k],
+            className: i === 0 ? "em" : "",
+            align: "right",
+            head: (
+              <Button variant="ghost" size="sm" onClick={() => change({ metric: k })}>
+                {metrics[k]}
+                {!i && <ArrowDownIcon size={13} />}
+              </Button>
+            ),
+          })),
+          { name: "查看明细", width: "34px", head: <span className="visuallyHidden">查看明细</span> },
+        ]}
+        rows={view.map((r) => ({
+          id: r.key,
+          "data-group": r.key,
+          onClick: drill ? () => drill(r.key) : undefined,
+          style: { cursor: drill ? "pointer" : "default" },
+          cells: [
+            <Button
+              variant="ghost"
+              className="namebtn"
+              disabled={!drill}
+              aria-label={drill ? "查看" + r.key + "明细" : r.key}
+            >
+              <span className="rank">{ranking.indexOf(r) + 1}</span>
+              {r.key}
+            </Button>,
+            ...fields.map((k, j) =>
+              j ? (
+                <span className="num">{r[k]}</span>
+              ) : (
+                <div className="measure">
+                  <Meter label={r.key + "的" + metrics[k]} value={r[k]} max={max} showValue={false} />
+                  <strong>{r[k]}</strong>
+                </div>
+              ),
+            ),
+            drill && <CaretRightIcon size={15} className="soft" />,
+          ],
+        }))}
+      />
       {!view.length && <p className="placeholder">没有符合条件的{channels[group]}。请换一个关键词。</p>}
     </LayerCard>
   );
@@ -355,30 +185,12 @@ function Records({ data }) {
       {!list.length ? (
         <div className="placeholder">当前条件下没有匹配的账号</div>
       ) : (
-        <div className="scroll">
-          <Table aria-label="账号明细">
-            <Table.Header>
-              <Table.Row>
-                {data.headers.map((v, i) => (
-                  <Table.Head key={v} sticky={i === 0 ? "left" : undefined}>
-                    {v}
-                  </Table.Head>
-                ))}
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {list.slice(i * limit, (i + 1) * limit).map((r, i) => (
-                <Table.Row key={i}>
-                  {r.map((x, j) => (
-                    <Table.Cell key={j} sticky={j === 0 ? "left" : undefined}>
-                      {x ?? "未上报"}
-                    </Table.Cell>
-                  ))}
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table>
-        </div>
+        <DataGrid
+          label="账号明细"
+          dense={data.headers.length <= 3}
+          columns={data.headers.map((name, i) => ({ name, sticky: i === 0 ? "left" : undefined }))}
+          rows={list.slice(i * limit, (i + 1) * limit).map((r) => ({ cells: r.map((x) => x ?? "未上报") }))}
+        />
       )}
     </LayerCard>
   );
@@ -656,13 +468,22 @@ export default function Report({ screen, theme, logout, busy, load, edits, saveV
         <div className="stack">
           {(b.MetricStrip || b.Trend) && (
             <LayerCard className="summaryCard">
-              {b.MetricStrip && <Strip m={b.MetricStrip} change={change} dark={dark} />}
+              {b.MetricStrip && (
+                <MetricStrip
+                  items={liveMetrics(b.MetricStrip)}
+                  selected={b.MetricStrip.metric}
+                  change={change}
+                  dark={dark}
+                />
+              )}
               {b.Trend && (
                 <Series
-                  trend={b.Trend}
+                  label={"每日" + metrics[b.Trend.metric]}
+                  items={b.Trend.chart.map((x) => ({ label: x.date.slice(5).replace("-", "/"), value: x.total }))}
+                  unit={unit(b.Trend.metric)}
                   mode={s.chart}
                   setMode={(chart) => change({ chart })}
-                  color={chartColor(0, dark)}
+
                   dark={dark}
                 />
               )}

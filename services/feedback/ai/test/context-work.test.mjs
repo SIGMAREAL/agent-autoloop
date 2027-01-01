@@ -276,3 +276,20 @@ test("a follow-up can reuse the comparison without inheriting a previous turn's 
   assert.match(JSON.stringify(plan.surface), /应用商店/);
   assert.ok(!(await renderA2ui(second)).body.elements.some((e) => e.tag === "button"));
 });
+
+test("component library sends one stable A2UI link without a session token", async (t) => {
+  const { c, actor } = fixture(t);
+  const { loadView } = await import("@agent-autoloop/a2ui");
+  const { renderA2ui } = await import("../../../../platforms/feishu/ui.mjs");
+  let show;
+  workspaceTools((name, desc, input, handler) => {
+    if (name === "show_component_library") show = handler;
+  }, c);
+  const result = await show({}, null, [{ actor, message: { text: "我要看下组件库" } }]);
+  const { url, uiCards } = JSON.parse(result.content[0].text);
+  assert.equal(url, "https://maozai-ops.zhuyuxiang2xpi.workers.dev/components");
+  const card = await renderA2ui(loadView(c.stateDir, uiCards[0].text));
+  const buttons = card.body.elements.filter((e) => e.tag === "button");
+  assert.equal(buttons.length, 1);
+  assert.ok(JSON.stringify(buttons).includes(url));
+});

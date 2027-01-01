@@ -1030,6 +1030,7 @@ function remoteOutput(name, value, privateDir, requestDir) {
     "create_invitations",
     "invitation_workspace",
     "read_table",
+    "show_component_library",
     "compose_answer",
     "list_pull_requests",
     "get_operations_stats",
