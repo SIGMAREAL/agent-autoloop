@@ -23,7 +23,8 @@ export function gateway(settings) {
   app.use((req, res, next) => {
     res.set({
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      // A no-referrer form can send Origin: null. Only the pairing page posts back to this host.
+      "Referrer-Policy": req.path === "/authorize" ? "strict-origin" : "no-referrer",
       "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       "X-Content-Type-Options": "nosniff",
     });

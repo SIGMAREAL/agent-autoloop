@@ -92,6 +92,7 @@ test("web pairing, PKCE, discovery, private tool invocation, live denial and rev
     resource,
   });
   const page = await get("/authorize?" + params);
+  assert.equal(page.headers.get("referrer-policy"), "strict-origin");
   const html = await page.text();
   const pair = html.match(/<code>([a-f0-9]+)<\/code>/)?.[1];
   assert.ok(pair, html);
@@ -99,6 +100,7 @@ test("web pairing, PKCE, discovery, private tool invocation, live denial and rev
   const finish = () => get("/finish", { method: "POST", headers: { origin: settings.origin, cookie } });
   assert.equal((await finish()).status, 403);
   approve(db, pair);
+  assert.equal((await get("/finish", { method: "POST", headers: { origin: "null", cookie } })).status, 403);
   const url = new URL((await finish()).headers.get("location"));
   assert.equal(url.searchParams.get("state"), "my-random-state");
   assert.equal((await finish()).status, 403);
