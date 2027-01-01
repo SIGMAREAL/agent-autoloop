@@ -1,6 +1,18 @@
 import { markdownPayload, requireZeroCode } from "../core/webhook.ts";
 import { resolveCard, getValue, value } from "../../packages/a2ui/resolve.mjs";
+import { splitText, planTable } from "../../packages/a2ui/tables.mjs";
 const plain = (text) => text.replace(/[<>\[\]()\\*_~\x60]/g, "\\$&");
+function readable(text) {
+  const lines = [];
+  splitText(text, (part) => {
+    if (part.lines) lines.push(...part.lines);
+    else {
+      const { rows, headers } = planTable(part);
+      for (const row of rows) lines.push(row.map((v, i) => headers[i] + "：" + v).join(" · "));
+    }
+  });
+  return lines.join("\n");
+}
 export async function render(view, url) {
   return resolveCard(view, undefined, ({ root, surface }) => {
     const nodes = getValue(root.props).children;
@@ -11,7 +23,10 @@ export async function render(view, url) {
       nodes.some((n) => !["MetricStrip", "Text"].includes(n.type))
     )
       throw Error("unsupported_notification");
-    const message = value(getValue(text.props).text);
+    const message = nodes
+      .filter((n) => n.type === "Text")
+      .map((n) => readable(value(getValue(n.props).text)))
+      .join("\n");
     const metrics = nodes.find((n) => n.type === "MetricStrip");
     if (metrics) {
       if (!url) throw Error("report_link_required");

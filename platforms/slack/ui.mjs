@@ -1,6 +1,6 @@
 import { isAvatarUrl } from "@agent-autoloop/a2ui/avatar-url";
 import { resolveCard, value, destinationOf, getValue } from "@agent-autoloop/a2ui/resolve";
-import { splitText } from "@agent-autoloop/a2ui/tables";
+import { splitText, planTable, compactTable } from "@agent-autoloop/a2ui/tables";
 const chunks = (text, n = 2800) => {
   const chars = Array.from(text);
   return Array.from({ length: Math.ceil(chars.length / n) }, (_, i) => chars.slice(i * n, (i + 1) * n).join(""));
@@ -15,13 +15,14 @@ function textBlocks(text) {
       if (t) out.push(...plain(t));
       return;
     }
-    const rows = [head, ...data];
-    if (rows.length <= 100 && head.length <= 20 && rows.flat().join("").length <= 10000) {
+    const { headers, rows: body, columns } = compactTable(planTable({ headers: head, rows: data, separators: sep }));
+    const rows = [headers, ...body];
+    if (rows.length <= 100 && headers.length <= 5 && rows.flat().join("").length <= 10000) {
       out.push({
         type: "table",
-        column_settings: sep.map((x) => ({
+        column_settings: columns.map((x) => ({
           is_wrapped: true,
-          align: x.endsWith(":") ? (x.startsWith(":") ? "center" : "right") : "left",
+          align: x.align,
         })),
         rows: rows.map((row) => row.map((text) => ({ type: "raw_text", text }))),
       });
@@ -30,7 +31,7 @@ function textBlocks(text) {
         ...plain(
           rows
             .slice(1)
-            .map((row) => head.map((h, j) => `${h}：${row[j]}`).join("；"))
+            .map((row) => headers.map((h, j) => `${h}：${row[j]}`).join("；"))
             .join("\n"),
         ),
       );
@@ -47,6 +48,17 @@ export async function renderSlackA2ui(view) {
         case "Column":
         case "Row":
           return (await Promise.all(p.children.map(render))).flat();
+        case "MetricStrip":
+        case "Ranking":
+        case "Trend":
+        case "Funnel": {
+          const data = value(p.payload);
+          return plain(
+            [data.label, ...(data.items ?? data.values).map((m) => m.label + "  " + m.value + (m.unit ?? ""))]
+              .filter(Boolean)
+              .join("\n"),
+          );
+        }
         case "Text": {
           const text = value(p.text);
           if (typeof text !== "string") throw Error("unresolved_a2ui_text");

@@ -177,3 +177,12 @@ test("revocation blocks later sends on a running relay", async (t) => {
   assert.notEqual((await post())[0], 200);
   assert.equal(n, 0);
 });
+
+test("a tabular notification is readable without a native table or interpreted mentions", async () => {
+  const { render } = await import("../../platforms/wecom/ports.mjs");
+  const { messageView } = await import("../../packages/a2ui/design.mjs");
+  const card = await render(messageView("盘点", "|项目|个数|\n|---|---|\n|<样品>|3|"), undefined);
+  const text = JSON.stringify(card);
+  assert.match(text, /个数：3/);
+  assert.doesNotMatch(text, /---|<样品>/);
+});

@@ -99,3 +99,48 @@ test("composed answers keep rich details behind a scoped button", (t) => {
   assert.match(JSON.stringify(card), /借出两台/);
   assert.doesNotMatch(JSON.stringify(card), /相机/);
 });
+test("the model can deliver a funnel inline without a saved web page", async (t) => {
+  const c = setup(t);
+  const result = composeAnswer(c, chat, {
+    title: "漏斗",
+    answer: "各阶段人数",
+    delivery: "inline",
+    blocks: [
+      {
+        type: "funnel",
+        label: "参与",
+        items: [
+          { label: "报名", value: 6 },
+          { label: "入场", value: 4 },
+        ],
+      },
+    ],
+  });
+  assert.equal(result.url, undefined);
+  const { renderA2ui } = await import("../../../../platforms/feishu/ui.mjs");
+  const card = await renderA2ui(loadView(c.stateDir, result.uiCards[0].text), { page: { dir: c.viewStore, chat } });
+  assert.ok(card.body.elements.some((e) => e.tag === "chart" && e.chart_spec.type === "funnel"));
+  assert.ok(!card.body.elements.some((e) => e.tag === "button"));
+});
+test("a rising series cannot be presented as a shrinking funnel", (t) => {
+  const c = setup(t);
+  assert.throws(
+    () =>
+      composeAnswer(c, chat, {
+        title: "测试",
+        answer: "过程",
+        delivery: "inline",
+        blocks: [
+          {
+            type: "funnel",
+            label: "路径",
+            items: [
+              { label: "甲", value: 4 },
+              { label: "乙", value: 6 },
+            ],
+          },
+        ],
+      }),
+    /invalid_funnel/,
+  );
+});

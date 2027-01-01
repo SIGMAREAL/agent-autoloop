@@ -275,3 +275,66 @@ for (const lostAck of [false, true]) {
     },
   );
 }
+
+test("a grouped comparison fits the card and never strands a total on the next page", async (ctx) => {
+  const dir = mkdtempSync(join(tmpdir(), "reply-"));
+  ctx.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = Array.from({ length: 7 }, (_, n) =>
+    ["一组", "二组", "其他", "合计"].map((k, i) => `|第${n + 1}天|${k}|${i === 3 ? 4 : 2}|1|0|`),
+  ).flat();
+  const text = ["|日期|渠道|报名|到场|签约|", "|---|---|---|---|---|", ...rows].join("\n");
+  const card = await renderReply(
+    { kind: "notice", state: "closed", rule: "ops", title: "活动", text },
+    "ops",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { dir, user: "ou_test" },
+  );
+  const [t] = card.body.elements;
+  assert.equal(card.body.elements.length, 1);
+  assert.equal(t.tag, "table");
+  assert.equal(t.columns.length, 4);
+  assert.equal(t.page_size, 8);
+  assert.equal(t.rows.length, 28);
+  assert.equal(
+    t.columns.reduce((n, c) => n + parseInt(c.width), 0),
+    100,
+  );
+  assert.ok(t.columns.slice(1).every((c) => c.horizontal_align === "right"));
+  assert.match(t.rows[0].col_0, /第1天.*合计/);
+  assert.equal(t.rows[0].col_1, "4");
+  assert.match(t.rows[8].col_0, /第3天/);
+});
+test("a wide record keeps its identity visible and all original fields", async () => {
+  const text = [
+    "|单号|摘要|分类|责任人|来源|备注|",
+    "|---|---|---|---|---|---|",
+    "|A|试运行|审核|甲|项目|逐条检查|",
+  ].join("\n");
+  const {
+    body: {
+      elements: [t],
+    },
+  } = await renderReply({ kind: "notice", state: "closed", rule: "ops", title: "工单", text }, "ops");
+  assert.ok(t.freeze_first_column);
+  assert.deepEqual(Object.values(t.rows[0]), ["A", "试运行", "审核", "甲", "项目", "逐条检查"]);
+});
+test("long categories retain the key, position, and every field across page boundaries", async () => {
+  const text = [
+    "|小组|申请|阶段|首次|变更|备注|",
+    "|---|---|---|---|---|---|",
+    ...Array.from({ length: 13 }, (_, i) => `|设计|A${i}|通过|昨天|今天|已记录|`),
+  ].join("\n");
+  const {
+    body: {
+      elements: [table],
+    },
+  } = await renderReply({ kind: "notice", state: "closed", rule: "ops", title: "记录", text }, "ops");
+  assert.equal(table.columns.length, 2);
+  assert.equal(table.rows.length, 13);
+  assert.match(table.rows[10].col_0, /设计.*11\/13/s);
+  assert.match(table.rows[10].col_1, /申请：A10.*备注：已记录/s);
+});

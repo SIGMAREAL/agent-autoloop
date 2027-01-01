@@ -33,7 +33,7 @@ export const unit = (k) => (k === "uses" ? "次" : "人");
 export const cardModules = {
   reply: ["Steps"],
   assets: ["Gallery"],
-  operations: ["MetricStrip", "Trend", "Ranking", "Decision", "DataTable"],
+  operations: ["MetricStrip", "Trend", "Ranking", "Funnel", "Decision", "DataTable"],
 };
 export const cardCatalogId = "https://maozai-ops.zhuyuxiang2xpi.workers.dev/catalog/cards/v1";
 export const moduleDefinitions = (names, z, DynamicValueSchema) =>

@@ -24,3 +24,32 @@ test("management modules resolve only through the Form catalog", async () => {
   assert.equal(b.Notice.status, "idle");
   await assert.rejects(pageResolver(host, "operations")(spec));
 });
+test("ragged groups and duplicate coordinates never overwrite data in a pivot", async () => {
+  const { planTable } = await import("@maozai/a2ui");
+  const rows = [
+    ["A", "x", "1"],
+    ["A", "x", "2"],
+    ["B", "y", "3"],
+  ];
+  const plan = planTable({ headers: ["地区", "门店", "件数"], rows });
+  assert.deepEqual(plan.rows, rows);
+  assert.equal(plan.columns[2].numeric, true);
+});
+test("interleaved records retain their original order and position within a category", async () => {
+  const { planTable } = await import("@maozai/a2ui");
+  const rows = ["A", "A", "B", "A"].map((key, i) => [key, String(i), "a", "b", "c", "d"]);
+  const plan = planTable({ headers: ["渠道", "编号", "状态", "来源", "检查", "说明"], rows });
+  assert.deepEqual(
+    plan.records.map((r) => [r.index, r.count]),
+    [
+      [1, 3],
+      [2, 3],
+      [1, 1],
+      [3, 3],
+    ],
+  );
+  assert.deepEqual(
+    plan.records.map((r) => r.row),
+    rows,
+  );
+});
