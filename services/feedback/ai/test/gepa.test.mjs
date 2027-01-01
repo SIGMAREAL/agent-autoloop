@@ -50,6 +50,7 @@ test("reflection only sees training results; holdout must improve, approval rema
   const opts = { cfg, db, date: "2026-01-02", signals: [turn], infer };
   await daily(opts);
   const report = snapshot(db, opts.date);
+  assert.equal(report.effort, "high");
   assert.equal(report.status, "candidate");
   assert.equal(report.scenario, "bugs");
   const count = calls.length;

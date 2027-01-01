@@ -58,6 +58,7 @@ test("only diagnosis gets the isolated reproduction tool and it remains read-onl
     const args = modelArgs({ model: "test" }, repair, "/checkout/.git/schema", "/scratch/probe");
     assert.equal(args[args.indexOf("--sandbox") + 1], repair ? "workspace-write" : "read-only");
     assert.equal(args.join(" ").includes("mcp_servers.repro.command"), !repair);
+    assert.ok(args.includes('model_reasoning_effort="high"'));
     assert.ok(args.includes("sandbox_workspace_write.network_access=false"));
   }
 });

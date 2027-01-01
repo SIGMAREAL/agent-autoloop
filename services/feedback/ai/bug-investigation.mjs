@@ -90,7 +90,14 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
     );
     if (Number.isFinite(started)) events.unshift([r.started, "session_started", "", ""]);
     if (r.dragged) events.push([r.dragged, "device_drag", "", ""]);
-    matched?.({ owner: r.subject, sid: r.native_sid, at, started });
+    matched?.({
+      owner: r.subject,
+      sid: r.native_sid,
+      creation: r.sid,
+      failure: Date.parse(r.at?.replace(" ", "T") + "+08:00"),
+      at,
+      started,
+    });
     const bound = r.bound
       ?.split(",")
       .map((key) => providers.get(key))

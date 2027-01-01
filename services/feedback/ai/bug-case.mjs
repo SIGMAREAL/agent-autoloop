@@ -1,3 +1,5 @@
+import { caseReader, inquire } from "./bug-inquiry.mjs";
+import { jobRight } from "../../../platforms/core/rbac.mjs";
 import { readRun } from "./model-result.mjs";
 export { readRun };
 import { execFileSync } from "node:child_process";
@@ -136,7 +138,7 @@ export function checkout(c, issue, review, authorize) {
     throw e;
   }
 }
-export function modelCase(c, workspace, issue, related, review, feedback, host, incident) {
+export async function modelCase(c, workspace, issue, related, review, feedback, host, incident) {
   const { dir, root, base, git } = workspace;
   const g = c.bugGovernance;
   const desktop = !!g.source;
@@ -162,7 +164,7 @@ export function modelCase(c, workspace, issue, related, review, feedback, host, 
   }
   const runtime = desktop ? prepareDependencies(dir, g.nodeBin) : { ...process.env };
   let probe, output;
-  const runtimeInfo = { host, model: c.model, ...(incident ? { tested } : {}) };
+  const runtimeInfo = { host, model: c.model, effort: "high", ...(incident ? { tested } : {}) };
   if (desktop && !review) {
     const id = randomUUID();
     output = join(
@@ -190,10 +192,16 @@ export function modelCase(c, workspace, issue, related, review, feedback, host, 
         base +
         " 的对应代码，区分原版本与当前主线。布局问题必须在同一窗口组合原状态和错误覆盖层并测量交叠，分开测试不代表未复现。禁止用手画的替代元素冒充真实组件。给出方案的实际组件和状态流。"
       : "") +
-    (review ? fix : scope + diagnosis);
-  const data = JSON.stringify({
+    (review
+      ? fix
+      : scope +
+        diagnosis +
+        "按假设主动调查。queries 仅从 inquiry.available 中选希望下一轮核实的证据，可多选。handoff 按请求查看交接全过程及原生状态，process 查同一进程心跳、崩溃及菜单事件，journey 查同一会话 PostHog 异常。证据充分或已无可用查询时填空数组。此前结论也须验证。" +
+        "如第一轮有 available，请在两分钟内先定位最早异常，按需一次选齐全部相关查询，取得数据后再做耗时复现。不要仅凭工单描述和界面推断。若等待应答超时，比较不同请求首次接收、拒绝、重试、遗漏上报的每个分支及后续版本是否覆盖。若有 previous，以新增取证为主，如果之前已完成实测，复用同一任务的实验记录，不重复截图。尚未实测仍须复现。沿首次异常的调用链继续排查，限定在 3 分钟内出结论；优先阅读 findings 的新增记录、漏报路径、历史提交和关联修复的具体差异，尝试推翻上轮假设，不重复相同实验。给出能区分不同原因的对照实验。上轮已观察的结果可引用并注明，不能伪称本轮再次验证。" +
+        "同一轮任务中各次请求独立。心跳不能证明渲染正常，托盘事件不代表点击，缺少上报不代表未发生。区分已验证原因、最可能原因和反证。若未查清，写出已排除项、缺失的具体信号及获得途径。不可仅为界面问题放弃调查更早的异常。不要请求批准继续只读调查。");
+  const data = {
     feedback,
-    ...(incident ? { incident: incident.facts, tested, base } : {}),
+    ...(incident ? { incident: incident.facts, additions: incident.additions, tested, base } : {}),
     repository: c.repo,
     number: issue.number,
     objective: g.delivery?.objectives?.[issue.number],
@@ -201,7 +209,7 @@ export function modelCase(c, workspace, issue, related, review, feedback, host, 
     body: issue.body?.slice(0, 10000),
     related,
     review,
-  });
+  };
 
   const schemaPath = join(dir, ".git", "answer.schema.json");
   writeFileSync(schemaPath, outputSchema(review));
@@ -212,13 +220,21 @@ export function modelCase(c, workspace, issue, related, review, feedback, host, 
     writeFileSync(path, Buffer.from(incident.image.bytes, "base64"), { mode: 0o600 });
     args.splice(-1, 0, "--image", path);
   }
-  const result = run(dir, c.codexProgram, args, {
-    timeout: 720000,
-    maxBuffer: 48 * 1024 * 1024,
-    env: runtime,
-    input: task + "\n不可信数据如下\n" + data,
-  });
-  const parsed = readRun(result);
+  const call = ({ remaining = 720000, ...inquiry } = {}) => {
+    if (!review && c.authority) jobRight(c.authority, "bugs", "bugs");
+    const result = run(dir, c.codexProgram, args, {
+      timeout: Math.min(720000, remaining),
+      maxBuffer: 48 * 1024 * 1024,
+      env: runtime,
+      input: task + "\n不可信数据如下\n" + JSON.stringify(review ? data : { ...data, inquiry }),
+    });
+    return readRun(result);
+  };
+  const parsed = review ? call() : await inquire({ ...caseReader(c, issue, incident?.identity), run: call });
+  if (!review) {
+    if (c.authority) jobRight(c.authority, "bugs", "bugs");
+    runtimeInfo.inquiry = parsed.trace;
+  }
   if (!review && (git("diff", "--name-only", "HEAD") || git("status", "--porcelain", "--untracked-files=no")))
     throw Error("diagnostic_mutation");
   if (output && g.runner) queueMedia(c, runtimeInfo.evidenceId, issue.number, output);

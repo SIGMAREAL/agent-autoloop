@@ -135,9 +135,11 @@ if (command === "check") {
             ...ctx.state.get("release:" + row.number),
           });
           const receipt = ctx.state.get("delivery:" + row.number);
+          const plan = receipt?.plan ? ctx.plans?.get(receipt.plan) : undefined;
           const work = receipt && {
             plan: receipt.plan,
-            decision: receipt.plan ? ctx.plans?.get(receipt.plan)?.decision : undefined,
+            decision: plan?.decision,
+            eligible: plan?.eligible,
             stage: receipt.stage,
             reason: receipt.reason,
             attempts: receipt.attempts,

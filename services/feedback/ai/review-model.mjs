@@ -68,7 +68,7 @@ export async function structured(cfg, task, schema, input, timeout = 150000, met
       "-m",
       cfg.model,
       "-c",
-      'model_reasoning_effort="low"',
+      'model_reasoning_effort="high"',
       ...[
         "shell_tool",
         "apps",

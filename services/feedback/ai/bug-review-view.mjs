@@ -7,7 +7,15 @@ import { privateData } from "./tools.mjs";
 const status = { reproduced: "已复现", not_reproduced: "未复现", not_run: "未实测" };
 export function planView(p, { url, edit = false } = {}) {
   const a = p.analysis,
-    result = p.invalid ? "已被新方案替代" : p.decision ? choices[p.decision] : p.eligible ? "等你审核" : "需要补充证据";
+    result = p.invalid
+      ? "已被新方案替代"
+      : p.decision
+        ? choices[p.decision]
+        : p.eligible
+          ? "等你审核"
+          : a.runtime?.inquiry
+            ? "排查结论 · 暂不修改"
+            : "需要补充证据";
   const model = {},
     c = cardLayout(url ? "reply" : "feedback", "修复方案 · " + p.repo + " #" + p.number + " · " + result, model);
   const line = (id, s, variant) => {
@@ -28,7 +36,29 @@ export function planView(p, { url, edit = false } = {}) {
     line("decision", p.eligible ? "**本次批准能解决什么**" : "**目前能确定什么**");
     line("benefit", (p.eligible ? "✅ " : "") + b.benefit);
     line("remaining", "❌ " + b.remaining);
-    line("followup", "继续追查　" + b.investigation);
+    line("followup", "深入排查　" + b.investigation);
+    const t = a.runtime?.inquiry;
+    if (t) {
+      const stop = {
+        resolved: "已定位",
+        emergency: "紧急问题",
+        exhausted: "现有证据已查完，有新反馈时继续",
+        budget: "已达本轮调查上限",
+        interrupted: "追查超时，保留前一轮结果",
+        unavailable: "部分记录查询失败",
+      };
+      const name = { handoff: "交接记录", process: "进程记录", journey: "界面事件" };
+      line(
+        "inquiry",
+        "只读排查 " +
+          t.rounds +
+          " 轮 · " +
+          [...t.reads.map((r) => name[r.source] + (r.count === null ? "不可用" : r.count + " 条")), stop[t.stop]].join(
+            " · ",
+          ),
+        "caption",
+      );
+    }
   }
   if (!url) {
     const incident = incidentSection(a.runtime);
@@ -58,7 +88,15 @@ export function planView(p, { url, edit = false } = {}) {
           " 段" +
           (failed ? " · 失败尝试 " + failed + " 次" : "")
         : "";
-      line("environment", "排查环境 · " + node + (model ? " · " + model : "") + details, "caption");
+      line(
+        "environment",
+        "排查环境 · " +
+          node +
+          (model ? " · " + model : "") +
+          (a.runtime.effort ? " · " + a.runtime.effort : "") +
+          details,
+        "caption",
+      );
     }
     line("reason", (a.ready && !a.gap ? "原因" : "初步判断") + " · " + (a.root || "尚未定位"));
     line("evidence", "依据 · " + (a.evidence || "待核实"), "caption");
@@ -77,7 +115,7 @@ export function planView(p, { url, edit = false } = {}) {
   if (!url || !b) line("ref", p.branch + " · " + a.base.slice(0, 10) + "　仅指定的超级管理员可批准修复。", "caption");
   if (url) {
     c.children.push(
-      c.link("review", "打开方案审核", url, true),
+      c.link("review", p.eligible ? "打开方案审核" : "查看排查报告", url, true),
       c.link("issue", "查看 Issue", "https://github.com/" + p.repo + "/issues/" + p.number),
     );
   } else if (edit) {

@@ -34,7 +34,7 @@ export async function investigate(c, issue, related, review, api, beforePush, fe
       tokens,
       runtime: record,
       patch,
-    } = preferredCase(c, { repo: c.repo, base, issue, related, feedback, planId, incident }, (host, config) =>
+    } = await preferredCase(c, { repo: c.repo, base, issue, related, feedback, planId, incident }, (host, config) =>
       modelCase(config, workspace, issue, related, review, feedback, host, incident),
     );
     if (!review && incident && record) {

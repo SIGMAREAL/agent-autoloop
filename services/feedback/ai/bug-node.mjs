@@ -101,7 +101,7 @@ function approval(c, task) {
     db.close();
   }
 }
-function serve() {
+async function serve() {
   process.umask(0o077);
   const runner = config(join(homedir(), ".config/autoloop-fleet/bug-runner.json"));
   if (runner.host !== "mini") throw Error("wrong_peer");
@@ -129,7 +129,7 @@ function serve() {
   try {
     if (workspace.base !== base) throw Error("stale_base");
     writeSync(1, "started\n");
-    const result = modelCase(
+    const result = await modelCase(
       actor,
       workspace,
       issue,
@@ -152,7 +152,7 @@ function serve() {
 }
 if (import.meta.main) {
   try {
-    serve();
+    await serve();
   } catch (e) {
     console.error("case_error:" + String(e.stage || e.code || "invalid").replace(/\W/g, "_"));
     process.exitCode = 1;

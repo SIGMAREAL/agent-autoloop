@@ -1,3 +1,4 @@
+import { sources } from "./bug-inquiry.mjs";
 import { driver, validId } from "../../../platforms/core/policy.mjs";
 import { z } from "zod/v4";
 import { measures } from "./governance.mjs";
@@ -24,6 +25,7 @@ const safe = z
   .refine((t) => !privateData(t) && !/[\n\r@]|https?:|\/Users\/|!\[|#\d+|(?:token|password|secret)\s*=/i.test(t))
   .transform((t) => t.replaceAll(">", "＞").replaceAll("<", "＜").replaceAll("\x60", ""));
 const report = z.strictObject({
+  queries: z.array(z.enum(sources)).max(3).optional(),
   impact: z
     .number()
     .int()
