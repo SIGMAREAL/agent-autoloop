@@ -1,3 +1,4 @@
+import { readRun } from "./model-result.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +25,17 @@ function project(turn) {
   return { ...data, text: clip(data.text || ""), sent: sent.slice(-4).map(clip), tools: tools.slice(-6).map(clip) };
 }
 export async function evaluate(cfg, { current, previous }, existing = []) {
+  const choice = await structured(cfg, task, schema, {
+    current: project(current),
+    previous: previous.map(project).map(clip),
+    existing: existing.slice(0, 50),
+    reasons,
+  });
+  if (!existing.some((i) => i.number === choice.existing)) choice.existing = 0;
+  return choice;
+}
+export async function structured(cfg, task, schema, input, timeout = 150000, meter) {
+  const payload = clean(input);
   const dir = mkdtempSync(join(cfg.feed, "analysis-"));
   try {
     const file = join(dir, "schema.json");
@@ -31,6 +43,7 @@ export async function evaluate(cfg, { current, previous }, existing = []) {
     const args = [
       "exec",
       "--ephemeral",
+      ...(meter ? ["--json"] : []),
       "-c",
       "developer_instructions=" + JSON.stringify(task),
       "--ignore-user-config",
@@ -60,33 +73,28 @@ export async function evaluate(cfg, { current, previous }, existing = []) {
       ].flatMap((k) => ["--disable", k]),
       "-",
     ];
-    const payload = clean({
-      current: project(current),
-      previous: previous.map(project).map(clip),
-      existing: existing.slice(0, 50),
-      reasons,
-    });
     const output = await new Promise((resolve, reject) => {
       const child = spawn(cfg.codex, args, {
         cwd: dir,
         env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: "en_US.UTF-8" },
         stdio: ["pipe", "pipe", "ignore"],
-        timeout: 150000,
+        timeout,
         killSignal: "SIGKILL",
       });
       let out = "";
       child.stdout.on("data", (chunk) => {
         out += chunk;
-        if (out.length > 32000) child.kill();
+        if (out.length > (meter ? 196608 : 32000)) child.kill();
       });
       child.on("error", () => reject(Error("review_model_unavailable")));
       child.on("close", (code) => (code === 0 ? resolve(out) : reject(Error("review_model_failed"))));
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify(payload));
     });
-    const choice = JSON.parse(output);
-    if (!existing.some((i) => i.number === choice.existing)) choice.existing = 0;
-    return choice;
+    if (!meter) return JSON.parse(output);
+    const { answer, tokens } = readRun(output);
+    meter(tokens);
+    return answer;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

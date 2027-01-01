@@ -1,3 +1,4 @@
+import { quality } from "./quality.mjs";
 import { launch } from "./bridge.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
 import { readFileSync, writeSync } from "node:fs";
@@ -31,6 +32,7 @@ if (args[0] === "exec") {
       : [];
   const options = {
     ...Object.fromEntries(workspace.map((k) => ["mcp_servers.feedback.tools." + k + ".approval_mode", "approve"])),
+    ...(!remote?.socket ? { developer_instructions: quality() } : {}),
     model: config.model,
     ...(config.modelCatalog ? { model_catalog_json: config.modelCatalog } : {}),
     model_reasoning_effort: config.effort,

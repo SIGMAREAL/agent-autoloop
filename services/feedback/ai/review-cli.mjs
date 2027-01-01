@@ -1,5 +1,6 @@
+import { daily, snapshot, signalsFor, summary } from "./gepa.mjs";
 import { collectPlans } from "./bug-review-benchmark.mjs";
-import { observed, prune } from "./realtime.mjs";
+import { observed, prune, conversation } from "./realtime.mjs";
 import { authorized, eventScope } from "./review-source.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, lstatSync } from "node:fs";
@@ -78,6 +79,36 @@ export function records(config, date) {
   }
   return items;
 }
+async function assessment(path, cfg, db, date, cmd, auth) {
+  const { file } = cfg;
+  const run = cmd === "review" || cmd === "benchmark";
+  const signals = run
+    ? signalsFor(
+        db,
+        db
+          .prepare(
+            "SELECT ref FROM review_decisions d WHERE answer IS NOT NULL AND EXISTS (SELECT 1 FROM review_stream s WHERE s.ref=d.ref) AND at>=? AND at<? ORDER BY at DESC",
+          )
+          .all(Date.parse(date + "T00:00:00+08:00") - 28 * 86400000, Date.parse(date + "T00:00:00+08:00") + 86400000)
+          .map(({ ref }) => conversation(db, ref))
+          .filter((e) => e?.id && authorized(cfg, e)),
+      )
+    : [];
+  const benchmark = collectPlans(cfg, read, date, db, cmd === "review", signals);
+  const check = () => {
+    const now = read(path);
+    if (now.file !== file || now.db !== cfg.db || now.feed !== cfg.feed || now.codex !== cfg.codex)
+      throw Error("review_revoked");
+    auth();
+    requireRight(file, policy(file).jobs.review.creator, "audit");
+    for (const s of signals) if (s.source && !authorized(now, s.source)) throw Error("review_revoked");
+    for (const s of signals) if (s.revalidate && !s.revalidate(now)) throw Error("review_revoked");
+  };
+  const recordQuality =
+    run && cfg.feed && cfg.codex ? await daily({ cfg, db, date, signals, authorize: check }) : snapshot(db, date);
+  benchmark.quality = summary(recordQuality);
+  return benchmark;
+}
 async function main() {
   const [path, cmd, kind, ref, scenario] = process.argv.slice(2);
   const cfg = read(path),
@@ -88,6 +119,16 @@ async function main() {
   auth();
   const db = store(cfg.db);
   try {
+    if (cmd === "benchmark") {
+      requireRight(file, p.operator, "audit");
+      console.log(JSON.stringify(await assessment(path, cfg, db, date, cmd, auth)));
+      return;
+    }
+    if (cmd === "quality") {
+      requireRight(file, p.operator, "audit");
+      console.log(JSON.stringify(snapshot(db, kind || date)));
+      return;
+    }
     if (cmd === "evidence" || cmd === "problem" || cmd === "preference" || cmd === "changed") {
       requireRight(file, p.operator, "audit");
       if (cmd === "evidence")
@@ -129,7 +170,7 @@ async function main() {
       )
       .all()
       .map((r) => ({ ...r, comparison: comparison(db, r.kind, r.changed) }));
-    const benchmark = collectPlans(cfg, read, date, db, cmd === "review");
+    const benchmark = await assessment(path, cfg, db, date, cmd, auth);
     const view = report(date, stats, cases, list.length, benchmark);
     const print = {
       date,

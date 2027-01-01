@@ -32,6 +32,13 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
  )
  SELECT s.user_id AS subject,s.session_id AS sid,
    to_char(f.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS at,
+   to_char(s.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS started,
+   (SELECT json_agg(json_build_array(to_char(e.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'), e.event_type, coalesce(e.metadata_json#>>'{runtimePreparation,phase}',e.metadata_json->>'stage',''),coalesce(e.status,'')) ORDER BY e.created_at)
+    FROM public.petwins_creation_events e WHERE e.session_id=s.session_id AND e.user_id=s.user_id AND e.device_id=s.device_id
+    AND e.created_at BETWEEN s.created_at AND s.created_at+interval '1 day') events,
+   (SELECT to_char(min(e.received_at) AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') FROM public.petwins_app_analytics_events e
+    WHERE e.user_id=s.user_id AND e.device_id=s.device_id AND e.event_type='desktop_pet.drag_released'
+    AND e.received_at BETWEEN f.created_at AND s.created_at+interval '1 day') dragged,
    r.upstream,f.reason,f.error_code AS failure,f.duration_ms AS duration,f.metadata_json#>>'{runtimePreparation,phase}' AS phase,
    EXISTS(SELECT 1 FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND event_type='creation_local_pet_created' AND created_at<=f.created_at) AS local,
    (SELECT duration_ms FROM public.petwins_creation_events WHERE session_id=s.session_id AND user_id=s.user_id AND device_id=s.device_id AND created_at>f.created_at AND metadata_json#>>'{runtimePreparation,phase}'='ready' ORDER BY created_at LIMIT 1) AS recovered,
@@ -73,7 +80,17 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       !/^[\w.-]{1,96}$/.test(r.failure)
     )
       return unknown;
-    matched?.({ owner: r.subject, sid: r.native_sid, at });
+    const started = Date.parse(r.started?.replace(" ", "T") + "+08:00");
+    const events = (Array.isArray(r.events) ? r.events : []).filter(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 4 &&
+        /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(row[0]) &&
+        row.slice(1).every((x) => typeof x === "string" && /^[a-zA-Z0-9_.-]{0,90}$/.test(x)),
+    );
+    if (Number.isFinite(started)) events.unshift([r.started, "session_started", "", ""]);
+    if (r.dragged) events.push([r.dragged, "device_drag", "", ""]);
+    matched?.({ owner: r.subject, sid: r.native_sid, at, started });
     const bound = r.bound
       ?.split(",")
       .map((key) => providers.get(key))
@@ -118,6 +135,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
         .filter((v) => typeof v === "string" && /^[\w .()+-]{1,35}$/.test(v))
         .join(" · "),
       timeline,
+      events,
     };
   } catch {
     return { state: "unavailable" };

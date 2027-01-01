@@ -1,8 +1,11 @@
+import { readRun } from "./model-result.mjs";
+export { readRun };
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, delimiter, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { approved } from "./quality.mjs";
 import { outputSchema } from "./bug-service.mjs";
 import { archiveRoot, queueMedia } from "./report-archive.mjs";
 import { probeSummary } from "./bug-probe.mjs";
@@ -31,7 +34,9 @@ export function prepareDependencies(dir, nodeBin) {
   return env;
 }
 const scope =
-  "本任务的判断单位是一项可独立验证的低风险修复。多项验收条件中若存在有证据的独立缺陷，只评估该缺陷。只有缺少会阻止这项变更的必要信息才填 gap；别的目标、上游故障及实机验收留在 next 中并写进 PR，绝不宣称全单解决。若所有目标都无法安全修复，必须返回 ready=false。对于信息不明的失败，查界面与现有翻译链，避免更改交易、奖励、重试逻辑或断言具体用户根因。";
+  approved.bugs +
+  "调查整个业务结果，审批才限定为一项有证据、能独立验证的低风险改动。先读产品说明、原反馈和上下游实现，追查导致用户目标落空的最早异常。核对失败前后状态、是否实际恢复、受影响范围、重复操作与资产风险、已有保护和替代路径。逐环查证，别在发现第一处界面问题时停止。优先选择能解决根因的方案。若仅能确定次生问题，分开写原故障和次生问题，保留主因假设、支持和反证、具体缺失信号以及下一步如何验证。只在阻止当前独立改动时填 gap。没有安全改动则 ready=false。不推断未观察到的点击、损失、范围或因果。" +
+  "brief 是给非技术负责人的首屏。各用一两句日常用语，勿复述工单标题，避免内部叫法、字段名、文件名或像素。title 写具体用户困境，symptom 写当时用户想做什么、看见什么、为什么困惑。outcome 写最终实际结果及未确认之处，cause 分开说明为何发生和仍未查清的原因，change 举例修后用户看到什么，benefit 写本次批准能解决什么，remaining 写不能解决什么，investigation 写更深问题查到了哪里、还需要如何查。无可批方案就明说还不能改。别在首屏列时间线或重复各句。";
 const planInstructions =
   "design 是方案设计的有序节点数组，用 3 至 6 个简短节点写明输入、实际组件及其处理、输出，展示拟议的调用或状态流。无方案时用空数组。仅做只读分析，给项目负责人一份可审批的中文方案，每项尽量不超过80字。symptom 写具体操作、预期和异常，fix 写具体修法，scope 写涉及文件和不改动的边界，risk 写风险和副作用，estimate 写预估改动量或无法估算的原因。reproduction 仅在本轮实际运行并观察到原故障才用 reproduced，实际运行但未出现用 not_reproduced，没有实测用 not_run。steps 写复现步骤、实际结果或未测原因。不得把读代码推断、别人的反馈或拟写用例当作实测。仅尝试已有的、安全的只读复现。不要编写回归或修改。证据不足也须返回方案并说明缺口。此前审核意见仅作待核实线索。";
 const diagnosis =
@@ -42,23 +47,6 @@ const fix =
 export function branchFor(n) {
   return "bug-feedback/" + n;
 }
-export function readRun(output) {
-  let last,
-    complete = false,
-    tokens = null;
-  for (const line of output.split("\n").filter(Boolean)) {
-    const e = JSON.parse(line);
-    if (e.type === "item.completed" && e.item?.type === "agent_message") last = e.item.text;
-    if (e.type === "turn.completed") {
-      complete = true;
-      const total = e.usage?.input_tokens + e.usage?.output_tokens;
-      if (Number.isSafeInteger(total) && total >= 0) tokens = total;
-    }
-  }
-  if (!complete || !last) throw Error("missing_diagnosis");
-  return { answer: JSON.parse(last.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, "")), tokens };
-}
-
 export function modelArgs(c, review, schemaPath, probe) {
   const args = [
     "exec",
@@ -202,8 +190,7 @@ export function modelCase(c, workspace, issue, related, review, feedback, host, 
         base +
         " 的对应代码，区分原版本与当前主线。布局问题必须在同一窗口组合原状态和错误覆盖层并测量交叠，分开测试不代表未复现。禁止用手画的替代元素冒充真实组件。给出方案的实际组件和状态流。"
       : "") +
-    scope +
-    (review ? fix : diagnosis);
+    (review ? fix : scope + diagnosis);
   const data = JSON.stringify({
     feedback,
     ...(incident ? { incident: incident.facts, tested, base } : {}),

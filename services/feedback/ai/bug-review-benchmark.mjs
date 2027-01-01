@@ -55,7 +55,7 @@ export function runBenchmark(rows) {
     },
   };
 }
-export function collectPlans(cfg, read, date, db, persist) {
+export function collectPlans(cfg, read, date, db, persist, signals = []) {
   const start = Date.parse(date + "T00:00:00+08:00"),
     end = start + 86400000;
   const rows = [];
@@ -68,9 +68,26 @@ export function collectPlans(cfg, read, date, db, persist) {
       !ownerReviewer(c).identity(c.bugGovernance.ownerOpenId)
     )
       continue;
+    const owner = ownerReviewer(c).identity(c.bugGovernance.ownerOpenId);
     const source = new DatabaseSync(join(c.stateDir, "feedback.sqlite"), { readOnly: true });
     try {
       if (!source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bug_plans'").get()) continue;
+      if (signals)
+        for (const item of source
+          .prepare(
+            "SELECT id,note,content FROM bug_plans WHERE owner=? AND reviewer=owner AND decision IN ('revise','ask') AND at>=? AND at<? ORDER BY at DESC",
+          )
+          .all(owner, start - 28 * 86400000, end)) {
+          const a = JSON.parse(item.content).analysis;
+          signals.push({
+            revalidate: (cfg) =>
+              cfg.inboxes.includes(file) && ownerReviewer(read(file)).identity(c.bugGovernance.ownerOpenId) === owner,
+            ref: item.id,
+            scenario: "bugs",
+            reason: "review",
+            trace: { problem: a.symptom, previous: a.brief ?? a.fix, review: item.note, observed: a.reproduction },
+          });
+        }
       rows.push(
         ...source
           .prepare(

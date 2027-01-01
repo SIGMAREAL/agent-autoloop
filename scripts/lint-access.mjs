@@ -1,7 +1,9 @@
 // The MCP registry must not acquire an entry that bypasses the common invocation gate.
 import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "@babel/parser";
+import { coverage } from "../services/feedback/ai/quality.mjs";
 import { tools } from "../platforms/core/rbac.mjs";
+coverage();
 const base = new URL("../services/feedback/ai/", import.meta.url);
 const names = new Set();
 const probes = new Set(["unit", "browser"]);
