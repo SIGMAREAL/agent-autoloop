@@ -31,8 +31,8 @@ export async function authorize(user, plan, c, member) {
       requireRight(file, r, "knowledge");
       requireRight(file, r, "history");
     } else if (plan.source === "control") {
-      if (!direct || plan.realm !== tenant || !["invite", "access", "business"].includes(plan.kind)) deny();
-      requireRight(file, r, plan.kind === "access" ? "configuration" : plan.kind);
+      if (!direct || plan.realm !== tenant || !["invite", "access", "business", "service"].includes(plan.kind)) deny();
+      requireRight(file, r, plan.kind === "access" ? "configuration" : plan.kind === "service" ? "chat" : plan.kind);
     } else if (plan.source !== "document")
       requireRight(file, r, plan.source === "confirmation" ? "bugs" : "statistics");
     if (plan.source === "invitations" && c.ai.operationsStats?.labelTable) {

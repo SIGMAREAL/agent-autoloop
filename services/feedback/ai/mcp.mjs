@@ -11,6 +11,7 @@ import { controlNotice } from "./controls.mjs";
 import { managementTool } from "./manage-access.mjs";
 import { decide, policy, hash, tools as rights } from "../../../platforms/core/rbac.mjs";
 import { beginActivity } from "./activity.mjs";
+import { registerServices } from "./services.mjs";
 import { businessTools } from "./business.mjs";
 import { requestScope, remotePrincipal, accountTools, snapshot } from "./authorization.mjs";
 import { granted } from "../../../platforms/core/grants.mjs";
@@ -77,7 +78,13 @@ export async function openTools(path, contextPath, remote) {
           }
         }
         if (
-          ["create_invitations", "invitation_workspace", "manage_access", "business_operation"].includes(name) &&
+          [
+            "create_invitations",
+            "invitation_workspace",
+            "manage_access",
+            "service_change",
+            "business_operation",
+          ].includes(name) &&
           config.mcpGrantFile
         ) {
           inputSchema = {
@@ -976,7 +983,7 @@ export async function openTools(path, contextPath, remote) {
     let controls = controlNotice;
     if (remote) {
       controls = (cfg, inbox, e, kind, args) => {
-        if (kind === "business") throw Error("confirmation_unavailable");
+        if (kind === "business" || kind === "service") throw Error("confirmation_unavailable");
         return controlNotice(cfg, inbox, e, kind, args);
       };
       if (config.viewStore && config.mcpGrantFile) {
@@ -984,6 +991,7 @@ export async function openTools(path, contextPath, remote) {
         controls = remoteOperations(register, z, config, remote);
       }
     }
+    registerServices(register, config, local, controls);
     businessTools(
       register,
       z,

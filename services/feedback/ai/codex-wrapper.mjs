@@ -43,6 +43,9 @@ if (args[0] === "exec") {
     "mcp_servers.feedback.startup_timeout_sec": 30,
     "mcp_servers.feedback.tool_timeout_sec": config.assets?.history ? 780 : 180,
     "mcp_servers.feedback.enabled_tools": [
+      ...(config.integrations?.posthog && config.access?.direct
+        ? ["service_query", ...(config.viewStore ? ["service_change"] : [])]
+        : []),
       ...(config.businessFile && config.access?.direct
         ? [
             "business_catalog",
@@ -80,6 +83,9 @@ if (args[0] === "exec") {
           "mcp_servers.feedback.tools.create_invitations.approval_mode": "approve",
           ...(config.viewStore ? { "mcp_servers.feedback.tools.invitation_workspace.approval_mode": "approve" } : {}),
         }
+      : {}),
+    ...(config.integrations?.posthog && config.access?.direct && config.viewStore
+      ? { "mcp_servers.feedback.tools.service_change.approval_mode": "approve" }
       : {}),
     ...(config.access?.direct && config.development
       ? { "mcp_servers.feedback.tools.develop_assistant.approval_mode": "approve" }

@@ -1,5 +1,13 @@
 // Field descriptions derive from the same validated draft that is passed to the backend.
 const names = {
+  included: "在分群中",
+  personId: "用户编号",
+  targets: "灰度范围",
+  percent: "百分比",
+  cohort: "分群编号",
+  property: "属性",
+  value: "值",
+  disabled: "停用",
   count: "数量",
   maxUses: "每码可用次数",
   batchLabel: "批次名称",

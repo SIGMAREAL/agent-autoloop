@@ -25,6 +25,8 @@ export function requestScope(c, inbox, context, name, args, remote) {
     if (c.platform) throw Error("access_denied");
     if (
       [
+        "service_query",
+        "service_change",
         "business_operation",
         "business_catalog",
         "create_invitations",

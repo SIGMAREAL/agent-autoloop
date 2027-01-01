@@ -92,6 +92,8 @@ export const tools = {
   manage_access: "configuration",
   create_invitations: "invite",
   invitation_workspace: "invite",
+  service_query: "chat",
+  service_change: "pages",
   business_catalog: "business",
   business_operation: "business",
 };
