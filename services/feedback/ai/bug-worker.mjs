@@ -1,3 +1,5 @@
+import { catalog, repoConfig, repoState, splitRequests, verifyRepository } from "./bug-repositories.mjs";
+import { progressNotices } from "./bug-progress.mjs";
 import { deliveryStage, develop, enabled, enqueue, requestedCases } from "./bug-delivery.mjs";
 import { investigate } from "./bug-repair.mjs";
 import { signal, trackingRules, validMode } from "./bug-events.mjs";
@@ -50,6 +52,7 @@ if (
   !validId("app", g.tenantApp, c.eventType)
 )
   throw Error("invalid_governance_binding");
+catalog(c);
 const relay = JSON.parse(readFileSync(c.cardNotifications.relayConfig, "utf8"));
 if (relay.directUser || relay.chatIds?.length !== 1 || relay.chatIds[0] !== g.target || relay.appId !== g.tenantApp)
   throw Error("invalid_card_destination");
@@ -77,61 +80,109 @@ if (command === "check") {
   const rules = command === "query" ? [g.queryRule] : trackingRules(g);
   const known = (key) => state.get(key) || rules.some((rule) => recorded.get(rule, ":" + key));
   try {
-    async function snapshot() {
+    const events = readInbox(c, g.since).filter((e) => e.bug);
+    const contexts = new Map(
+      catalog(c).map((name) => {
+        const config = repoConfig(c, name);
+        return [
+          name,
+          {
+            c: config,
+            state: repoState(config, state),
+            api: github(config),
+            events: events.filter((e) => e.repo === name),
+          },
+        ];
+      }),
+    );
+    if (events.some((e) => !contexts.has(e.repo))) throw Error("unlisted_issue_repository");
+    async function snapshot(only) {
       const history = JSON.parse(readFileSync(g.historyFile, "utf8"));
       if (history.repo !== c.repo) throw Error("wrong_repository");
-      const cases = new Map(history.cases.map((row) => [row.number, { ...row, historical: true }]));
-      const events = readInbox(c, g.since).filter((e) => e.bug && e.issue);
-      for (const e of events) {
-        const k = "person:" + e.key;
-        const person = state.get(k) || (await personFor(c, e));
-        if (person && command === "tick") state.set(k, person);
-        if (!cases.has(e.issue)) cases.set(e.issue, { number: e.issue, events: [] });
-        const row = cases.get(e.issue);
-        row.events.push({ kind: e.kind, at: e.at, key: e.key, person });
-        if (e.decision === "created" && !row.historical) row.created = true;
+      const rows = [];
+      for (const [repo, ctx] of contexts) {
+        if (only && only !== repo) continue;
+        const cases = new Map(
+          repo === c.repo ? history.cases.map((row) => [row.number, { ...row, historical: true }]) : [],
+        );
+        for (const e of ctx.events) {
+          if (!e.issue) continue;
+          const k = "person:" + e.key;
+          const person = state.get(k) || (await personFor(c, e));
+          if (person && command === "tick") state.set(k, person);
+          if (!cases.has(e.issue)) cases.set(e.issue, { number: e.issue, events: [] });
+          const row = cases.get(e.issue);
+          row.events.push({ kind: e.kind, at: e.at, key: e.key, person });
+          if (e.decision === "created" && !row.historical) row.created = true;
+          if (e.at >= g.notifySince) row.fresh = true;
+        }
+        if (!cases.size) continue;
+        const numbers = [...cases.keys()],
+          local = ctx.c.bugGovernance;
+        const issues = await loadIssues(repo, numbers);
+        const commits = local.source ? fixes(local.source, local.base, numbers) : new Map();
+        for (const row of cases.values()) {
+          const issue = issues.get(row.number),
+            pr = linkedFix(issue, repo, local.base);
+          const status = describe({
+            ...row,
+            issue,
+            pr,
+            commit: commits.get(row.number),
+            ...ctx.state.get("release:" + row.number),
+          });
+          const receipt = ctx.state.get("delivery:" + row.number);
+          const work = receipt && {
+            stage: receipt.stage,
+            reason: receipt.reason,
+            attempts: receipt.attempts,
+            at: receipt.at,
+            pr: receipt.pr,
+            sha: receipt.sha,
+            verified: receipt.green === true && receipt.red === true,
+          };
+          rows.push({
+            ...status,
+            repo,
+            work,
+            fresh: !!row.fresh,
+            stage: deliveryStage(status, work),
+            historical: !!row.historical,
+            created: !!row.created,
+          });
+        }
       }
-      const numbers = [...cases.keys()];
-      const issues = await loadIssues(c.repo, numbers);
-      const commits = fixes(g.source, g.base, numbers);
-      return [...cases.values()].map((row) => {
-        const issue = issues.get(row.number);
-        const pr = linkedFix(issue, c.repo, g.base);
-        const status = describe({
-          ...row,
-          issue,
-          pr,
-          commit: commits.get(row.number),
-          ...state.get("release:" + row.number),
-        });
-        return {
-          ...status,
-          stage: deliveryStage(status, state.get("delivery:" + row.number)),
-          historical: !!row.historical,
-          created: !!row.created,
-        };
-      });
+      return rows;
     }
     if (command === "develop" || command === "pilot") {
       if (!enabled(c) || !process.env.PETWINS_SCRATCH_DIR) throw Error("isolated_delivery_required");
       await checkTarget(c);
-      let numbers;
+      let groups;
       if (command === "pilot") {
         if (!g.delivery.include.includes(Number(number))) throw Error("explicit_case_required");
-        numbers = [Number(number)];
+        groups = new Map([[c.repo, [Number(number)]]]);
       } else {
         const context = realpathSync(process.env.AGENT_AUTOLOOP_CONTEXT || "");
         if (!context.startsWith(realpathSync(c.contextRoot) + sep) || statSync(context).size > 1024 * 1024)
           throw Error("invalid_context");
-        numbers = requestedCases(c, JSON.parse(readFileSync(context, "utf8")).events);
+        groups = new Map(
+          [...splitRequests(c, JSON.parse(readFileSync(context, "utf8")).events)].map(([repo, list]) => [
+            repo,
+            requestedCases(contexts.get(repo).c, list),
+          ]),
+        );
       }
-      const api = github(c);
-      const rows = await snapshot();
-      const events = readInbox(c, g.since);
-      for (const n of numbers) {
-        const result = await develop({ c, state, api, events, rows, number: n, investigate });
-        console.log("Bug", n, result.stage, result.pr || result.reason || "");
-        if (result.stage === "draft" && command === "develop") await signal(c, ["draft", n, result.pr]);
+      for (const [repo, numbers] of groups) {
+        const ctx = contexts.get(repo);
+        const rows = await snapshot(repo);
+        for (const n of numbers) {
+          const onChange =
+            command === "develop"
+              ? (work) => signal(ctx.c, ["work", n, work.stage, work.attempts, work.pr])
+              : undefined;
+          const result = await develop({ ...ctx, rows, number: n, investigate, onChange });
+          console.log("Bug", repo, n, result.stage, result.pr || result.reason || "");
+        }
       }
     } else if (command === "query") {
       const context = realpathSync(process.env.AGENT_AUTOLOOP_CONTEXT || "");
@@ -157,31 +208,38 @@ if (command === "check") {
       if (command === "preview") {
         console.log(JSON.stringify(queryCards(c.stateDir, c.repo, rows, { historical: true, all: true })));
       } else {
-        const api = github(c);
-        for (const p of rows) {
-          if (!p.created || p.closed || state.get("assigned:" + p.number)) continue;
-          if (command === "tick") await api.assign(p);
-          else if (p.owner === "未指派") continue;
-          state.set("assigned:" + p.number, true);
-        }
         state.set("queue", rows);
         state.set("improvements", systemic(rows));
-        if (command === "tick" && enabled(c)) await enqueue({ c, state, rows, events: readInbox(c, g.since) });
-        const cards = finalNotices(c, rows, known);
+        for (const [repo, ctx] of contexts) {
+          const localRows = rows.filter((r) => r.repo === repo);
+          if (!localRows.length) continue;
+          const pending = localRows.filter((p) => p.created && !p.closed && !ctx.state.get("assigned:" + p.number));
+          if (pending.length && g.repositories && command === "tick") verifyRepository(ctx.c, await ctx.api.get(""));
+          for (const p of pending) {
+            if (command === "tick") await ctx.api.assign(p);
+            else if (p.owner === "未指派") continue;
+            ctx.state.set("assigned:" + p.number, true);
+          }
+          if (command === "tick" && enabled(c)) await enqueue({ ...ctx, rows: localRows });
+        }
+        const cards = [...finalNotices(c, rows, known), ...progressNotices(c, rows, known, events)];
+        if (command === "tick" && cards.length > 10) await signal(c, ["remaining", cards.map((x) => x.key)]);
         if (command === "baseline") for (const card of cards) state.set(card.key, true);
         await submit("已核对 " + rows.length + " 张 Bug。", command === "baseline" ? [] : cards.slice(0, 10));
       }
     } else if (command === "release" || command === "accept") {
-      const p = state.get("queue")?.find((p) => p.number === Number(number));
+      const target = process.argv[7] ?? c.repo;
+      const ctx = contexts.get(target);
+      const p = ctx && state.get("queue")?.find((p) => (p.repo ?? c.repo) === target && p.number === Number(number));
       const key = "release:" + Number(number),
-        prev = state.get(key);
+        prev = ctx?.state.get(key);
       if (!p || !/^[0-9]+(?:\.\d+){1,3}(?:-[\w.-]+)?$/.test(version || "") || !/^[\w.-]{1,50}$/.test(channel || ""))
         throw Error("issue_version_channel_required");
       const release = version + " / " + channel;
       if (command === "accept" && prev?.release !== release) throw Error("confirmed_release_required");
       const at = prev?.release === release ? prev.at : Date.now();
-      state.set(key, { release, accepted: command === "accept", at });
-      if (g.changeRule) await signal(c, [command, p.number, release, at]);
+      ctx.state.set(key, { release, accepted: command === "accept", at });
+      if (g.changeRule) await signal(ctx.c, [command, p.number, release, at]);
     } else throw Error("invalid_command");
   } catch (e) {
     if (process.env.PETWINS_EVIDENCE_DIR && ["develop", "pilot"].includes(command)) {

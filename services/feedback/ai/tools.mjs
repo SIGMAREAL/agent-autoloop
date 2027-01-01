@@ -1,3 +1,4 @@
+import { catalog, verifyRepository } from "./bug-repositories.mjs";
 import { owner, bindOwner, destinations } from "./issue-routes.mjs";
 import { readFileSync } from "node:fs";
 import { isBug } from "./governance.mjs";
@@ -20,7 +21,9 @@ export class FeedbackTools {
     this.bugsOnly = Boolean(bugGovernance);
     this.confirmation = Boolean(bugGovernance?.confirmation);
     this.historyFile = bugGovernance?.historyFile;
-    this.routing = { repo, issueRoutes: bugGovernance ? undefined : issueRoutes };
+    this.bugGovernance = bugGovernance;
+    this.routing = { repo, issueRoutes: bugGovernance && !bugGovernance.repositories ? undefined : issueRoutes };
+    if (bugGovernance?.repositories) catalog({ ...this.routing, bugGovernance });
     this.repo = repo;
     this.github = github;
     this.path = `repos/${repo}/issues`;
@@ -233,6 +236,11 @@ export class FeedbackTools {
       }
     }
     if (this.confirmation) throw Error("confirmation_required");
+    if (this.bugGovernance?.repositories) {
+      const area = owner(this.inbox.db, this.routing, deliveryId, actionKey);
+      if (!this.routed || area !== this.repo) throw Error("bug_route_required");
+      verifyRepository(this, await this.github("GET", "repos/" + this.repo));
+    }
     if (this.bugsOnly && attachments.length) throw Error("redaction_required");
     if (
       this.routing.issueRoutes &&

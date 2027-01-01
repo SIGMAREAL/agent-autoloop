@@ -1,3 +1,4 @@
+import { verifyRepository } from "./bug-repositories.mjs";
 import { branchFor, openDraft } from "./bug-repair.mjs";
 import { canDispatch } from "./bug-service.mjs";
 import { dispatchDevelopment } from "./bug-events.mjs";
@@ -64,14 +65,26 @@ export async function enqueue({ c, state, rows, events, dispatch = dispatchDevel
     const previous = state.get(key(n));
     if (!eligible(c, row, events) || (previous && !["failed", "publishing"].includes(previous.stage))) continue;
     await dispatch(c, n, previous?.attempts || 0, previous?.stage);
-    if (!state.get(key(n))) state.set(key(n), { stage: "queued" });
+    if (!state.get(key(n))) state.set(key(n), { stage: "queued", at: Date.now() });
   }
 }
-export async function develop({ c, state, rows, events = [], number, api, investigate, publish = openDraft }) {
+export async function develop({
+  c,
+  state,
+  rows,
+  events = [],
+  number,
+  api,
+  investigate,
+  onChange,
+  publish = openDraft,
+}) {
   if (!enabled(c) || !positive(number)) throw Error("delivery_disabled");
   const save = async (value) => {
+    value.at = Date.now();
     state.set(key(number), value);
     await globalThis.autoloopPersist?.();
+    if (onChange && value.stage !== "publishing") await onChange(value).catch(() => console.error("progress_pending"));
     return value;
   };
   const saved = state.get(key(number)) || {};
@@ -79,6 +92,7 @@ export async function develop({ c, state, rows, events = [], number, api, invest
   const p = rows.find((x) => x.number === number);
   if (!eligible(c, p, events)) return save({ stage: "blocked", reason: "ineligible" });
   const g = c.bugGovernance;
+  if (g.repositories) verifyRepository(c, await api.get(""));
   const issue = await api.get("issues/" + number);
   if (
     issue.number !== number ||
@@ -116,6 +130,7 @@ export async function develop({ c, state, rows, events = [], number, api, invest
   }
   const attempts = (saved.attempts || 0) + 1;
   try {
+    if (!saved.analysis) await save({ stage: "diagnosing", attempts, revision });
     const related = await api.candidates(issue);
     const analysis =
       (saved.revision === revision && saved.analysis) || (await investigate(c, issue, related, null, api));
@@ -143,6 +158,7 @@ export function deliveryStage(row, work) {
   if (!work || row.closed || row.release || row.pr || row.commit) return row.stage;
   return (
     {
+      diagnosing: "正在排查",
       queued: "已排队，等待自动排查",
       verified_cause: "已定位，修复和回归验证中",
       publishing: "已验证，核对草稿 PR",

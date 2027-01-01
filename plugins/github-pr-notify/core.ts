@@ -9,7 +9,7 @@ import { canonicalAvatarUrl } from "@agent-autoloop/a2ui/avatar-url";
 export type Config = {
   viewStore?: string;
   enabled: boolean;
-  privateBranches?: Record<string, string>;
+  privateBranches?: Record<string, string | string[]>;
   repositories: string[];
   catalog?: Catalog;
   stateDir: string;
@@ -277,7 +277,11 @@ export async function poll(
           throw Error("仓库身份已变更，请刷新清单");
         const policyName = stableId === undefined ? name : (state.filters?.[stableId] ?? name);
         const prefix = c.privateBranches?.[name] ?? c.privateBranches?.[policyName];
-        if (prefix) for (const p of data as any[]) if (p.head?.ref?.startsWith(prefix)) excluded.add(p.number);
+        if (prefix) {
+          const prefixes = Array.isArray(prefix) ? prefix : [prefix];
+          for (const p of data as any[])
+            if (prefixes.some((part) => p.head?.ref?.startsWith(part))) excluded.add(p.number);
+        }
         const items = data.map((p: any) =>
           validatePR(c, {
             repo,

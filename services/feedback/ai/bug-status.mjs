@@ -45,7 +45,12 @@ export async function loadIssues(repo, numbers, request = ghRequest) {
 export function linkedFix(issue, repo, base) {
   for (const event of [...issue.timelineItems.nodes].reverse()) {
     const pr = event?.source ?? event?.subject;
-    if (!pr?.number || pr.repository.nameWithOwner !== repo || pr.baseRefName !== base || pr.state === "CLOSED")
+    if (
+      !pr?.number ||
+      pr.repository.nameWithOwner !== repo ||
+      pr.baseRefName !== base ||
+      (pr.state === "CLOSED" && pr.headRefName !== "bug-feedback/" + issue.number)
+    )
       continue;
     if (
       !event.subject &&
@@ -58,6 +63,7 @@ export function linkedFix(issue, repo, base) {
       state: pr.state,
       isDraft: pr.isDraft,
       headRefOid: pr.headRefOid,
+      headRefName: pr.headRefName,
       linked: true,
       checks: pr.commits.nodes[0]?.commit?.statusCheckRollup?.state,
       review: pr.reviewDecision,
@@ -116,23 +122,25 @@ export function describe({
       ? "已合入，版本待核"
       : issue.state === "CLOSED"
         ? "已关闭" + (unknown ? "，复发待核" : "")
-        : pr?.state === "OPEN"
-          ? "PR #" +
-            pr.number +
-            (pr.isDraft
-              ? " 草稿"
-              : ready
-                ? " 待审核"
-                : pr.review === "CHANGES_REQUESTED"
-                  ? " 待修改"
-                  : pr.review === "APPROVED"
-                    ? " 已审核"
-                    : " 检查未通过或未确认")
-          : labels.some((l) => l.name === "agent:needs-human")
-            ? "需人工排查"
-            : issue.comments.totalCount
-              ? "有讨论，进度待核"
-              : "待排查";
+        : pr?.state === "CLOSED"
+          ? "PR #" + pr.number + " 已关闭，未合并"
+          : pr?.state === "OPEN"
+            ? "PR #" +
+              pr.number +
+              (pr.isDraft
+                ? " 草稿"
+                : ready
+                  ? " 待审核"
+                  : pr.review === "CHANGES_REQUESTED"
+                    ? " 待修改"
+                    : pr.review === "APPROVED"
+                      ? " 已审核"
+                      : " 检查未通过或未确认")
+            : labels.some((l) => l.name === "agent:needs-human")
+              ? "需人工排查"
+              : issue.comments.totalCount
+                ? "有讨论，进度待核"
+                : "待排查";
   return {
     ...p,
     author: issue.author?.login,
@@ -152,9 +160,10 @@ export function describe({
     closed: issue.state === "CLOSED",
   };
 }
-function issueCard(dir, repo, p, action) {
+export function issueCard(dir, repo, p, action) {
   const status = action ? (p.release ? "待验收" : "待审核") : p.stage;
   const summary = [
+    p.detail,
     action ? (p.release ? "验收版本与渠道 · " + p.release : "修复检查已通过，请审核 PR #" + p.pr.number) : null,
     "反馈 " + p.count + " 次 · 关联 " + p.records + " 条" + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
     (p.suggested ? "建议优先级" : "优先级") + " · " + priorityLabel(p.priority) + "　负责人 · " + p.owner,
@@ -183,12 +192,13 @@ export function queryCards(dir, repo, rows, q) {
   if (!rows) return message("未能取得完整的最新工单状态，请稍后再查。");
   const filtered = rows.filter(
     (p) =>
+      (!q.repo || (p.repo ?? repo).toLowerCase() === q.repo.toLowerCase()) &&
       (!q.historical || p.historical) &&
       (!q.number || q.number === p.number) &&
       (!q.unassigned || (!p.closed && p.owner === "未指派")),
   );
   if (!filtered.length) return message("当前跟踪清单中没有符合条件的 Bug。");
-  if (q.number) return [issueCard(dir, repo, filtered[0], false)];
+  if (q.number && filtered.length === 1) return [issueCard(dir, filtered[0].repo ?? repo, filtered[0], false)];
   filtered.sort((a, b) => b.count - a.count || b.records - a.records || b.score - a.score || a.number - b.number);
   const repeats = filtered.filter((p) => p.count > 1),
     multiple = filtered.filter((p) => p.records > 1);
@@ -214,7 +224,7 @@ export function queryCards(dir, repo, rows, q) {
     q.repeated && !q.all ? "多条记录的工单" : "工单明细",
     ["工单与现象", suggested ? "反馈/记录 · 建议优先级" : "反馈/记录 · 优先级", "负责人 · 进度"],
     visible.map((p) => [
-      "#" + p.number + " " + p.title,
+      (p.repo ?? "") + "#" + p.number + " " + p.title,
       `${p.count} 次/${p.records} 条 · ${!suggested && p.suggested ? "建议 " : ""}${priorityLabel(p.priority)}`,
       `${p.owner} · ${p.stage}` + (p.unknown ? "（" + p.unknown + " 条待核实）" : ""),
     ]),
@@ -244,8 +254,8 @@ export function finalNotices(c, rows, known) {
   const cards = [];
   for (const p of rows) {
     if (p.accepted || (!p.release && !p.ready)) continue;
-    const key = digest(["final", c.repo, p.number, p.release || [p.pr.number, p.pr.headRefOid]]);
-    if (!known(key)) cards.push({ ...issueCard(c.stateDir, c.repo, p, true), key, fyi: true });
+    const key = digest(["final", p.repo ?? c.repo, p.number, p.release || [p.pr.number, p.pr.headRefOid]]);
+    if (!known(key)) cards.push({ ...issueCard(c.stateDir, p.repo ?? c.repo, p, true), key, fyi: true });
   }
   return cards;
 }

@@ -14,6 +14,8 @@
 
 ## 专群 Bug 联动
 
-仅给承担 Bug 跟踪的仓库设置 Worker 密钥映射中的 `bugBase`（主分支名），并在同一个人仓库的连接器配置中设置 `bugConfig`（专群 AI 配置绝对路径）。先确认两台主机具备该仓库的跟踪清单、专群权限及 `bug.changed` 规则，再给原 Webhook 追加 issues、issue_comment、pull_request_review、check_run、check_suite、status、push，保留 pull_request。其他仓库保持原订阅。
+在 Worker 密文变量 BUG_REPOSITORIES 中按数字仓库 ID 登记 repo、owner 和 base。已有个人仓库复用 PERSONAL_HOOKS 的签名密钥。组织的普通 PR 仍走原入口，给参与 Bug 的组织仓库增加独立的 /events/<数字仓库ID> 订阅，使用该条目专属的随机 key，仅处理 Bug 事件。旧的 bugBase 配置继续兼容。
+
+两台机器连接器的 personal 映射均配置 repo、owner、bugConfig（专群 AI 配置绝对路径），不放签名密钥。先核对两台机器的专群仓库清单和 bug.changed 规则，然后给上述仓库级 Webhook 订阅 issues、issue_comment、pull_request_review、check_run、check_suite、status、push 和 pull_request。其他仓库保持原订阅。
 
 Worker 只提取工单号、关联 PR 号和检查提交号。主分支只处理含工单引用的修复提交。连接器仅在本地跟踪清单命中时提交变更，沿用 GitHub 投递号去重。已授权的专群来源确认路由并持久化后再确认投递。人工登记发布或验收也触发核对。日常查询与草稿流程保持独立。队列数据库和原有消息去重记录跟随主机同步。
