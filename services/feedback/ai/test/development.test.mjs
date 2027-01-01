@@ -106,3 +106,55 @@ test("approval pins the reviewed patch, survives a lost response and never confu
   });
   assert.equal(calls, 1);
 });
+test("a lost pull request receipt is reconciled against the approved commit without another PR", async (t) => {
+  const { publish } = await import("../work-orders.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "order-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const owner = "a".repeat(64),
+    realm = "b".repeat(64),
+    file = join(dir, "access");
+  const p = {
+    owner: [realm + ":" + owner],
+    roles: {},
+    routes: { dm: { realm, platform: "feishu", direct: true, allow: ["develop", "pages"] } },
+  };
+  writeFileSync(file, JSON.stringify(p), { mode: 0o600 });
+  const actor = { actor: owner, conversation: owner, realm, platform: "feishu", route: "dm" };
+  const repository = "sample/test",
+    revision = "c".repeat(40),
+    head = "d".repeat(40),
+    id = "e".repeat(64),
+    tree = "f".repeat(40);
+  const c = {
+    platform: "feishu",
+    access: { file, direct: true, realm, route: "dm" },
+    development: { repository, revision },
+  };
+  const data = { revision, repository, actor, tree, title: "更新", plan: "摘要", tests: "回归", changes: [] };
+  let ref,
+    pr,
+    posts = 0;
+  const api = async (method, path, d) => {
+    const key = path.slice(("repos/" + repository + "/").length);
+    if (key === "git/ref/heads/main") return { object: { sha: revision } };
+    if (key === "git/trees") return { sha: tree };
+    if (key === "git/commits") return { sha: head };
+    if (key === "git/refs") {
+      ref = { ref: d.ref, object: { sha: head } };
+      return ref;
+    }
+    if (key.startsWith("git/matching-refs")) return ref ? [ref] : [];
+    if (key === "git/commits/" + head) return { tree: { sha: tree }, parents: [{ sha: revision }] };
+    if (key === "pulls" && method === "GET") return pr ? [pr] : [];
+    if (key === "pulls" && method === "POST") {
+      posts++;
+      const repo = { full_name: repository };
+      pr = { number: 5, state: "open", head: { ref: d.head, sha: head, repo }, base: { ref: "main", repo } };
+      throw Error("lost_response");
+    }
+    throw Error("unexpected_endpoint");
+  };
+  await assert.rejects(publish(c, id, data, api), /lost_response/);
+  assert.deepEqual(await publish(c, id, data, api), { status: "review", pr: 5, head });
+  assert.equal(posts, 1);
+});

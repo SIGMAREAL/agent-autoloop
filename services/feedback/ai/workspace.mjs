@@ -185,7 +185,7 @@ function correct(db, id, confirm, proof) {
   );
   return { corrected: 1 };
 }
-export function library(c, g, input, source) {
+export function library(c, g, input, source, binding) {
   const { name, columns, rows, confirm, history, query = "", offset = 0 } = z.object(tableInput).strict().parse(input);
   const space = spaceOf(c, g);
   return workspace(c, (db) => {
@@ -207,6 +207,11 @@ export function library(c, g, input, source) {
     const fields = current ? JSON.parse(current.columns) : columns;
     if (confirm && rows) throw Error("separate_confirmation_required");
     const change = rows ? writeRows(db, id, fields, rows, source) : confirm ? correct(db, id, confirm, source) : {};
+    if (
+      binding?.maxRows &&
+      db.prepare("SELECT count(*) n FROM facts WHERE collection=? AND version=1").get(id).n > binding.maxRows
+    )
+      throw Error("collection_limit");
     const data = latest(db, id)
       .map(decode)
       .filter((r) => r.values.some((v) => v.toLowerCase().includes(query.toLowerCase())));

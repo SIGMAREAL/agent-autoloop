@@ -148,6 +148,27 @@ export async function issueConfirmed(db, c, actor, id, body) {
   if (!Array.isArray(result.codes) || result.codes.length !== body.count) throw Error("missing_receipt");
   return result.codes;
 }
+// A bare number elsewhere in a message may be a prefix, an expiry or a per-item limit.
+function hasQuantity(text, count) {
+  const digit = "零一二三四五六七八九";
+  const hundreds = Math.floor(count / 100),
+    tens = Math.floor(count / 10) % 10,
+    ones = count % 10;
+  const written =
+    (hundreds ? digit[hundreds] + "百" : "") +
+    (tens ? (tens === 1 && !hundreds ? "" : digit[tens]) + "十" : hundreds && ones ? "零" : "") +
+    (ones ? digit[ones] : "");
+  const source = text
+    .normalize("NFKC")
+    .replace(/@_user_\d+/g, "")
+    .replaceAll("两", "二")
+    .trim();
+  return Array.from(
+    source.matchAll(
+      /(?<![A-Za-z0-9零一二三四五六七八九十百])(\d+|[零一二三四五六七八九十百]+)\s*(?=个|枚|条|份|张|组|码|邀请码|codes?\b|$)/giu,
+    ),
+  ).some((m) => m[1] === String(count) || m[1] === written);
+}
 export function businessTools(register, z, c, inbox, scope, controls) {
   if (!c.businessFile || !c.access?.direct) return;
   const reply = (data) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
@@ -161,11 +182,9 @@ export function businessTools(register, z, c, inbox, scope, controls) {
       !events[0].message.text.trim().startsWith("确认操作 ")
     ) {
       const message = events[0].message.text;
-      const explicit = message
-        .replace(/@_user_\d+/g, "")
-        .match(/\d+/g)
-        ?.some((v) => Number(v) === request.body.count);
-      return reply(await controls(c, inbox, events[0], "invite", explicit ? request.body : { rehearsal: true }));
+      return reply(
+        await controls(c, inbox, events[0], "invite", hasQuantity(message, request.body.count) ? request.body : {}),
+      );
     }
     const service = load(c.businessFile);
     const result = await execute(inbox.db, service, events[0], request);

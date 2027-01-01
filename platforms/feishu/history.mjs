@@ -198,11 +198,11 @@ export function groupEvidence(inbox, directory, cfg) {
             seen.add(r.id);
             items.push({ ...r, author: names.get(r.sender) });
           }
-        if (!page.has_more) return { items };
+        if (!page.has_more) return { items, directory: [...names] };
         if (!page.page_token) throw Error("history_unavailable");
         page_token = page.page_token;
       }
-      return { items, next: offset + 6 };
+      return { items, directory: [...names], ...(offset >= 60 ? { narrowWindow: true } : { next: offset + 6 }) };
     },
   };
 }

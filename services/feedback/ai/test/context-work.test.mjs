@@ -108,3 +108,98 @@ test("a role granted today must not be counted yesterday", async (t) => {
   );
   assert.equal(result.unknown, 1);
 });
+test("changes made through the management page end the previous assignment", async (t) => {
+  const { c, actor, chat } = fixture(t);
+  const sender = hash("staff");
+  writeFileSync(
+    c.access.file + ".audit",
+    [
+      {
+        at: new Date(20).toISOString(),
+        realm: actor.realm,
+        action: "role_change",
+        result: { target: sender, role: "operations" },
+      },
+      {
+        at: new Date(80).toISOString(),
+        realm: actor.realm,
+        action: "configuration_change",
+        result: { after: { kind: "member", id: sender, role: "开发" } },
+      },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n",
+  );
+  const tools = {};
+  workspaceTools(
+    (name, desc, input, handler) => {
+      tools[name] = handler;
+    },
+    c,
+    {
+      member: async () => true,
+      search: async () => ({
+        items: [10, 70, 90].map((at) => ({ id: hash(String(at)), sender, at, chat, text: "记录" })),
+      }),
+    },
+  );
+  const result = JSON.parse(
+    (await tools.find_evidence({ accountRole: "运营" }, null, [{ actor, id: hash("id") }])).content[0].text,
+  );
+  assert.deepEqual(
+    result.items.map((r) => r.at),
+    [70],
+  );
+});
+test("matching a person uses the whole directory, including people who have not spoken on the first page", async (t) => {
+  const { c, actor, chat } = fixture(t),
+    tools = {},
+    directory = [[hash("a"), "同事"]];
+  workspaceTools(
+    (name, desc, input, handler) => {
+      tools[name] = handler;
+    },
+    c,
+    { member: async () => true, search: async () => ({ items: [], directory, next: 6 }) },
+  );
+  const search = () => tools.find_evidence({ sender: "同事" }, null, [{ actor, id: hash("id") }]);
+  assert.equal(JSON.parse((await search()).content[0].text).next, 6);
+  directory.push([hash("b"), "同事"]);
+  await assert.rejects(search(), /ambiguous/);
+});
+test("projected tables retain their own write rights even for confirmation", async (t) => {
+  const { c, actor, chat, p, save } = fixture(t),
+    tools = {};
+  const api = {
+    member: async () => true,
+    bindings: [
+      {
+        chat,
+        name: "库位",
+        rights: ["labels"],
+        validate: async () => {
+          throw Error("checked");
+        },
+      },
+    ],
+  };
+  workspaceTools((key, d, s, f) => (tools[key] = f), c, api);
+  const { library } = await import("../workspace.mjs");
+  library(
+    c,
+    c.library.groups[0],
+    { name: "库位", columns: ["编号", "位置"], rows: [{ values: ["编号一", "甲"], quote: "编号一 甲" }] },
+    { sender: actor.actor, text: "编号一 甲", at: 10 },
+  );
+  const run = () =>
+    tools.maintain_table({ name: "库位", confirm: "确认更正 abc" }, null, [
+      { actor, id: hash("id"), message: { text: "确认更正 abc" } },
+    ]);
+  await assert.rejects(run(), /access_denied/);
+  p.routes.group.allow.push("labels");
+  save();
+  await assert.rejects(run(), /explicit_confirmation_required/);
+  p.routes.group.disabled = ["labels"];
+  save();
+  await assert.rejects(run(), /access_denied/);
+});
