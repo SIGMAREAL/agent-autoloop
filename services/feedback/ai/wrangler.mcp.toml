@@ -1,0 +1,13 @@
+name = "maozai-mcp"
+main = "remote-edge.mjs"
+compatibility_date = "2026-05-15"
+workers_dev = true
+preview_urls = false
+[vars]
+ORIGIN = "https://maozai-mcp.zhuyuxiang2xpi.workers.dev"
+[[durable_objects.bindings]]
+name = "BRIDGE"
+class_name = "McpBridge"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["McpBridge"]

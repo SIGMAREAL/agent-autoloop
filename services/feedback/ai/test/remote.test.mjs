@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { hash } from "../../../../platforms/core/rbac.mjs";
+import edge from "../remote-edge.mjs";
+import { relay } from "../remote-relay.mjs";
 import { gateway, approve } from "../remote.mjs";
 
 const redirect_uri = "https://chatgpt.com/connector/oauth/test";
@@ -43,8 +45,23 @@ test("web pairing, PKCE, discovery, private tool invocation, live denial and rev
     server.close();
     db.close();
   });
-  const get = (path, opts = {}) =>
-    fetch("http://127.0.0.1:" + server.address().port + path, { redirect: "manual", ...opts });
+  const proxy = relay(server.address().port);
+  const env = {
+    ORIGIN: settings.origin,
+    CONNECTOR: "test",
+    BRIDGE: {
+      idFromName: (id) => id,
+      get: () => ({ fetch: async (_, request) => Response.json(await proxy(JSON.parse(request.body))) }),
+    },
+  };
+  const get = (path, opts = {}) => {
+    const req = new Request(settings.origin + path, opts);
+    if (req.body) req.headers.set("content-length", String(Buffer.byteLength(String(opts.body))));
+    return edge.fetch(req, env);
+  };
+  assert.equal((await get("/bridge", { headers: { upgrade: "websocket" } })).status, 403);
+  assert.equal((await get("/other")).status, 404);
+  await assert.rejects(proxy({ target: "//untrusted.invalid/" }), /invalid_path/);
   const json = (path, obj, headers = {}) =>
     get(path, {
       method: "POST",

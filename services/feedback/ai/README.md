@@ -476,3 +476,7 @@ app 为服务入口软链，releases 为版本目录，template 为固定依赖�
 - open_request 只存放本次提交的材料。每个授权有独立收件箱，重试复用同一 key，同 key 内容改变会拒绝。仅将返回的 deliveryId 交给反馈、工单、文档和素材工具。HTTP 请求上限 12 MiB，含 Base64 编码。原始材料按私有收件箱管理，撤销授权不会删除历史记录。
 - 查询关联私聊附件时用服务器选定的 historyId，锚点为该私聊最新一条已验证记录，仍需平台在线复核。群资料另行校验成员资格、群及个人授权。没有锚点时不能借用其他群的记录。
 - 任务上下文和原消息工具只供平台执行器。Dot 用 my_permissions、manage_access 和原有审批页面，不能以模型输出冒充授权口令。对需要原始私聊确认的业务写入，先展示预览，再由本人在绑定的私聊按原流程确认。后台变更以业务回执为准。
+
+### Cloudflare 入口
+
+也可以用现有看板的 WebSocket 转发机制。安装 services/maozai-ops 的锁定依赖，配置 wrangler.mcp.toml 中的 ORIGIN，保持与 settings.json 的 origin 完全一致。为 MCP 单独生成 32 字节随机十六进制 connectorKey，私下写入 settings.json 和同名 Worker 的 CONNECTOR 密钥。用 wrangler deploy -c wrangler.mcp.toml --keep-vars 发布。密钥只用于主机连接，不能授权业务操作。此模式的单次转发等待上限为 54 秒，超时应先查审计和回执，禁止直接重试写入。

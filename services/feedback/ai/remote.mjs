@@ -6,6 +6,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { authorization, database, approve } from "./remote-auth.mjs";
 import { openTools } from "./mcp.mjs";
+import { relay } from "./remote-relay.mjs";
 import { workers } from "./remote-socket.mjs";
 export { approve };
 
@@ -113,5 +114,9 @@ if (import.meta.main) {
       if (settings.socket) workers(settings.socket, settings.configs, openTools);
     });
     server.requestTimeout = 60000;
+    if (settings.connectorKey) {
+      const { connector } = await import("../../maozai-ops/connector.mjs");
+      connector(settings.origin, { key: settings.connectorKey }, relay(settings.port), 15 * 1024 * 1024);
+    }
   }
 }
