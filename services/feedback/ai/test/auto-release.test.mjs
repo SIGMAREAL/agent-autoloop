@@ -97,7 +97,12 @@ test("the chat may not update its own review, approval, launch configuration or 
     "services/feedback/ai/../secret.mjs",
     "services/feedback/ai/package.json",
     "web/packages/templates/document.jsx",
+    "web/packages/templates/assets/cards.jsx",
+    ...["business", "context-work", "members", "production-data", "provision-business", "governance", "tools"].map(
+      (name) => "services/feedback/ai/" + name + ".mjs",
+    ),
   ])
     assert.equal(allowedChange(path), false);
   assert.equal(allowedChange("services/feedback/ai/workspace.mjs"), true);
+  assert.equal(allowedChange("web/packages/templates/reports/report.jsx"), true);
 });

@@ -213,4 +213,45 @@ test("automatic delivery requires its own approval and resumes after replacing t
     if (status === "shipping") c.development.revision = "d".repeat(40);
   }
   assert.equal(decision(c, actor, next.id).status, "live");
+  const { workspace } = await import("../workspace.mjs");
+  const retry = proposal(c, actor, { ...job, draft: "d".repeat(24) });
+  decision(c, actor, retry.id, "approve");
+  await advance(c, async () => ({ status: "review" }), true);
+  const rejected = { status: "rejected", checks: { review: false, tests: true } };
+  let sync = 0;
+  await advance(c, async () => rejected, true, {
+    notify: async () => {
+      assert.equal(decision(c, actor, retry.id).status, "rejected");
+      sync++;
+      throw Error("no_status_receipt");
+    },
+  });
+  assert.equal(sync, 1);
+  assert.equal(decision(c, actor, retry.id).status, "rejected");
+  const stale = proposal(c, actor, { ...job, draft: "e".repeat(24) });
+  decision(c, actor, stale.id, "approve");
+  await advance(c, async () => ({ status: "paused", resume: "verified" }), true);
+  workspace(c, (db) => db.prepare("UPDATE orders SET updated=unixepoch()-86401 WHERE id=?").run(stale.id));
+  assert.throws(() => decision(c, actor, stale.id, "retry"), /stale_approval/);
+  const lost = proposal(c, actor, { ...job, draft: "f".repeat(24) });
+  decision(c, actor, lost.id, "approve");
+  await advance(c, async () => ({ status: "shipping", merge: "a".repeat(40) }), true);
+  c.development.revision = "e".repeat(40);
+  let networkCalls = 0;
+  await advance(
+    c,
+    async () => {
+      networkCalls++;
+      throw Error("offline");
+    },
+    true,
+    {
+      recover: async (data) => {
+        assert.equal(data.status, "shipping");
+        return { status: "rolled_back", shipment: { healthy: true, revision: data.revision } };
+      },
+    },
+  );
+  assert.equal(networkCalls, 0);
+  assert.equal(decision(c, actor, lost.id).status, "rolled_back");
 });

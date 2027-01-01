@@ -114,18 +114,18 @@ export function decision(c, r, id, choice) {
       (automatic && c.development.delivery !== deliveryVersion) ||
       data.revision !== c.development.revision ||
       data.repository !== c.development.repository;
+    const valid = !stale && Date.now() / 1000 - row.updated < 86400;
     let status = row.status;
     if (choice !== undefined) {
       if (choice === "cancel" && ["proposed", "blocked", "paused"].includes(status)) status = "cancelled";
-      else if (choice === "retry" && status === "paused" && automatic && !stale) {
+      else if (choice === "retry" && status === "paused" && automatic && valid) {
         status = data.resume;
         data.status = status;
         data.failures = 0;
         db.prepare("UPDATE orders SET data=? WHERE id=?").run(JSON.stringify(data), id);
       } else if (
         ((choice === "approve" && status === "proposed") || (choice === "retry" && status === "blocked")) &&
-        !stale &&
-        Date.now() / 1000 - row.updated < 86400
+        valid
       )
         status = "approved";
       else throw Error("stale_approval");
@@ -133,7 +133,7 @@ export function decision(c, r, id, choice) {
     }
     const layout = cardLayout("reply", data.title);
     const pending = ["proposed", "blocked", "paused"].includes(status);
-    const expired = pending && (stale || Date.now() / 1000 - row.updated >= 86400);
+    const expired = pending && !valid;
     const url = data.pr ? "https://github.com/" + data.repository + "/pull/" + data.pr : null;
     layout.children.push(layout.text("status", expired ? "本次批准已失效，请重新生成方案。" : states[status]));
     if (automatic) {
@@ -252,7 +252,7 @@ export async function publish(c, id, data, call = ghRequest) {
   if (pr.head.sha !== head) return { status: "changed" };
   return status(pr);
 }
-export async function advance(c, send = publish, external = false) {
+export async function advance(c, send = publish, external = false, hooks = {}) {
   const row = orders(c, (db) => {
     const r = db
       .prepare(
@@ -266,8 +266,12 @@ export async function advance(c, send = publish, external = false) {
   const data = JSON.parse(row.data);
   let next;
   try {
-    authorize(c, data.actor);
-    next = await send(c, row.id, data);
+    // A previous switch must finish or restore even if GitHub is offline or authorization has since changed.
+    if (external && data.delivery === deliveryVersion && data.status === "shipping") next = await hooks.recover?.(data);
+    if (!next) {
+      authorize(c, data.actor);
+      next = await send(c, row.id, data);
+    }
     next.failures = 0;
   } catch (error) {
     if (external && data.delivery === deliveryVersion) {
@@ -282,9 +286,16 @@ export async function advance(c, send = publish, external = false) {
       );
     } else next = { status: data.pr ? "review" : "blocked" };
   }
-  orders(c, (db) =>
+  const saved = orders(c, (db) =>
     db
       .prepare("UPDATE orders SET data=?,status=?,updated=unixepoch() WHERE id=? AND status='working'")
       .run(JSON.stringify({ ...data, ...next }), next.status, row.id),
   );
+  if (saved.changes && ["verified", "rejected"].includes(next.status)) {
+    try {
+      await hooks.notify?.(data, next);
+    } catch {
+      console.error("delivery_status_unavailable", row.id.slice(0, 10));
+    }
+  }
 }

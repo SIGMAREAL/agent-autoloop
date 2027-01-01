@@ -2,9 +2,10 @@
 export const deliveryVersion = "verified-release-v1";
 export function allowedChange(path) {
   if (typeof path !== "string" || !path.split("/").every((p) => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(p))) return false;
-  if (/^web\/packages\/templates\/(?!document\.jsx$|controls\.jsx$)[\w./-]+\.jsx$/.test(path)) return true;
-  if (!/^services\/feedback\/ai\/(?:test\/)?[\w-]+(?:\.test)?\.(mjs|md)$/.test(path)) return false;
-  return !/\/(auto-release|work-orders|main|authorization|development|controls|manage-access|access-cli|migrate-access|codex-wrapper|bridge|bridge-peer|github|service-actors|intake|mcp)\.mjs$/.test(
+  if (/^web\/packages\/templates\/(messages|reports)\/[\w./-]+\.jsx$/.test(path)) return true;
+  if (/^services\/feedback\/ai\/test\/[\w-]+\.test\.mjs$/.test(path)) return true;
+  if (/^services\/feedback\/ai\/[\w-]+\.md$/.test(path)) return true;
+  return /^services\/feedback\/ai\/(workspace|operations-view|activity|invitation-stats|school-labels|new-user-drag|sheet-import|asset-view|media|view-link|bug-question|bug-status|bug-signals|bug-failure-trail)\.mjs$/.test(
     path,
   );
 }
@@ -52,6 +53,9 @@ export async function releaseStep(job, ports) {
   )
     return changed;
   const shipment = await ports.ship(job.merge);
+  return shipmentState(job, shipment);
+}
+export function shipmentState(job, shipment) {
   let status = "incident";
   if (shipment?.healthy === true) {
     if (shipment.result === "live" && shipment.revision === job.merge) status = "live";

@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 
 spec = importlib.util.spec_from_file_location("ship", Path(__file__).with_name("assistant-ship.py"))
 ship = importlib.util.module_from_spec(spec)
@@ -35,6 +36,23 @@ class Tests(unittest.TestCase):
         fake = Fake()
         fake.fail.update(["activate", "check_previous"])
         self.assertEqual(ship.transaction(fake)[0], "incident")
+
+    def test_local_recovery_never_begins_a_fresh_deploy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install = ship.Install(dict(config=tmp, app=tmp, releases=tmp, template=tmp, origin=""), "a", "b", "c")
+            events = []
+            install.stage = events.append
+            self.assertIsNone(install.run(recover_only=True))
+            state = dict(base="a", revision="b", tree="wrong")
+            ship.save(install.marker, state)
+            with self.assertRaises(RuntimeError):
+                install.run(recover_only=True)
+            self.assertEqual(events, [])
+            state["tree"] = "c"
+            ship.save(install.marker, state)
+            self.assertEqual(install.run(recover_only=True)["result"], "rolled_back")
+            self.assertEqual(install.run(recover_only=True)["revision"], "a")
+            self.assertEqual(events, ["restore", "check_previous"])
 
     def test_ok(self):
         fake = Fake()

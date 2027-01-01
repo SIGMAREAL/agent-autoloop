@@ -149,7 +149,7 @@ class Install:
             if not modules.exists():
                 modules.symlink_to(self.template / sub / "node_modules")
         web = bool(git(previous, "diff", "--name-only", self.base, self.target, "--", "web/"))
-        state = {"previous": str(previous), "web": web, "revision": self.target, "base": self.base}
+        state = {"previous": str(previous), "web": web, "revision": self.target, "base": self.base, "tree": self.tree}
         if web:
             modules = self.folder / "web/node_modules"
             if not modules.exists():
@@ -214,11 +214,14 @@ class Install:
                     if attempt == 7:
                         raise
 
-    def run(self):
+    def run(self, recover_only=False):
         interrupted = self.marker.exists()
+        if recover_only and not interrupted:
+            return None
         if interrupted:
             self.state = read(self.marker)
-            require(self.state["base"] == self.base and self.state["revision"] == self.target)
+            require(self.state["base"] == self.base and self.state["revision"] == self.target
+                    and self.state["tree"] == self.tree)
             if "receipt" in self.state:
                 return self.state["receipt"]
         else:
@@ -233,9 +236,10 @@ class Install:
 
 if __name__ == "__main__":
     os.umask(0o077)
-    file, base, target, tree = sys.argv[1:]
+    file, base, target, tree, *options = sys.argv[1:]
+    require(options in ([], ["--recover-only"]))
     require(all(re.fullmatch("[a-f0-9]{40}", v) for v in (base, target, tree)))
     settings = read(Path(file))
     with (Path(settings["releases"]) / ".ship.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(json.dumps(Install(settings, base, target, tree).run()))
+        print(json.dumps(Install(settings, base, target, tree).run(recover_only=bool(options))))

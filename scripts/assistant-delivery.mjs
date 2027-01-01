@@ -7,7 +7,7 @@ import { hash } from "../platforms/core/rbac.mjs";
 import { loadPlan } from "../packages/a2ui/pages.mjs";
 import { ghRequest } from "../services/feedback/ai/github.mjs";
 import { authorize, advance, publish } from "../services/feedback/ai/work-orders.mjs";
-import { deliveryVersion, releaseStep } from "../services/feedback/ai/auto-release.mjs";
+import { deliveryVersion, releaseStep, shipmentState } from "../services/feedback/ai/auto-release.mjs";
 
 const read = (path) => {
   if (statSync(path).mode & 0o077) throw Error("private_config_required");
@@ -159,25 +159,42 @@ async function release(config, id, d) {
     },
     async ship(merge) {
       trusted(id, d);
-      const { stdout } = await run(
-        "/usr/bin/python3",
-        [fileURLToPath(new URL("./assistant-ship.py", import.meta.url)), process.argv[2], d.revision, merge, d.tree],
-        { timeout: 900000 },
-      );
-      return JSON.parse(stdout);
+      return ship(d, merge);
     },
   };
-  const result = await releaseStep(d, ports);
-  if (result.status === "verified" || result.status === "rejected") {
-    const ok = result.status === "verified";
-    const description = ok ? "隔离测试和独立代码审查均已通过" : "本次改动未通过隔离测试或独立审查";
-    await api(
-      "statuses/" + d.head,
-      { context: "assistant/local-verification", state: ok ? "success" : "failure", description },
-      "POST",
-    );
-  }
-  return result;
+  return releaseStep(d, ports);
+}
+async function ship(d, merge, recover = false) {
+  if (![d.revision, merge, d.tree].every((v) => /^[a-f0-9]{40}$/.test(v))) throw Error("invalid_commit");
+  const { stdout } = await run(
+    "/usr/bin/python3",
+    [
+      fileURLToPath(new URL("./assistant-ship.py", import.meta.url)),
+      process.argv[2],
+      d.revision,
+      merge,
+      d.tree,
+      ...(recover ? ["--recover-only"] : []),
+    ],
+    { timeout: 900000 },
+  );
+  return JSON.parse(stdout);
 }
 process.umask(0o077);
-await advance(c, release, true);
+await advance(c, release, true, {
+  async recover(d) {
+    const receipt = await ship(d, d.merge, true);
+    return receipt && shipmentState(d, receipt);
+  },
+  async notify(d, result) {
+    if (!/^[a-f0-9]{40}$/.test(d.head)) throw Error("invalid_commit");
+    const ok = result.status === "verified";
+    const description = ok ? "隔离测试和独立代码审查均已通过" : "本次改动未通过隔离测试或独立审查";
+    await ghRequest(
+      "POST",
+      "repos/" + runtime.repository + "/statuses/" + d.head,
+      { context: "assistant/local-verification", state: ok ? "success" : "failure", description },
+      { timeoutMs: 30000 },
+    );
+  },
+});

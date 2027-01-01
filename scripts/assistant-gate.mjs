@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, linkSync } from "node:fs";
 import { git, DIFF } from "../plugins/delivery/project.ts";
 import { runReviewer, isActionable } from "../plugins/delivery/reviewer.ts";
 import { allowedChange } from "../services/feedback/ai/auto-release.mjs";
@@ -11,6 +11,12 @@ if (!/^[1-9]\d*$/.test(number) || ![revision, head, tree].every((v) => /^[a-f0-9
   throw Error("bad_request");
 const { repository, model } = JSON.parse(readFileSync(file, "utf8"));
 if (!/^[\w-]+\/[\w.-]+$/.test(repository)) throw Error("bad_repository");
+// A retry after a lost SSH response must reuse the verdict on the same immutable candidate.
+const saved = file + "." + head + ".verdict";
+if (existsSync(saved)) {
+  console.log(readFileSync(saved, "utf8"));
+  process.exit(0);
+}
 const root = join(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "review-"));
 try {
@@ -63,7 +69,14 @@ try {
         .join("\n")
         .slice(0, 1800);
   }
-  console.log(JSON.stringify(receipt));
+  const temp = join(dir, "receipt");
+  writeFileSync(temp, JSON.stringify(receipt), { mode: 0o600 });
+  try {
+    linkSync(temp, saved);
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+  }
+  console.log(readFileSync(saved, "utf8"));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
