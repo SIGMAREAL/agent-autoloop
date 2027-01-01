@@ -1,11 +1,14 @@
+import { Agent } from "node:https";
 import WebSocket from "ws";
 export function connector(origin, cfg, run, maxPayload = 16384) {
   if (!/^[a-f0-9]{64}$/.test(cfg.key)) throw Error("bad_connector_config");
   let delay = 1000;
+  const agent = process.env.NODE_USE_ENV_PROXY === "1" ? new Agent({ proxyEnv: process.env }) : undefined;
   function start() {
     const ws = new WebSocket(origin.replace("https:", "wss:") + "/bridge", {
       headers: { Authorization: "Bearer " + cfg.key },
       handshakeTimeout: 16000,
+      agent,
       maxPayload,
     });
     let heartbeat,
