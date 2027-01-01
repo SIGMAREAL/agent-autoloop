@@ -245,6 +245,8 @@ MCP 服务不区分调用方，都按本人记录（`answer` 记成本人，`emi
 
 `agent-autoloop key remove <source|worker|channel|owner> <名字>` 立即收回对应密钥，长轮询和日志订阅也立即失效；已经领到的活仍可用这一轮的独立 token 交结果。
 
+需要多台电脑分担反馈助手的 Codex 任务时，先读 [执行池部署说明](../../services/feedback/ai/POOL.md)。中台、收件箱和业务工具保留一份，执行节点只主动连接。
+
 ## 放到服务器、加电脑
 
 手机要批卡片、别人的 Webhook 要进来时，把中台放到一台有公网的机器上：

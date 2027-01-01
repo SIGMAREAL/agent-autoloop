@@ -11,10 +11,9 @@ if (!configPath) throw new Error("feedback_config_required");
 let config = bindConfig(JSON.parse(readFileSync(configPath, "utf8")));
 const adapter = permissions(config);
 let args = process.argv.slice(2);
-const remote =
-  args[0] === "exec" && process.env.AGENT_FEEDBACK_PEER
-    ? JSON.parse(readFileSync(process.env.AGENT_FEEDBACK_PEER, "utf8"))
-    : null;
+const remote = process.env.AGENT_FEEDBACK_PEER
+  ? JSON.parse(readFileSync(process.env.AGENT_FEEDBACK_PEER, "utf8"))
+  : null;
 if (args[0] === "exec") {
   if (config.members)
     config = (await import("./members.mjs")).memberContext(config, process.env.AGENT_AUTOLOOP_CONTEXT);
@@ -141,7 +140,15 @@ if (args[0] === "exec") {
 ) {
   throw new Error("feedback_codex_command_not_allowed");
 }
-const bridge = remote ? launch(remote, args, configPath) : null;
+if (remote?.socket && args[0] !== "exec") {
+  const { poolStatus } = await import("./pool-protocol.mjs");
+  const state = await poolStatus(remote.socket);
+  console.log(JSON.stringify(state));
+  process.exit(state.idle.length + state.busy.length > 0 ? 0 : 1);
+}
+// The worker keeps the head and tail even if a model produces a very long transcript.
+if (remote?.socket) writeSync(1, '{"type":"bridge.guard"}\n');
+const bridge = remote && args[0] === "exec" ? launch(remote, args, configPath) : null;
 const child = bridge?.child ?? spawn(config.codexProgram, args, { stdio: ["inherit", "pipe", "inherit"] });
 const transfers = new Map(),
   recalled = new Set();
@@ -275,8 +282,9 @@ child.once("close", async (code, signal) => {
         }) + "\n",
       );
       console.error("feedback_decision_missing");
-      process.exit(1);
+      code = 1;
     }
   }
+  if (remote?.socket && (!bridge.pending || (code === 0 && lastMessage))) writeSync(1, '{"type":"bridge.verified"}\n');
   process.exit(code ?? 1);
 });

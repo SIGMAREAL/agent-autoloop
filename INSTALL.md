@@ -79,6 +79,8 @@ agent-autoloop up
 
 PATH 没有命令时，把 `agent-autoloop` 换成安装器打印的完整路径。临时测试使用假的通知程序或通道，Windows 也不要弹真实通知；不要给已在线的飞书应用再开监听。
 
+反馈助手跨网执行请参阅[多节点安装与回退](services/feedback/ai/POOL.md)。
+
 ## 验证
 
 先查看安装和连接情况，再用真实 Agent 跑完整问答：

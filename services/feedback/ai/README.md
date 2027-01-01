@@ -1,5 +1,7 @@
 # Agent Autoloop + Codex 反馈分诊
 
+[云端调度和多台 Mac 执行 Codex](POOL.md)涵盖跨网接单、复用现有权限、Dot 回源、故障处理与回退。
+
 ## 可选的运营问答
 
 只开放汇总时，在私有配置中设置 `"operationsStats": { "sshHost": "operator-production-alias", "readonlyRole": "operator_readonly_login" }`，不启用 `newUserDrag` 和 `rawProductionData`。将 [统计查询说明](operations-instructions.md) 加入对应规则。群聊从明细切到汇总时使用新的 Agent 名称，避免续接含旧明细的对话。

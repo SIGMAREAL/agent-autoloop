@@ -1,5 +1,5 @@
 import { readFileSync, lstatSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -16,12 +16,21 @@ export function gateway(settings) {
   const issuerUrl = new URL(origin);
   if (origin !== issuerUrl.origin || issuerUrl.protocol !== "https:" || !/^[0-9a-f]{64}:[0-9a-f]{64}$/.test(subject))
     throw Error("invalid_binding");
+  const secret = settings.originSecret;
+  if (secret !== undefined && (settings.connectorKey || !/^[a-f0-9]{64}$/.test(secret)))
+    throw Error("invalid_origin_secret");
   const resource = new URL("/mcp", origin);
   const db = database(settings.db),
     provider = authorization(db, resource, subject);
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
+    if (secret) {
+      const key = req.headers["x-origin-key"];
+      if (!/^[a-f0-9]{64}$/.test(key) || !timingSafeEqual(Buffer.from(key), Buffer.from(secret)))
+        return res.sendStatus(403);
+      delete req.headers["x-origin-key"];
+    }
     res.set({
       "Cache-Control": "no-store",
       // A no-referrer form can send Origin: null. Only the pairing page posts back to this host.

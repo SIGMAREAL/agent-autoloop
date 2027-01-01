@@ -22,6 +22,8 @@
 - **一行配置接新 Agent。** 不需要 SDK，也不需要改 Agent 源码，能接收提示词并打印最后一条回复的命令行工具都能接。
 - **前端独立部署。** [网页工作区](web/README.md)集中维护助手页面。中台可以独立运行。 需要你拍板时把卡片推到飞书、钉钉、企微、Slack、Discord 或桌面通知；想看全局进展，敲一行命令。
 
+反馈助手支持[云端调度和多台 Mac 执行 Codex](services/feedback/ai/POOL.md)，每台电脑主动连接，业务工具在中心端运行。
+
 ## 上手
 
 支持 Windows、macOS 和 Linux。需要 Node 24 或更新、Git，以及一个已经登录的命令行 Agent；macOS/Linux 还需要 curl，不需要 GitHub 账号。也可以把[安装说明](INSTALL.md)交给你的 Agent。
