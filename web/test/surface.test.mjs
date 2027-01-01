@@ -53,3 +53,50 @@ test("interleaved records retain their original order and position within a cate
     rows,
   );
 });
+
+test("a report highlights only a single declared total and never sums channels", async () => {
+  const { reportSummary } = await import("../packages/templates/components/summary.mjs");
+  const table = {
+    type: "Text",
+    text: "| 渠道 | 注册 | 成功 |\n|---|---|---|\n| 官网 | 11 | 9 |\n| 商店 | 4 | 2 |\n| 合计 | 13 | 10 |",
+  };
+  const summary = (...children) => reportSummary({ type: "Column", children });
+  assert.deepEqual(summary(table), [
+    { label: "注册", value: "13" },
+    { label: "成功", value: "10" },
+  ]);
+  assert.equal(summary(table, table), undefined);
+  assert.equal(summary(table, { type: "MetricStrip" }), undefined);
+  assert.equal(summary({ ...table, text: table.text.replace("合计", "其他") }), undefined);
+});
+
+test("the library resolves all examples without a session and renders the production report components", async () => {
+  const { buildSync } = await import("esbuild");
+  const { outputFiles } = buildSync({
+    stdin: {
+      resolveDir: import.meta.dirname,
+      loader: "jsx",
+      contents: `
+ import {library} from "../packages/templates/components/library.jsx";
+ import {renderToStaticMarkup} from "react-dom/server.edge";
+ export default renderToStaticMarkup(await library());
+ `,
+    },
+    jsx: "automatic",
+    platform: "node",
+    minify: true,
+    format: "esm",
+    bundle: true,
+    write: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const { default: html } = await import(
+    "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
+  ).catch((e) => {
+    throw new Error(e.message);
+  });
+  assert.match(html, /数据明细/);
+  assert.match(html, /注册到创建成功/);
+  assert.match(html, /筛选表格/);
+  assert.doesNotMatch(html, /\/v\/[a-f0-9]{64}|\/s\/[a-zA-Z0-9_-]{43}/);
+});

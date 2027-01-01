@@ -47,3 +47,17 @@ test("the same status on a Dot link must not start a Feishu sign-in", async () =
   );
   await assert.rejects(request("view"), { status: 403, operation: true });
 });
+
+test("the public component library cannot open a private view or use the API", async () => {
+  const { default: edge } = await import("../../services/maozai-ops/edge.mjs");
+  const page = route("/components");
+  assert.deepEqual(page, { kind: "components" });
+  assert.throws(() => viewClient(page));
+  const env = { ASSETS: { fetch: (url) => new Response(url.pathname) } };
+  const open = (path, method = "GET") =>
+    edge.fetch(new Request("https://maozai-ops.zhuyuxiang2xpi.workers.dev" + path, { method }), env);
+  assert.equal(await (await open("/components")).text(), "/");
+  for (const path of ["/components/", "/components/v/" + view, "/components?view=" + view])
+    assert.notEqual((await open(path)).status, 200);
+  assert.notEqual((await open("/components", "POST")).status, 200);
+});

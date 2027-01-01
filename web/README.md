@@ -37,3 +37,9 @@ npm run web:test
 - [会话和报表](../services/maozai-ops/README.md) 的 `/v/<id>` 仍向本站 `/api` 请求，服务端每次核验原会话权限。
 - [素材库](../services/maozai-assets/README.md) 的 `/s/<token>` 从服务端已授权的清单渲染。有效期、预览和原文件下载仍由素材 Worker 校验，禁用脚本也可以下载。
 - 同一提交构建成功后，在两个 Worker 目录各执行一次 `wrangler deploy --keep-vars`。单独执行任一 Worker 的 `npm run deploy` 会先调用同一构建，再发布该 Worker。
+
+## 助手组件库
+
+打开 [组件库](https://maozai-ops.zhuyuxiang2xpi.workers.dev/components) 或问助手「我要看下组件库」。这个固定地址只展示本地示例，表单只试填。个人报表和素材分享继续使用原链接和权限。
+
+五套模板及其组件预览清单登记在 `packages/a2ui/design.mjs`。网页先解析 A2UI，再用 `web/packages/templates` 的 Kumo 组件渲染。消息平台使用同一份数据和平台原生控件。新报表复用 DataGrid、MetricStrip 和 Series，页面只适配数据和交互。组件库和业务页引用相同实现。运行 `npm run lint` 检查组件归属、模板和工具权限。

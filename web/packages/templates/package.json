@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./components": "./components/library.jsx",
     "./controls": "./controls.jsx",
     "./document": "./document.jsx",
     "./report": "./reports/report.jsx",

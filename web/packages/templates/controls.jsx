@@ -3,7 +3,8 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Switch } from "@cloudflare/kumo/components/switch";
-import { Table } from "@cloudflare/kumo/components/table";
+import { DataGrid } from "./components/table.jsx";
+import { MetricStrip } from "./components/metric.jsx";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import {
@@ -55,7 +56,7 @@ function History({ meta }) {
     </aside>
   );
 }
-function InvitationDraft({ meta, draft, submit, busy }) {
+export function InvitationDraft({ meta, draft, submit, busy }) {
   const [values, set] = useState({ batchLabel: "", prefix: "", note: "", count: "", maxUses: 1, ...draft });
   const invalid =
     !Number.isSafeInteger(+values.count) ||
@@ -83,7 +84,7 @@ function InvitationDraft({ meta, draft, submit, busy }) {
       <LayerCard className="desk-panel">
         <div className="desk-line">
           <h2>{meta.rehearsal ? "试填邀请码" : ready ? "确认本次创建" : "创建邀请码"}</h2>
-          <Badge variant="secondary">仅本人可管理</Badge>
+          <Badge variant="secondary">{meta.rehearsal ? "不创建真实邀请码" : "仅本人可管理"}</Badge>
         </div>
         <div className="desk-fields">
           {fields.map(([key, name, hint, max]) => (
@@ -230,21 +231,14 @@ function Batch({ batch, meta, notify }) {
           )}
         </div>
       </div>
-      <div className="desk-metrics">
-        {[
+      <MetricStrip
+        items={[
           ["邀请码", rows.length, "个"],
           ["已用次数", valid ? uses : "—", "次"],
           ["剩余次数", valid ? left : "—", "次"],
           ["去重注册", batch.signups ?? "—", "人"],
-        ].map(([k, v, u]) => (
-          <LayerCard key={k}>
-            <small>{k}</small>
-            <div>
-              <b>{v}</b> {u}
-            </div>
-          </LayerCard>
-        ))}
-      </div>
+        ].map(([label, value, unit]) => ({ label, value, unit }))}
+      />
       {valid && (
         <div className="usage">
           <div style={{ width: Math.min(100, (uses * 100) / capacity) + "%" }} />
@@ -269,35 +263,27 @@ function Batch({ batch, meta, notify }) {
           <small>共 {shown.length} 个</small>
         </div>
         <div className="scroll">
-          <Table aria-label="本批次邀请码">
-            <Table.Header>
-              <Table.Row>
-                {["邀请码", "状态", "已用 / 上限", "注册人数", ""].map((t) => (
-                  <Table.Head key={t}>{t}</Table.Head>
-                ))}
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {shown.map((r) => (
-                <Table.Row key={r.code}>
-                  <Table.Cell>
-                    <code>{r.code}</code>
-                    <span className="desk-mobile-copy">{btn("复制", CopyIcon, () => copy([r]), false, "ghost")}</span>
-                  </Table.Cell>
-                  <Table.Cell>
-                    <span className="desk-state" data-active={r.status === "active"}>
-                      {state(r)}
-                    </span>
-                  </Table.Cell>
-                  <Table.Cell>
-                    {r.uses ?? "—"} / {r.maxUses}
-                  </Table.Cell>
-                  <Table.Cell>{r.signups ?? "—"}</Table.Cell>
-                  <Table.Cell>{btn("复制", CopyIcon, () => copy([r]), false, "ghost")}</Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table>
+          <DataGrid
+            label="本批次邀请码"
+            columns={["邀请码", "状态", "已用 / 上限", "注册人数", ""].map((name) => ({ name }))}
+            rows={shown.map((r) => ({
+              id: r.code,
+              cells: [
+                <>
+                  <code>{r.code}</code>
+                  <span className="desk-mobile-copy">{btn("复制", CopyIcon, () => copy([r]), false, "ghost")}</span>
+                </>,
+                <span className="desk-state" data-active={r.status === "active"}>
+                  {state(r)}
+                </span>,
+                <>
+                  {r.uses ?? "—"} / {r.maxUses}
+                </>,
+                r.signups ?? "—",
+                btn("复制", CopyIcon, () => copy([r]), false, "ghost"),
+              ],
+            }))}
+          />
         </div>
         {!shown.length && <p className="desk-empty">没有匹配的邀请码</p>}
       </LayerCard>

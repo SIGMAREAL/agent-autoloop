@@ -23,7 +23,11 @@ const bundle = await build({
   write: false,
 });
 const styles = (...files) => files.map((file) => readFileSync(file, "utf8")).join("\n");
-const base = styles("node_modules/@cloudflare/kumo/dist/styles/kumo-standalone.css", "packages/ui/design.css");
+const base = styles(
+  "node_modules/@cloudflare/kumo/dist/styles/kumo-standalone.css",
+  "packages/ui/design.css",
+  "packages/templates/components/gallery.css",
+);
 function publish(dir, entry, css) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir + "/chunks", { recursive: true });

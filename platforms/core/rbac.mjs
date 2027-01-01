@@ -56,6 +56,7 @@ export const tools = {
   pair_browser: "pages",
   operate: "pages",
   read_context: "chat",
+  show_component_library: "pages",
   compose_answer: "pages",
   reply_settings: "self",
   find_evidence: "knowledge",

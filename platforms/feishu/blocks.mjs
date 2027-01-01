@@ -1,6 +1,6 @@
 import { nativeTable } from "./tables.mjs";
 import { z } from "zod";
-import { gap } from "@agent-autoloop/a2ui/design";
+import { gap, timeline } from "@agent-autoloop/a2ui/design";
 import { imageKey } from "./upload.mjs";
 import { durationLabel, previewLimit, shareUrl } from "@agent-autoloop/a2ui/media-types";
 
@@ -82,14 +82,10 @@ async function pictures(payload, media, surface) {
   return body;
 }
 function steps({ stage }) {
-  const states = {
-    queued: "● 已接收 ━━ ○ 处理中 ── ○ 完成",
-    working: "✓ 已接收 ━━ ● 处理中 ── ○ 完成",
-    done: "✓ 已接收 ━━ ✓ 已处理 ━━ ✓ 完成",
-    stopped: "✓ 已接收 ━━ × 已停止",
-  };
-  if (!Object.hasOwn(states, stage)) throw Error("invalid_stage");
-  return [plain(states[stage], "notation")];
+  const text = timeline(stage)
+    .map(({ label, mark, line }) => (line ? line + " " : "") + mark + " " + label)
+    .join(" ");
+  return [plain(text, "notation")];
 }
 export function renderBlock(type, data, media, surface) {
   switch (type) {

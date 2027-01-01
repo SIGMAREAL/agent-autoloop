@@ -2,6 +2,18 @@ import { parse } from "@babel/parser";
 import { posix } from "node:path";
 import { isBuiltin } from "node:module";
 
+const componentFiles = new Map([
+  ["MetricStrip", "components/metric.jsx"],
+  ["DataGrid", "components/table.jsx"],
+  ["FilterTable", "components/table.jsx"],
+  ["Series", "components/chart.jsx"],
+  ["Comparison", "components/blocks.jsx"],
+  ["Entity", "components/blocks.jsx"],
+  ["Timeline", "components/blocks.jsx"],
+  ["Gallery", "assets/cards.jsx"],
+  ["InvitationDraft", "controls.jsx"],
+  ["RichText", "messages/rich-text.jsx"],
+]);
 const shared =
   /^(?:@agent-autoloop\/(?:a2ui|platform-core)|@modelcontextprotocol\/sdk|@a2ui\/web_core|esbuild|zod|ws)(?:\/|$)/;
 export function checkImports(path: string, source: string, errors: string[]) {
@@ -27,6 +39,19 @@ export function checkImports(path: string, source: string, errors: string[]) {
       return;
     }
     if (layer === "web") {
+      if (/^@cloudflare\/kumo(?:\/index)?$/.test(s)) fail("A2UI 请从 Kumo 子模块导入");
+      if (
+        /^@cloudflare\/kumo\/components\/table(?:[./]|$)/.test(s) &&
+        path !== "web/packages/templates/components/table.jsx"
+      )
+        fail("A2UI 表格请用 DataGrid");
+      if (
+        /^(?:echarts|@cloudflare\/kumo\/components\/chart)(?:[./]|$)/.test(s) &&
+        path !== "web/packages/templates/components/chart.jsx"
+      )
+        fail("A2UI 图表请用 Series");
+      if (path === "web/packages/templates/components/library.jsx" && s.includes("api-client"))
+        fail("A2UI 组件库只能使用示例数据");
       if (/^@(slack|larksuiteoapi)\//.test(s)) fail(s);
       if (s.includes("platforms/") || (s.startsWith("@agent-autoloop/") && !shared.test(s))) fail(s);
       return;
@@ -78,6 +103,35 @@ export function checkImports(path: string, source: string, errors: string[]) {
     if (Array.isArray(n)) {
       n.forEach(visit);
       return;
+    }
+    if (layer === "web") {
+      const tag =
+        n.type === "JSXOpeningElement"
+          ? n.name?.name
+          : n.type === "CallExpression" &&
+              ["createElement", "jsx", "jsxs"].includes(n.callee?.name ?? n.callee?.property?.name)
+            ? n.arguments[0]?.value
+            : undefined;
+      if (["table", "thead", "tbody", "tr", "th", "td"].includes(tag)) fail("A2UI 表格请用 DataGrid");
+      if (n.type === "FunctionDeclaration" || n.type === "VariableDeclarator") {
+        const owner = componentFiles.get(n.id?.name);
+        if (owner && path !== "web/packages/templates/" + owner) fail("A2UI 组件已在 " + owner + " 定义");
+        if (
+          n.init?.type === "ArrayExpression" &&
+          n.init.elements.some(
+            (e: any) =>
+              e?.properties?.some((p: any) => p.key?.name === "ids") &&
+              e.properties.some((p: any) => p.key?.name === "name"),
+          )
+        )
+          fail("A2UI 模板只在 packages/a2ui 登记");
+      }
+      if (
+        path === "web/packages/templates/components/library.jsx" &&
+        n.type === "CallExpression" &&
+        (n.callee?.name === "fetch" || n.callee?.property?.name === "fetch")
+      )
+        fail("A2UI 组件库不可请求业务数据");
     }
     let arg;
     if (["ImportDeclaration", "ExportAllDeclaration", "ExportNamedDeclaration"].includes(n.type)) arg = n.source;

@@ -4,6 +4,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { SunIcon, MoonIcon, SignOutIcon, LinkIcon, CheckIcon, XIcon } from "@phosphor-icons/react";
 import { brandIcon } from "./brand.mjs";
+export { brandIcon };
 export function useTheme() {
   const [dark, setDark] = useState(() => {
     try {

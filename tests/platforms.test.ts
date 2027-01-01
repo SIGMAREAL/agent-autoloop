@@ -99,3 +99,21 @@ test("old built-in channel names still resolve without a user-installed override
     assert.equal(legacy.default, (await import("../platforms/" + id + "/channel.ts")).default);
   }
 });
+
+test("web surfaces cannot fork table, metrics, chart or template implementations", () => {
+  for (const source of [
+    "export default ()=><table/>",
+    'import {Table as Grid} from "@cloudflare/kumo/components/table"',
+    'import {Chart} from "@cloudflare/kumo"',
+    'const render=()=>React.createElement("table")',
+    'import("echarts/core")',
+    "export function MetricStrip(){}",
+    'const templates=[{name:"Extra",ids:["extra"]}]',
+  ]) {
+    assert.match(lint(new Map([["web/apps/assistant/extra.jsx", source]])).join(" "), /A2UI/, source);
+  }
+  assert.deepEqual(
+    lint(new Map([["web/apps/assistant/app.jsx", 'import {DataGrid} from "@maozai/templates/components";']])),
+    [],
+  );
+});
