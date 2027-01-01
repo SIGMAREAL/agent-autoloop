@@ -16,7 +16,7 @@ import {
   validId,
   validKey,
 } from "./pool-protocol.mjs";
-export function joinPool({ url, id, token, peerFile, caFile, maxLoadPerCore }) {
+export function joinPool({ url, id, token, peerFile, caFile, revision, maxLoadPerCore }) {
   const u = new URL(url);
   if (
     !validId(id) ||
@@ -46,7 +46,7 @@ export function joinPool({ url, id, token, peerFile, caFile, maxLoadPerCore }) {
     const ws = (current = new WebSocket(url, {
       ca,
       rejectUnauthorized: true,
-      headers: { authorization: "Bearer " + token, "x-node-id": id },
+      headers: { authorization: "Bearer " + token, "x-node-id": id, ...(revision ? { "x-release": revision } : {}) },
       maxPayload: maxFrame,
       perMessageDeflate: false,
       handshakeTimeout: 8000,
