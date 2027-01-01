@@ -26,7 +26,14 @@ const member = ["chat", "self"];
 const ops = ["statistics", "invite", "labels", "pages"];
 const dev = ["issues", "pulls", "bugs"];
 const admin = ["business", "roles", "audit", "jobs", "configuration"];
+const analytics = ["posthog_analytics"];
+const managers = ["posthog_detail", "posthog_cohorts", "posthog_membership", "posthog_targets", "posthog_reports"];
 const restricted = [
+  "posthog_properties",
+  "posthog_rollouts",
+  "posthog_experiments",
+  "posthog_errors",
+  "posthog_replay",
   "knowledge",
   "maintain",
   "raw",
@@ -42,12 +49,12 @@ const restricted = [
   "notify",
   "receive",
 ];
-const all = [...member, ...ops, ...dev, ...admin, ...restricted];
+const all = [...member, ...ops, ...dev, ...admin, ...analytics, ...managers, ...restricted];
 const rights = {
   member,
-  operations: [...member, ...ops],
-  developer: [...member, ...dev],
-  admin: [...member, ...ops, ...dev, ...admin],
+  operations: [...member, ...ops, ...analytics],
+  developer: [...member, ...dev, ...analytics],
+  admin: [...member, ...ops, ...dev, ...admin, ...analytics, ...managers],
   superadmin: all,
 };
 export const tools = {
@@ -92,6 +99,8 @@ export const tools = {
   manage_access: "configuration",
   create_invitations: "invite",
   invitation_workspace: "invite",
+  service_query: "chat",
+  service_change: "pages",
   business_catalog: "business",
   business_operation: "business",
 };

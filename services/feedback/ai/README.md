@@ -514,3 +514,13 @@ app 为服务入口软链，releases 为版本目录，template 为固定依赖�
 也可以用现有看板的 WebSocket 转发机制。安装 services/maozai-ops 的锁定依赖，配置 wrangler.mcp.toml 中的 ORIGIN，保持与 settings.json 的 origin 完全一致。为 MCP 单独生成 32 字节随机十六进制 connectorKey，私下写入 settings.json 和同名 Worker 的 CONNECTOR 密钥。用 wrangler deploy -c wrangler.mcp.toml --keep-vars 发布。密钥只用于主机连接，不能授权业务操作。此模式的单次转发等待上限为 54 秒，超时应先查审计和回执，禁止直接重试写入。
 
 连接成功后请在 ChatGPT 插件详情中展开应用，核实读写工具清单。若显示暂无工具，先检查服务日志中的 tools/list，再在设置中刷新工具。导出清单时内联本地引用，省略客户端不兼容的 Unicode 类和十六进制控制字符正则，执行时仍使用原始 Zod 规则。主机日志只记录协议操作、字节数、状态与请求编号，按编号对照权限审计中的 tool_result。手机发送气泡和工具列表均不能证明调用成功。
+
+### PostHog 项目接入
+
+私聊配置中的 `integrations.posthog` 指定 `readKeyFile`、`writeKeyFile`、`visibleProperties`、`writableProperties`、`matchAccounts`、`rolloutHost` 与 `rolloutViaSSH`。项目固定为美国区 783473。每台机器独立保管两把不同的服务账号密钥，目录 0700、文件 0600。读密钥选 Query、Cohort、Person、Feature flag、Dashboard、Insight、Experiment、Error tracking、Session recording 的 Read。写密钥只选 Cohort、Person、Dashboard、Insight、Experiment、Error tracking 的 Write。授权限当前项目，桌面灰度只走 Build Host。写密钥可拥有相应读取范围，但查询与复核始终用读密钥。
+
+在 private 和 members 两条私聊路由的 allow 中登记 manage-access.mjs 中的 posthog_ 权限，按现有成员管理页单独授权或撤回。运营和开发默认能读分析，管理员另可看开关条件、编辑分群和报表。查看或变更用户信息、成员和查看回放还需用户明细权限。用账号核对业务昵称另需 raw，未授权时仅显示获准查看的 PostHog 数据。用户属性只有同时在可见与可写列表中才可改。普通成员默认无权限。所有写入需 pages。
+
+service_query 每次最多展示 20 条资源或 50 行汇总，more 表示仍有数据。分群成员、功能开关条件和实际事件分别查询。service_change 仅允许单条变更，网页确认前复核权限、目标和原值，提交后重新读取。静态成员核对最多 50 页，无法确认时停止。回执无法确认时应先读最新记录，禁止自动重发。删除、批量导出、账户管理均未开放。
+
+rolloutHost 必须是 Build Host 本机地址。另一台启用 rolloutViaSSH，通过已验证的 SSH 主机密钥调用已部署的 rollout-host.mjs，只传操作参数。主机端复核 expected，令牌只在主机进程内使用。两端须使用匹配的发布版本。关闭接入时移除两台机器的 integrations.posthog，撤销对应密钥并核查未完成操作。

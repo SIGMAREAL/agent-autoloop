@@ -1,3 +1,4 @@
+import { authorizeService, commitService } from "./services.mjs";
 import { describe } from "../../../packages/a2ui/operation.mjs";
 // The URL identifies a private resource. Neither it nor a callback supplies an actor or a write payload.
 import { DatabaseSync } from "node:sqlite";
@@ -39,11 +40,11 @@ export function checkControl(c, r, kind) {
     r.realm !== c.access.realm ||
     r.actor !== r.conversation ||
     c.platform !== r.platform ||
-    !["invite", "access", "business"].includes(kind)
+    !["invite", "access", "business", "service"].includes(kind)
   )
     throw Error("access_denied");
   requireRight(c.access.file, r, "pages");
-  const v = requireRight(c.access.file, r, kind === "access" ? "configuration" : kind);
+  const v = requireRight(c.access.file, r, kind === "access" ? "configuration" : kind === "service" ? "chat" : kind);
   if (kind === "access" && v.role !== "superadmin") throw Error("access_denied");
 }
 function database(dir) {
@@ -89,7 +90,7 @@ function manager(c, r, db, deps) {
 }
 async function preview(kind, body, admin) {
   const expires = Date.now() + 600000;
-  if (kind === "business") return { body, status: "pending", expires };
+  if (kind === "business" || kind === "service") return { body, status: "pending", expires };
   if (kind === "invite") {
     const fields = inviteBody.parse(body);
     if (fields.prefix) fields.prefix = fields.prefix.toUpperCase();
@@ -173,6 +174,7 @@ export async function openControl(c, event, kind, args, deps = {}) {
       } else if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
       else if (
         kind === "business" ||
+        kind === "service" ||
         (kind === "invite" && args.count) ||
         (kind === "access" && (args.role || args.permission))
       )
@@ -198,6 +200,7 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
   const db = database(c.viewStore);
   try {
     let item = read(db, id);
+    if (item.kind === "service") authorizeService(c, r, item.body.input.action, true);
     if (
       item.kind !== plan.kind ||
       (deps.ref && deps.ref !== item.ref) ||
@@ -211,7 +214,11 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
       const admin = manager(c, r, db, deps);
       if (rev !== item.rev || ["running", "uncertain", "complete"].includes(item.status)) throw Error("stale_control");
       if (op === "preview") {
-        if (item.kind === "business" || (plan.grant && item.kind === "access" && item.boundChange))
+        if (
+          item.kind === "business" ||
+          item.kind === "service" ||
+          (plan.grant && item.kind === "access" && item.boundChange)
+        )
           throw Error("stale_control");
         const next = await preview(item.kind, body, admin);
         checkControl(c, r, item.kind);
@@ -231,7 +238,10 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
           item = update(db, item, { status: "running" });
           await globalThis.autoloopPersist?.();
           try {
-            if (item.kind === "business") {
+            if (item.kind === "service") {
+              const receipt = await commitService(c, r, item.body);
+              item = update(db, item, { status: "complete", receipt, notice: "操作已完成" });
+            } else if (item.kind === "business") {
               const receipt = await performApproved(db, c, r, id, item.body);
               item = update(db, item, { status: "complete", receipt, notice: "操作已完成" });
             } else if (item.kind === "access") {
@@ -277,7 +287,12 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
               status: access && !plan.grant ? "idle" : "uncertain",
               confirm: null,
               preview: null,
-              notice: access ? "未能确认变更，请刷新权限后重新预览" : "未能确认创建结果。请核对后台记录，勿重复发码。",
+              notice:
+                item.kind === "service"
+                  ? "暂时无法核实变更，请查看最新数据。"
+                  : access
+                    ? "未能确认变更，请刷新权限后重新预览"
+                    : "未能确认创建结果。请核对后台记录，勿重复发码。",
             });
           }
         }
@@ -311,8 +326,8 @@ export function controlPage(item) {
     };
   const blocks = {
     Notice:
-      item.kind === "business"
-        ? { id: item.id, kind: item.kind, status: item.status, rev: item.rev, detail: describe(item) }
+      item.kind === "business" || item.kind === "service"
+        ? { id: item.id, kind: "business", status: item.status, rev: item.rev, detail: describe(item) }
         : meta,
   };
   if (matrix) blocks.AccessMatrix = matrix;
@@ -333,6 +348,15 @@ export function controlCard(item) {
   }
   const pending = status === "pending",
     invite = kind === "invite";
+  if (kind === "service") {
+    const detail = describe(item);
+    const card = cardLayout("operations", detail.title, { control: id });
+    card.children.push(
+      card.text("change", detail.rows.map(([k, v]) => k + " · " + v).join("\n")),
+      card.link("open_report", detail.link, origin + "/v/" + id, true),
+    );
+    return card.view();
+  }
   const title = invite
     ? (body.batchLabel || "邀请码") +
       (batch ? " · 已创建" : pending ? " · 待确认" : " · " + (status === "cancelled" ? "已取消" : "管理"))
