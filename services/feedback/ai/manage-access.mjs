@@ -216,6 +216,7 @@ export function managementTool(register, z, c, inbox, scope, controls) {
       if (events.length !== 1) throw Error("single_delivery_required");
       if (controls && c.viewStore && !args.confirm) {
         const data = await controls(c, inbox, events[0], "access", args);
+        if (data?.content) return data;
         return { content: [{ type: "text", text: JSON.stringify(data) }] };
       }
       const value = await manage(

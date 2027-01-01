@@ -10,7 +10,17 @@ async function render(root) {
   }
   installDesign("operations");
   const { View } = await import("./view.jsx");
-  return <View request={viewClient(page)} />;
+  const request = viewClient(page);
+  const launch = /^#open=([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  if (launch) {
+    history.replaceState(null, "", location.pathname);
+    try {
+      await request("exchange", { launch });
+    } catch {
+      /* A valid session can still load the same page. */
+    }
+  }
+  return <View request={request} />;
 }
 
 if (page) {

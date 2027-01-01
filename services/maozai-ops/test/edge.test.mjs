@@ -33,3 +33,38 @@ test("only same-origin script chunks are served with the private page protection
   ])
     assert.equal((await edge.fetch(new Request(url), env)).status, 404);
 });
+
+test("only the active OAuth bridge can exchange a page ticket and authorize its own browser", async () => {
+  const origin = "https://maozai-ops.zhuyuxiang2xpi.workers.dev";
+  const id = "b".repeat(64),
+    key = "d".repeat(64);
+  const env = {
+    OPERATION_CONNECTOR: key,
+    BRIDGE: {
+      idFromName: (k) => k,
+      get: (k) => ({
+        fetch: async (_, r) => {
+          assert.equal(k, "operation");
+          const body = JSON.parse(r.body);
+          assert.equal(body.session, undefined);
+          return Response.json({ status: 200, data: { ok: true }, operationSession: key });
+        },
+      }),
+    },
+  };
+  const body = JSON.stringify({ op: "exchange", id, edits: { launch: "a".repeat(64) } });
+  const req = new Request(origin + "/api", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "content-type": "application/json",
+      "content-length": String(body.length),
+      cookie: "__Host-session=not-forwarded",
+    },
+    body,
+  });
+  const res = await edge.fetch(req, env);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("set-cookie"), /operation-.*Secure; HttpOnly; SameSite=Strict/);
+  assert.deepEqual(await res.json(), { ok: true });
+});

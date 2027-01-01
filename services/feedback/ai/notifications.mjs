@@ -1,3 +1,4 @@
+import { owner } from "./issue-routes.mjs";
 import { capture } from "../../../platforms/core/review-feed.mjs";
 import { ghRequest } from "./tools.mjs";
 import { issueCreatedView } from "@agent-autoloop/a2ui";
@@ -17,6 +18,7 @@ export async function notifyOne(
   const row = inbox.nextCard();
   if (!row) return false;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("invalid_repository");
+  if (inbox.db && config?.repo) repo = owner(inbox.db, config, row.feedback_id, row.action_key);
   const source = inbox.get(row.feedback_id).envelope.source;
   guard?.(source);
   const conversationId = source.conversationId;

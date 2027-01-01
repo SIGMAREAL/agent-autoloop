@@ -1,3 +1,4 @@
+import { owner, bindOwner, destinations } from "./issue-routes.mjs";
 import { readFileSync } from "node:fs";
 import { isBug } from "./governance.mjs";
 import { createMediaIssue, readVideoFrames, mediaExtensions, checkMediaProgram } from "./media.mjs";
@@ -12,13 +13,14 @@ export const privateData = (value) =>
 export class FeedbackTools {
   constructor(
     inbox,
-    { repo, bugGovernance, github = ghRequest, multiIssue = false, media, mediaCreate = createMediaIssue },
+    { repo, issueRoutes, bugGovernance, github = ghRequest, multiIssue = false, media, mediaCreate = createMediaIssue },
   ) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || "")) throw new Error("invalid_repository");
     this.inbox = inbox;
     this.bugsOnly = Boolean(bugGovernance);
     this.confirmation = Boolean(bugGovernance?.confirmation);
     this.historyFile = bugGovernance?.historyFile;
+    this.routing = { repo, issueRoutes: bugGovernance ? undefined : issueRoutes };
     this.repo = repo;
     this.github = github;
     this.path = `repos/${repo}/issues`;
@@ -107,10 +109,18 @@ export class FeedbackTools {
     }
     return { content };
   }
-  async findIssues({ deliveryId, query = "", actionKey = null }) {
+  inRepo(repo) {
+    return Object.assign(Object.create(this), { repo, path: "repos/" + repo + "/issues", routed: true });
+  }
+  async findIssues({ deliveryId, query = "", actionKey = null, area }) {
     this.scope(deliveryId, actionKey);
     if (typeof query !== "string" || query.length > 200 || /[:\r\n]/.test(query) || privateData(query))
       throw new Error("invalid_search");
+    if (!this.routed && this.routing.issueRoutes) {
+      const repo = bindOwner(this.inbox, this.routing, deliveryId, actionKey, area);
+      const matches = await this.inRepo(repo).findIssues({ deliveryId, query, actionKey });
+      return matches.map((i) => ({ ...i, repository: repo }));
+    }
     let issues;
     if (query.trim()) {
       const result = await this.github("GET", "search/issues", {
@@ -137,7 +147,12 @@ export class FeedbackTools {
         body: String(i.body || "").slice(0, 3000),
       }));
   }
-  async readIssue({ issueNumber }) {
+  async readIssue({ issueNumber, area }) {
+    if (area !== undefined) {
+      const map = destinations(this.routing);
+      if (!Object.hasOwn(map, area)) throw Error("invalid_feedback_area");
+      return this.inRepo(map[area]).readIssue({ issueNumber });
+    }
     if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) throw new Error("invalid_issue_number");
     const issue = await this.github("GET", `${this.path}/${issueNumber}`);
     if (issue.pull_request) throw new Error("issue_required");
@@ -180,6 +195,13 @@ export class FeedbackTools {
   }
   // Operator-only entry: deliberately not registered as a model tool.
   async recoverIssue({ deliveryId, actionKey = null, retryAbsent = false, reason }) {
+    if (!this.routed) {
+      const repo = owner(this.inbox.db, this.routing, deliveryId, actionKey);
+      if (this.routing.issueRoutes || repo !== this.repo) {
+        const result = await this.inRepo(repo).recoverIssue(arguments[0]);
+        return { ...result, repository: repo };
+      }
+    }
     const row = this.scope(deliveryId, actionKey);
     if (!this.inbox.allowed.has(this.inbox.get(deliveryId).envelope.source.conversationId))
       throw new Error("unauthorized_conversation");
@@ -203,7 +225,21 @@ export class FeedbackTools {
     return this.inbox.authorizeIssueRetry(deliveryId, actionKey, reason, checked);
   }
   async createIssue({ deliveryId, title, body, actionKey = null, attachments = [] }) {
+    if (!this.routed) {
+      const repo = owner(this.inbox.db, this.routing, deliveryId, actionKey);
+      if (this.routing.issueRoutes || repo !== this.repo) {
+        const result = await this.inRepo(repo).createIssue(arguments[0]);
+        return { ...result, repository: repo };
+      }
+    }
     if (this.confirmation) throw Error("confirmation_required");
+    if (
+      this.routing.issueRoutes &&
+      this.repo === this.routing.issueRoutes.assistant &&
+      (attachments.length ||
+        /https?:\/\/|a2ui:[a-f\d]{64}|(?:确认操作|确认权限) [a-f\d]+|[a-f0-9]{64}/i.test(title + " " + body))
+    )
+      throw Error("redaction_required");
     if (this.bugsOnly && !isBug(title)) throw Error("bug_title_required");
     const row = this.scope(deliveryId, actionKey);
     if (row.decision === "created") return row;
@@ -289,6 +325,13 @@ export class FeedbackTools {
     }
   }
   async decide({ deliveryId, decision, reason, issueNumber = null, actionKey = null }) {
+    if (!this.routed) {
+      const repo = owner(this.inbox.db, this.routing, deliveryId, actionKey);
+      if (this.routing.issueRoutes || repo !== this.repo) {
+        const result = await this.inRepo(repo).decide(arguments[0]);
+        return { ...result, repository: repo };
+      }
+    }
     if (this.confirmation && decision !== "ignored") throw Error("confirmation_required");
     if (
       !["ignored", "needs_info", "duplicate"].includes(decision) ||

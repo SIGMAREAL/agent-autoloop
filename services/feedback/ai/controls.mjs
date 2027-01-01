@@ -1,3 +1,4 @@
+import { describe } from "../../../packages/a2ui/operation.mjs";
 // The URL identifies a private resource. Neither it nor a callback supplies an actor or a write payload.
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
@@ -9,7 +10,8 @@ import { savePlan, loadPlan, origin } from "../../../packages/a2ui/pages.mjs";
 import { saveView } from "@agent-autoloop/a2ui";
 import { liveDirectory, manage } from "./manage-access.mjs";
 import { publishActors } from "./service-actors.mjs";
-import { issueConfirmed, invitationFields } from "./business.mjs";
+import { checkGrant } from "./operation-scope.mjs";
+import { performApproved, issueConfirmed, invitationFields } from "./business.mjs";
 import { batchUsage } from "./invitation-stats.mjs";
 
 const nonce = () => randomBytes(16).toString("hex");
@@ -37,17 +39,17 @@ function check(c, r, kind) {
     r.realm !== c.access.realm ||
     r.actor !== r.conversation ||
     c.platform !== r.platform ||
-    !["invite", "access"].includes(kind)
+    !["invite", "access", "business"].includes(kind)
   )
     throw Error("access_denied");
   requireRight(c.access.file, r, "pages");
-  const v = requireRight(c.access.file, r, kind === "invite" ? "invite" : "configuration");
+  const v = requireRight(c.access.file, r, kind === "access" ? "configuration" : kind);
   if (kind === "access" && v.role !== "superadmin") throw Error("access_denied");
 }
 function database(dir) {
   const db = new DatabaseSync(join(dir, "controls.sqlite"));
   db.exec(
-    "PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS control_history(owner TEXT,change TEXT,at TEXT);CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,rev TEXT NOT NULL,data TEXT NOT NULL,ref TEXT)",
+    "PRAGMA busy_timeout=3000;CREATE TABLE IF NOT EXISTS control_readers(id TEXT, proof TEXT, PRIMARY KEY(id,proof));CREATE TABLE IF NOT EXISTS control_events(id TEXT, actor TEXT, op TEXT, result TEXT, at INTEGER);CREATE TABLE IF NOT EXISTS control_history(owner TEXT,change TEXT,at TEXT);CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,rev TEXT NOT NULL,data TEXT NOT NULL,ref TEXT)",
   );
   return db;
 }
@@ -56,14 +58,19 @@ function read(db, id) {
   if (!row) throw Error("unknown_control");
   return { ...JSON.parse(row.data), id, rev: row.rev, ref: row.ref };
 }
+function record(db, item, op, result) {
+  db.prepare("INSERT INTO control_events VALUES(?,?,?,?,?)").run(item.id, item.owner, op, result, Date.now());
+}
 function update(db, item, patch) {
   const { id, rev, ref, ...data } = item;
   const next = { ...data, ...patch };
   const n = nonce();
+  if (item.isolated) db.prepare("INSERT OR IGNORE INTO control_readers VALUES(?,?)").run(id, hash(rev));
   if (
     !db.prepare("UPDATE controls SET data=?,rev=? WHERE id=? AND rev=?").run(JSON.stringify(next), n, id, rev).changes
   )
     throw Error("stale_control");
+  record(db, item, "transition", next.status);
   return { ...next, id, rev: n, ref };
 }
 function manager(c, r, db, deps) {
@@ -82,6 +89,7 @@ function manager(c, r, db, deps) {
 }
 async function preview(kind, body, admin) {
   const expires = Date.now() + 600000;
+  if (kind === "business") return { body, status: "pending", expires };
   if (kind === "invite") {
     const fields = inviteBody.parse(body);
     if (fields.prefix) fields.prefix = fields.prefix.toUpperCase();
@@ -98,21 +106,39 @@ function codeRows(rows) {
 async function screen(item, c, r, db, deps) {
   const { id, kind, status, rev, body, expires, preview, focus, notice } = item;
   const current = status === "pending" && Date.now() > expires ? "expired" : status;
-  const result = { id, kind, rehearsal: item.rehearsal, status: current, rev, body, expires, preview, notice, focus };
+  const result = {
+    id,
+    kind,
+    receipt: item.receipt,
+    rehearsal: item.rehearsal,
+    sandbox: item.sandbox,
+    isolated: item.isolated,
+    boundChange: item.boundChange,
+    status: current,
+    rev,
+    body,
+    expires,
+    preview,
+    notice,
+    focus,
+  };
   if (kind === "access") {
     result.matrix = await manager(c, r, db, deps)({});
-    result.matrix.log = db
-      .prepare("SELECT change,at FROM control_history WHERE owner=? ORDER BY rowid DESC LIMIT 60")
-      .all(hash(r.realm + r.actor))
-      .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
+    if (!item.isolated)
+      result.matrix.log = db
+        .prepare("SELECT change,at FROM control_history WHERE owner=? ORDER BY rowid DESC LIMIT 60")
+        .all(hash(r.realm + r.actor))
+        .map((v) => ({ ...JSON.parse(v.change), at: v.at }));
   }
-  if (kind === "invite" && !item.rehearsal)
+  if (kind === "access" && item.isolated) result.matrix.log = [];
+  if (kind === "invite" && !item.rehearsal && !item.isolated)
     result.history = db
       .prepare(
-        `SELECT id,json_extract(data,'$.body.batchLabel') AS label,json_extract(data,'$.body.count') AS count,json_extract(data,'$.createdAt') AS at FROM controls WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.status')='complete' ORDER BY at DESC LIMIT 100`,
+        `SELECT id,json_extract(data,'$.body.batchLabel') AS label,json_extract(data,'$.body.count') AS count,json_extract(data,'$.createdAt') AS at FROM controls WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.kind')='invite' AND json_extract(data,'$.isolated') IS NULL AND json_extract(data,'$.status')='complete' ORDER BY at DESC LIMIT 100`,
       )
       .all(hash(r.realm + r.actor));
-  if (item.codes) {
+  if (item.codes && item.sandbox) result.batch = { rows: item.codes, unavailable: true };
+  else if (item.codes) {
     try {
       result.batch = await (deps.usage || ((codes) => batchUsage(c.operationsStats, codes)))(item.codes);
     } catch {
@@ -127,23 +153,38 @@ export async function openControl(c, event, kind, args, deps = {}) {
   check(c, r, kind);
   const id = savePlan(c.viewStore, {
     source: "control",
+    ...(event.binding ? { ...event.binding, route: r.route } : {}),
     kind,
     realm: r.realm,
     scope: "dm:" + r.actor,
     key: hash(event.id + JSON.stringify(args)),
   });
+  if (event.binding) checkGrant(c, r, loadPlan(c.viewStore, id));
   const db = database(c.viewStore);
   try {
     const admin = manager(c, r, db, deps);
     if (!db.prepare("SELECT 1 FROM controls WHERE id=?").get(id)) {
       const data = { kind, status: "idle", owner: hash(r.realm + r.actor) };
-      if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
-      else if ((kind === "invite" && args.count) || (kind === "access" && (args.role || args.permission)))
+      if (event.binding) data.isolated = true;
+      if (event.binding && kind === "access" && (args.role || args.permission)) data.boundChange = true;
+      if (kind === "invite" && event.binding && args.sandbox) {
+        data.sandbox = true;
+        Object.assign(data, await preview(kind, args.sandbox, admin));
+      } else if (kind === "invite" && args.rehearsal === true) data.rehearsal = true;
+      else if (
+        kind === "business" ||
+        (kind === "invite" && args.count) ||
+        (kind === "access" && (args.role || args.permission))
+      )
         Object.assign(data, await preview(kind, args, admin));
       else if (kind === "access" && args.target) data.focus = (await admin(args)).target.id;
       db.prepare("INSERT OR IGNORE INTO controls(id,rev,data) VALUES(?,?,?)").run(id, nonce(), JSON.stringify(data));
     }
-    return await screen(read(db, id), c, r, db, deps);
+    if (event.requestRef)
+      db.prepare("UPDATE operation_requests SET plan=? WHERE k=? AND request=?").run(id, event.requestRef, event.id);
+    const saved = read(db, id);
+    record(db, saved, "preview", saved.status);
+    return await screen(saved, c, r, db, deps);
   } finally {
     db.close();
   }
@@ -153,15 +194,25 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
   if (plan.source !== "control" || plan.scope !== "dm:" + r.actor || plan.realm !== r.realm)
     throw Error("access_denied");
   check(c, r, plan.kind);
+  checkGrant(c, r, plan);
   const db = database(c.viewStore);
   try {
     let item = read(db, id);
-    if (item.kind !== plan.kind || (deps.ref && deps.ref !== item.ref)) throw Error("access_denied");
+    if (
+      item.kind !== plan.kind ||
+      (deps.ref && deps.ref !== item.ref) ||
+      (deps.expectedRev &&
+        deps.expectedRev !== item.rev &&
+        (edits || !db.prepare("SELECT 1 FROM control_readers WHERE id=? AND proof=?").get(id, hash(deps.expectedRev))))
+    )
+      throw Error("access_denied");
     if (edits && Object.keys(edits).length) {
       const { op, rev, body } = action.parse(edits);
       const admin = manager(c, r, db, deps);
       if (rev !== item.rev || ["running", "uncertain", "complete"].includes(item.status)) throw Error("stale_control");
       if (op === "preview") {
+        if (item.kind === "business" || (plan.grant && item.kind === "access" && item.boundChange))
+          throw Error("stale_control");
         const next = await preview(item.kind, body, admin);
         check(c, r, item.kind);
         item = update(
@@ -179,7 +230,10 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
         else {
           item = update(db, item, { status: "running" });
           try {
-            if (item.kind === "access") {
+            if (item.kind === "business") {
+              const receipt = await performApproved(db, c, r, id, item.body);
+              item = update(db, item, { status: "complete", receipt, notice: "操作已完成" });
+            } else if (item.kind === "access") {
               const change = await admin({ confirm: item.confirm });
               db.prepare("INSERT INTO control_history VALUES(?,?,?)").run(
                 item.owner,
@@ -194,25 +248,32 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
                 new Date().toISOString(),
               );
               item = update(db, item, {
-                status: "idle",
+                status: plan.grant ? "complete" : "idle",
                 confirm: null,
                 focus: change.after.id,
                 preview: null,
                 notice: change.after.name + " 的权限已更新",
               });
             } else {
-              const codes = deps.issue ? await deps.issue(item.body) : await issueConfirmed(db, c, r, id, item.body);
+              const codes = item.sandbox
+                ? Array.from({ length: item.body.count }, () => ({
+                    code: "测试-" + nonce().slice(0, 10),
+                    maxUses: item.body.maxUses,
+                  }))
+                : deps.issue
+                  ? await deps.issue(item.body)
+                  : await issueConfirmed(db, c, r, id, item.body);
               item = update(db, item, {
                 status: "complete",
                 createdAt: new Date().toISOString(),
                 codes: codeRows(codes),
-                notice: "创建成功",
+                notice: item.sandbox ? "已生成测试码，不能用于注册" : "创建成功",
               });
             }
           } catch (e) {
             const access = item.kind === "access";
             item = update(db, item, {
-              status: access ? "idle" : "uncertain",
+              status: access && !plan.grant ? "idle" : "uncertain",
               confirm: null,
               preview: null,
               notice: access ? "未能确认变更，请刷新权限后重新预览" : "未能确认创建结果。请核对后台记录，勿重复发码。",
@@ -230,13 +291,28 @@ export async function controlRequest(c, r, id, edits, deps = {}) {
       }
     }
     return result;
+  } catch (error) {
+    if (edits) record(db, { id, owner: hash(r.realm + r.actor) }, "answer", "rejected");
+    throw error;
   } finally {
     db.close();
   }
 }
 export function controlPage(item) {
   const { matrix, batch, preview, ...meta } = item;
-  const blocks = { Notice: meta };
+  if (item.boundChange)
+    return {
+      control: true,
+      surface: pageSurface(origin, "controls", ["Notice"], {
+        Notice: { id: item.id, kind: item.kind, status: item.status, rev: item.rev, detail: describe(item) },
+      }),
+    };
+  const blocks = {
+    Notice:
+      item.kind === "business"
+        ? { id: item.id, kind: item.kind, status: item.status, rev: item.rev, detail: describe(item) }
+        : meta,
+  };
   if (matrix) blocks.AccessMatrix = matrix;
   if (batch) blocks.InvitationBatch = batch;
   else if (item.kind === "invite") blocks.InvitationDraft = item.body || {};
@@ -304,7 +380,12 @@ export function controlCard(item) {
       );
     }
     if (body.prefix || body.note)
-      c.children.push(c.text("details", [body.prefix && "前缀 " + body.prefix, body.note].filter(Boolean).join(" · ")));
+      c.children.push(
+        c.text(
+          "details",
+          [body.prefix && "前缀 " + body.prefix, body.note && "备注 " + body.note].filter(Boolean).join(" · "),
+        ),
+      );
   }
   if (!invite && matrix && !pending) {
     parts.push({
@@ -419,6 +500,7 @@ export function callbackHandler(c, path) {
     if (!e.ref || plan.scope !== "dm:" + r.actor || plan.realm !== r.realm || plan.source !== "control")
       throw Error("invalid_control");
     check(c, r, plan.kind);
+    checkGrant(c, r, plan);
     const db = database(c.viewStore);
     try {
       const item = read(db, e.control);

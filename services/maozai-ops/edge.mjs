@@ -24,14 +24,21 @@ export default {
       for (const [k, v] of Object.entries(safe)) headers.set(k, v);
       return new Response(asset.body, { status: asset.status, headers });
     }
-    const bridge = env.BRIDGE.get(env.BRIDGE.idFromName("ops"));
+    const channel = (name) => env.BRIDGE.get(env.BRIDGE.idFromName(name));
+    if (
+      path === "/bridge" &&
+      req.headers.get("Upgrade") === "websocket" &&
+      env.OPERATION_CONNECTOR &&
+      req.headers.get("Authorization") === "Bearer " + env.OPERATION_CONNECTOR
+    )
+      return channel("operation").fetch(req);
     if (
       path === "/bridge" &&
       req.headers.get("Upgrade") === "websocket" &&
       env.CONNECTOR &&
       req.headers.get("Authorization") === "Bearer " + env.CONNECTOR
     )
-      return bridge.fetch(req);
+      return channel("ops").fetch(req);
     if (
       path !== "/api" ||
       req.method !== "POST" ||
@@ -44,7 +51,7 @@ export default {
     const body = await req.json().catch(() => null);
     if (
       !body ||
-      !["view", "answer", "save", "start", "poll", "logout"].includes(body.op) ||
+      !["view", "answer", "save", "start", "poll", "logout", "exchange"].includes(body.op) ||
       !/^[a-f0-9]{64}$/.test(body.id)
     )
       return deny(400);
@@ -54,12 +61,16 @@ export default {
         ?.split(/; */)
         .find((t) => t.startsWith("__Host-" + name + "="))
         ?.split("=")[1];
+    const operationKey = "operation-" + body.id;
+    const scoped = Boolean(cookie(operationKey) || body.op === "exchange");
+    const bridge = channel(scoped ? "operation" : "ops");
     const payload = {
       op: body.op,
       id: body.id,
       edits: body.edits,
-      session: cookie("session"),
-      pending: cookie("pending"),
+      session: scoped ? undefined : cookie("session"),
+      operationSession: cookie(operationKey),
+      pending: scoped ? undefined : cookie("pending"),
     };
     const result = await bridge
       .fetch("https://bridge.internal/request", {
@@ -67,15 +78,19 @@ export default {
         body: JSON.stringify(payload),
       })
       .catch(() => deny(503));
-    const { data, status, session, pending } = result.ok ? await result.json() : { status: result.status };
+    const { data, status, session, pending, operationSession } = result.ok
+      ? await result.json()
+      : { status: result.status };
     const headers = new Headers({ ...safe, "Content-Type": "application/json" });
     const set = (key, value, age) =>
       headers.append(
         "Set-Cookie",
         "__Host-" + key + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" + age,
       );
-    if (pending) set("pending", pending, 600);
-    if (session || body.op === "logout") {
+    if (scoped && operationSession) set(operationKey, operationSession, 1800);
+    if (body.op === "logout") set(operationKey, "", 0);
+    if (!scoped && pending) set("pending", pending, 600);
+    if (!scoped && (session || body.op === "logout")) {
       set("session", session || "", session ? 2592000 : 0);
       set("pending", "", 0);
     }

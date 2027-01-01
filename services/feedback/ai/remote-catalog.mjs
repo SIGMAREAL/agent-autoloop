@@ -1,7 +1,7 @@
 // Some clients import each property separately. Resolve local pointers while keeping the
 // original Zod validation and permissions at execution time.
 export function catalog(tools) {
-  return tools.map(({ name, title, description, inputSchema, annotations }) => {
+  return tools.map(({ name, title, description, inputSchema, annotations, _meta }) => {
     function inline(value, depth = 0) {
       if (depth > 32) throw Error("recursive_schema");
       if (!value || typeof value !== "object") return value;
@@ -21,6 +21,6 @@ export function catalog(tools) {
           .map(([k, x]) => [k, inline(x, depth + 1)]),
       );
     }
-    return { name, title, description, inputSchema: inline(inputSchema), annotations };
+    return { name, title, description, inputSchema: inline(inputSchema), annotations, ...(_meta ? { _meta } : {}) };
   });
 }
