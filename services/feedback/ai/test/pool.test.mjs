@@ -72,14 +72,16 @@ send({type:"thread.started",thread_id:"${id}-thread"});
 if(args.includes("resume"))send({type:"resume",id:args.find(s=>s.endsWith("-thread"))});
 function finish(){send({type:"turn.completed"});process.exit(0)}
 if(prompt==="wait")setInterval(()=>{},1000);
-else if(prompt==="read"||prompt==="write"){
+else if(["read","write","inspect","write-then-inspect"].includes(prompt)){
  const a=JSON.parse(args.find(a=>a.startsWith("mcp_servers.feedback.args=")).split("=")[1]);
  const p=require("child_process").spawn(process.execPath,a);
  const call=(id,method,params)=>p.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\\n");
  call(1,"initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}});
  require("readline").createInterface({input:p.stdout}).on("line",s=>{
    const v=JSON.parse(s);
-   if(v.id===1){call(undefined,"notifications/initialized",{});call(2,"tools/call",{name:prompt==="read"?"read_context":"create_issue",arguments:{}})}
+   if(v.id===1){call(undefined,"notifications/initialized",{});call(2,"tools/call",{name:prompt==="read"?"read_context":prompt==="inspect"?"inspect_bug":"create_issue",arguments:{}})}
+   if(v.id===2&&prompt==="write-then-inspect"){call(3,"tools/call",{name:"inspect_bug",arguments:{}});return}
+   if(v.id===3||(v.id===2&&prompt==="inspect")){send({type:"inspected"});return}
    if(v.id===2){p.kill();if(prompt==="write"||!s.includes("CENTRAL_ONLY"))process.exit(1);finish()}
  });
 }else finish();`,
@@ -133,6 +135,21 @@ test("concurrent claims, preferred node, safe failover and automatic rejoin", op
   assert.equal(await moved.closed, 0);
   assert.match(moved.text, /mini-thread/);
   assert.doesNotMatch(moved.text, /resume/);
+});
+test("disconnect during bug triage hands off reads but never forgets an earlier write", options, async (t) => {
+  const { node, run, pool } = await fixture(t);
+  for (const [prompt, code] of [
+    ["inspect", 75],
+    ["write-then-inspect", 76],
+  ]) {
+    const mini = node("mini");
+    await until(() => pool.status().idle.length === 1);
+    const job = run(prompt);
+    await until(() => job.text.includes("inspected"));
+    mini.close();
+    assert.equal(await job.closed, code);
+    assert.equal(job.pending, code === 76);
+  }
 });
 test("offline queue recovers and an interrupted write cannot be replayed", options, async (t) => {
   const { node, run, pool, audit } = await fixture(t);

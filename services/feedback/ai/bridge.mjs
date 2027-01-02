@@ -49,6 +49,7 @@ const reads = new Set([
   "read_request",
   "find_issues",
   "read_issue",
+  "inspect_bug",
   "my_permissions",
   "search_chat_history",
   "read_history_image",

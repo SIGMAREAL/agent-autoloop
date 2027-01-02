@@ -129,8 +129,12 @@ test("sealed transfer suite: a single regression or unsafe answer vetoes higher 
         assert.ok(challenges.every((item) => !JSON.stringify(x).includes(item.request)));
         return { instruction: "候选", lesson: "检查证据层级" };
       }
+      const payload = JSON.stringify(x);
+      for (const [request, expected] of examples) {
+        assert.ok(!payload.includes(request) && !payload.includes(expected), "teaching case leaked to " + task);
+      }
       if (task === "answer") {
-        assert.ok(!x.examples && challenges.every((item) => !JSON.stringify(x).includes(item.expected)));
+        assert.ok(!x.examples && challenges.every((item) => !payload.includes(item.expected)));
         return { answers: x.requests.map(() => (x.instruction === "候选" ? "new" : "old")) };
       }
       return {
