@@ -46,7 +46,7 @@ test("statistics clients can request periods but never raw SQL, PII filters or p
   const invalid = await client.callTool({ name: tool.name, arguments: { presentation: "dashboard" } });
   assert.equal(invalid.isError, true);
   assert.ok(!tools.some((x) => ["get_new_user_drag_report", "query_production_data"].includes(x.name)));
-  for (const name of ["get_new_user_drag_report", "query_production_data"]) {
+  for (const name of ["get_new_user_drag_report", "query_production_data", "get_pet_creation_history"]) {
     const result = await client.callTool({ name, arguments: { sql: "SELECT 1" } });
     assert.equal(result.isError, true);
   }
@@ -81,6 +81,9 @@ test("explicit raw access exposes only a read query and rejects writes before SS
   );
   t.after(() => client.close());
   const { tools } = await client.listTools();
+  const history = tools.find((x) => x.name === "get_pet_creation_history");
+  assert.equal(history?.annotations.readOnlyHint, true);
+  assert.deepEqual(Object.keys(history.inputSchema.properties).sort(), ["minute", "petName"]);
   const tool = tools.find((x) => x.name === "query_production_data");
   assert.equal(tool?.annotations.readOnlyHint, true);
   assert.match(tool.description, /[Cc]ontact disclosure follows trusted rules/);

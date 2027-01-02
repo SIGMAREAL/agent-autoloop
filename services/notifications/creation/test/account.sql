@@ -8,7 +8,8 @@ VALUES (:'owner','apple','relay@privaterelay.appleid.com',null),(:'owner','apple
 SET LOCAL ROLE petwins_creation_delivery;
 DO $$
 BEGIN
- IF has_table_privilege(current_user,'creation_push.account_details','select') OR has_table_privilege(current_user,'public.petwins_users','select')
+ IF has_table_privilege(current_user,'creation_push.pet_history','select') OR has_table_privilege(current_user,'public.petwins_pets','select')
+ OR has_table_privilege(current_user,'creation_push.account_details','select') OR has_table_privilege(current_user,'public.petwins_users','select')
  OR NOT EXISTS (SELECT FROM creation_push.cards WHERE session_id='onboarding:linked' AND login_identifier='+8613800000000' AND avatar_url='portrait')
  THEN RAISE EXCEPTION 'bad fallback or privileges'; END IF;
 END $$;
@@ -23,7 +24,31 @@ BEGIN
  THEN RAISE EXCEPTION 'mixed channel'; END IF;
  UPDATE public.petwins_users SET deleted_at=now();
  UPDATE public.petwins_user_channel_sessions SET identity_provider='phone';
- IF NOT EXISTS (SELECT FROM creation_push.cards WHERE session_id='onboarding:linked' AND login_identifier IS NULL AND avatar_url IS NULL)
+ IF NOT EXISTS (SELECT FROM creation_push.cards WHERE session_id='onboarding:linked' AND login_identifier IS NULL AND avatar_url IS NULL AND created_total IS NULL)
  THEN RAISE EXCEPTION 'deleted account details'; END IF;
+END $$;
+ROLLBACK;
+
+-- Restores, transfers, deletion and retries must not inflate the account's ordinal.
+BEGIN;
+INSERT INTO public.petwins_users(id) VALUES(gen_random_uuid()) RETURNING id AS who \gset
+INSERT INTO public.petwins_creation_sessions(session_id,user_id,created_at,local_pet_id) VALUES
+ ('onboarding:ordinal',:'who','2026-04-01 16:00:00+00','local'),
+ ('pet-sync:restored',:'who','2026-04-01 16:00:01+00','earlier');
+INSERT INTO public.petwins_pets(creator_user_id,owner_user_id,created_at,first_device_id,first_device_local_pet_id,deleted_at)
+ VALUES (:'who',:'who','2026-04-01 15:59:00+00','dev','earlier',now()),
+ (:'who',gen_random_uuid(),'2026-04-01 15:59:25+00','dev','transferred',null),
+ (gen_random_uuid(),:'who','2026-04-01 16:00:02+00','dev','adopted',null),
+ (:'who',:'who','2026-04-01 16:01:00+00','dev','local',null);
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT FROM creation_push.pet_history WHERE session_id='onboarding:ordinal'
+   AND created_total=3 AND prior_created=2 AND ordinal=3 AND owned_total=2 AND created_day=1)
+ THEN RAISE EXCEPTION 'wrong day or inventory'; END IF;
+ INSERT INTO public.petwins_pets(creator_user_id,owner_user_id,created_at,first_device_id,first_device_local_pet_id)
+ SELECT user_id,user_id,created_at+interval '3 minutes',device_id,local_pet_id
+ FROM public.petwins_creation_sessions WHERE session_id='onboarding:ordinal';
+ IF EXISTS (SELECT FROM creation_push.pet_history WHERE session_id='onboarding:ordinal' AND ordinal IS NOT NULL)
+ THEN RAISE EXCEPTION 'ambiguous local binding'; END IF;
 END $$;
 ROLLBACK;

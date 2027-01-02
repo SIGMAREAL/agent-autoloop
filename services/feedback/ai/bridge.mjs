@@ -59,6 +59,7 @@ const reads = new Set([
   "read_shared_document_image",
   "get_operations_stats",
   "get_new_user_drag_report",
+  "get_pet_creation_history",
   "query_production_data",
   "business_catalog",
 ]);

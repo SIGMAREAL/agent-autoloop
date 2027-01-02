@@ -27,6 +27,7 @@ const activity = {
   save_asset: "保存素材",
   get_operations_stats: "汇总运营数据",
   get_new_user_drag_report: "核对开始创建和创建成功人数",
+  get_pet_creation_history: "核对宠物创建历史",
   query_production_data: "查询运营数据",
   read_shared_document: "阅读飞书资料",
   read_shared_document_image: "查看表格图片",

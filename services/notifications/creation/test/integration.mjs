@@ -111,6 +111,37 @@ await db.query(drag.replace("'dev'", "'burst'") + "null)");
 await until(() => calls.length === 11);
 assert.match(JSON.stringify(calls.at(-1).view), /1 次/);
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+// Publishing images and recording ownership happen in separate transactions in either order.
+for (const first of ["local", "formal"]) {
+  const id = "onboarding:late-" + first,
+    start = calls.length;
+  const {
+    rows: [{ owner }],
+  } = await db.query("INSERT INTO public.petwins_users(id) VALUES(gen_random_uuid()) RETURNING id AS owner");
+  await db.query(
+    "INSERT INTO public.petwins_pets(creator_user_id,owner_user_id,created_at) VALUES($1,$1,now()-interval '1 day'),(gen_random_uuid(),$1,now())",
+    [owner],
+  );
+  await db.query("INSERT INTO public.petwins_creation_sessions(session_id,user_id,status) VALUES($1,$2,'completed')", [
+    id,
+    owner,
+  ]);
+  await until(() => calls.length === start + 1);
+  const card = calls.at(-1);
+  assert.match(JSON.stringify(card.view), /此前已创建 1 只/);
+  const local = () =>
+    db.query("UPDATE public.petwins_creation_sessions SET local_pet_id='same' WHERE session_id=$1", [id]);
+  const formal = () =>
+    db.query(
+      "INSERT INTO public.petwins_pets(creator_user_id,owner_user_id,first_device_id,first_device_local_pet_id,created_at) VALUES($1,$1,'dev','same',now())",
+      [owner],
+    );
+  for (const write of first === "local" ? [local, formal] : [formal, local]) await write();
+  await until(() => calls.length === start + 2);
+  assert.equal(calls.at(-1).ref, "om_" + card.key);
+  assert.match(JSON.stringify(calls.at(-1).view), /第 2 只.*当前拥有 3 只.*当日新增 1 只/);
+  await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+}
 await worker.end();
 await db.end();
 console.log("PostgreSQL transaction, scope, LISTEN, in-flight change and restart verified");

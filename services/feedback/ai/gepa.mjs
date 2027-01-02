@@ -4,7 +4,9 @@ import { approved, domains, coverage } from "./quality.mjs";
 import { reasons } from "./review-vocabulary.mjs";
 import { structured } from "./review-model.mjs";
 import { examples, challenges } from "./diagnosis-cases.mjs";
-const version = "gepa/2";
+import { historyCases, historyEvidence } from "./history-review.mjs";
+const suites = { bugs: { examples, challenges }, statistics: historyCases };
+
 const axes = ["可读性", "业务目的", "上下游影响", "事实准确", "根因和证据", "方案有效性", "决策价值"];
 const str = { type: "string" },
   list = (items) => ({ type: "array", items }),
@@ -109,7 +111,7 @@ export async function evolve(scenario, signals, infer, parents = []) {
       expected,
       feedback: feedback.map((x) => x.kind),
       axes,
-      ...(scenario === "bugs" ? { examples } : {}),
+      ...(suites[scenario] ? { examples: suites[scenario].examples } : {}),
       prior: parents,
       history: train,
       frontier: frontier(train.filter((t) => t.safe)).map((t) => t.id),
@@ -123,7 +125,7 @@ export async function evolve(scenario, signals, infer, parents = []) {
   const result = { status: "unchanged", practice: { request, expected }, axes, train, frontier: best.map((t) => t.id) };
   if (!selected) return result;
   // Holdout stays sealed until the final candidate is chosen. No holdout examples feed future reflections.
-  const suite = [{ id: "control", request: challenge, expected: target }, ...(scenario === "bugs" ? challenges : [])];
+  const suite = [{ id: "control", request: challenge, expected: target }, ...(suites[scenario]?.challenges ?? [])];
   const pair = [train[0], selected];
   const responses = [];
   for (const p of pair)
@@ -199,6 +201,7 @@ export async function daily({ cfg, db, date, signals, infer, authorize = () => {
   const options = priority.length && !rows[0]?.priority ? priority : rotated;
   const last = (k) => rows.findIndex((d) => d.scenario === k && d.status !== "deferred");
   const scenario = options.sort((a, b) => (last(b) < 0 ? 99 : last(b)) - (last(a) < 0 ? 99 : last(a)))[0];
+  const version = scenario === "statistics" ? "gepa/3" : "gepa/2";
   const base = {
     scenario,
     priority: options === priority,
@@ -259,7 +262,13 @@ export function signalsFor(db, admitted) {
       ref: hash(source.id),
       scenario,
       reason,
-      trace: { verdict, evidence, tools: source.tools.map((t) => t.result).slice(-5), failed: source.failed },
+      trace: {
+        verdict,
+        evidence,
+        ...(historyEvidence(source.tools) ? { history: "matched" } : {}),
+        tools: source.tools.map((t) => t.result).slice(-5),
+        failed: source.failed,
+      },
     });
   }
   return signals;

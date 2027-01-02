@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { local, systemVersion, channelName, channelCode } from "../../feedback/ai/new-user-drag.mjs";
+import { historyLabel } from "../../feedback/ai/pet-history.mjs";
 import { referenceFor } from "./reference.mjs";
 
 const states = new Map([
@@ -119,7 +120,10 @@ export function creationView(row) {
       }),
     column(
       "petInfo",
-      join(display(row.breed), row.prior == null ? null : row.prior ? "再次创建" : "首次创建"),
+      join(
+        display(row.breed),
+        historyLabel(row) ?? (row.prior == null ? null : row.prior ? "再次创建申请（曾发起过）" : "首次创建申请"),
+      ),
       progress(row),
     ),
   );

@@ -72,7 +72,9 @@ if (args[0] === "exec") {
       ...(canLabel && !config.operationsStats.labelTable ? ["bind_invitation_labels"] : []),
       ...(config.operationsStats ? ["get_operations_stats"] : []),
       ...(config.newUserDrag ? ["get_new_user_drag_report"] : []),
-      ...(config.rawProductionData && config.newUserDrag?.readonlyRole ? ["query_production_data"] : []),
+      ...(config.rawProductionData && config.newUserDrag?.readonlyRole
+        ? ["query_production_data", "get_pet_creation_history"]
+        : []),
       ...(config.documents?.enabled ? ["read_shared_document", "read_shared_document_image"] : []),
       ...(config.multiIssue ? ["plan_actions"] : []),
       ...(drafting || config.bugGovernance?.diagnostics ? ["inspect_bug"] : []),

@@ -1,3 +1,4 @@
+import { historyEvidence } from "./history-review.mjs";
 import { reasons } from "./review-vocabulary.mjs";
 // The collector never gives the model a write tool. Only a fixed, public-safe vocabulary can cross the boundary.
 import { hash } from "../../../platforms/core/rbac.mjs";
@@ -122,12 +123,17 @@ export async function judge(db, evaluate, { limit = 50, ready = Infinity, author
           tool_failure: "failed",
           repeated: "repeat",
           unclear: "unclear",
+          omitted_result: "correction",
           inaccurate: "correction",
           permission: "capability",
           wrong_scope: "correction",
         }[reason] || answer.kind;
       const denied = current.tools.some((t) => t.result === "denied");
       const unverified =
+        (reason === "omitted_result" &&
+          (scenario !== "statistics" ||
+            !historyEvidence(current.tools) ||
+            !current.sent.some((s) => s.result === "ok" && s.text?.trim()))) ||
         (reason === "timeout" && current.elapsed <= 60000 && !current.failed) ||
         (reason === "tool_failure" &&
           !current.tools.some(
