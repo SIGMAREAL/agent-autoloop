@@ -1,3 +1,5 @@
+import { arrivalSummary, duration } from "../../feedback/ai/arrival.mjs";
+import { creationDrafts } from "../../../packages/a2ui/creation-actions.mjs";
 import { createHash } from "node:crypto";
 import { cardLayout } from "../../../packages/a2ui/design.mjs";
 import { local, systemVersion, channelName, channelCode } from "../../feedback/ai/new-user-drag.mjs";
@@ -44,10 +46,6 @@ function accountAvatar(url) {
     avatar: () => fetch(url, { redirect: "error", signal: AbortSignal.timeout(4000) }),
   };
 }
-function duration(start, end) {
-  const seconds = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000));
-  return seconds >= 60 ? Math.floor(seconds / 60) + " 分 " + (seconds % 60) + " 秒" : seconds + " 秒";
-}
 function failure(r) {
   const stage = new Map([
     ["native_creation", "客户端创建"],
@@ -88,7 +86,10 @@ function progress(r) {
   );
 }
 export function creationView(row) {
-  const [status, tone] = states.get(row.status) ?? states.get("running");
+  const [cloud, baseTone] = states.get(row.status) ?? states.get("running");
+  const arrival = arrivalSummary(row);
+  const status = arrival.title ?? cloud;
+  const tone = row.status === "completed" ? (arrival.tone ?? baseTone) : baseTone;
   const start = local(row.created_at),
     registered = row.registered_at ? local(row.registered_at) : null;
   const c = cardLayout("operations", (row.replay ? "【历史回放】" : "") + display(row.pet_name) + " · " + status);
@@ -156,16 +157,17 @@ export function creationView(row) {
     column(
       "end",
       end ? duration(row.created_at, row.completed_at) : "—",
-      end ? "结束于 " + (end.slice(0, 10) === start.slice(0, 10) ? end.slice(11) : end) : "耗时",
+      end ? "云端结束于 " + (end.slice(0, 10) === start.slice(0, 10) ? end.slice(11) : end) : "耗时",
     ),
   );
-  if (tone === "error" || tone === "warning") c.children.push(c.text("failure", failure(row)));
-  if (row.first_drag || tone === "success")
+  if (arrival.lines.length) c.children.push(c.text("arrival", arrival.lines.join("\n")));
+  if (baseTone === "error" || baseTone === "warning") c.children.push(c.text("failure", failure(row)));
+  if (row.first_drag || baseTone === "success")
     c.children.push(
       c.text(
         "drag",
         row.first_drag
-          ? join("已拖拽 " + row.drag_count + " 次", "首次 " + local(row.first_drag).slice(5, 16))
+          ? join("该设备已拖拽 " + row.drag_count + " 次", "首次 " + local(row.first_drag).slice(5, 16))
           : "该设备尚无创建后拖拽",
       ),
     );
@@ -174,13 +176,15 @@ export function creationView(row) {
     buttons.push(
       c.link(
         "details",
-        "创建详情",
+        "查看时间线",
         "https://admin.petwins.site/admin/pet-creations/" + encodeURIComponent(row.session_id),
         true,
       ),
     );
   if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.user_id))
-    buttons.push(c.link("user", "用户详情", "https://admin.petwins.site/admin/users/" + row.user_id));
+    buttons.push(c.link("user", "查看用户", "https://admin.petwins.site/admin/users/" + row.user_id));
+  const draft = arrival.issue ?? (["failed", "partial_failed"].includes(row.status) ? "creation" : undefined);
+  if (draft) buttons.push(c.link("draft", "起草 Bug", creationDrafts[draft]));
   if (buttons.length) line("links", ...buttons);
   return {
     view: c.view(),

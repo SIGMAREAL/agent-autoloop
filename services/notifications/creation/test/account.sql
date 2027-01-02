@@ -52,3 +52,23 @@ BEGIN
  THEN RAISE EXCEPTION 'ambiguous local binding'; END IF;
 END $$;
 ROLLBACK;
+
+-- Completion failures are separate events, often with a copy of the last runtime observation.
+BEGIN;
+INSERT INTO public.petwins_users(id) VALUES(gen_random_uuid()) RETURNING id AS who \gset
+INSERT INTO public.petwins_creation_sessions(session_id,user_id,status) VALUES('onboarding:retry',:'who','completed');
+INSERT INTO public.petwins_creation_events(session_id,user_id,device_id,event_type,step,metadata_json,status,created_at)
+VALUES ('onboarding:retry',:'who','dev','creation_completion_failed','runtime','{"requestId":"first","operationId":"op","runtimePreparation":{"phase":"await_ack"}}','failed',now()),
+ ('onboarding:retry',:'who','dev','creation_completion_runtime_observed','runtime','{"requestId":"second","operationId":"op","runtimePreparation":{"phase":"ready"}}','info',now()+interval '1 minute');
+INSERT INTO public.petwins_creation_image_attempts VALUES
+ ('onboarding:retry','profile',1,'failed'),('onboarding:retry','profile',2,'succeeded');
+SET LOCAL ROLE petwins_creation_delivery;
+DO $$
+BEGIN
+ IF has_table_privilege(current_user,'public.petwins_creation_events','SELECT') OR
+ NOT EXISTS(SELECT FROM creation_push.cards WHERE session_id='onboarding:retry'
+   AND journey#>>'{attempts,0,failed}'='true' AND journey#>>'{attempts,1,ready}' IS NOT NULL
+   AND journey->>'retried_images'='1' AND journey::text NOT LIKE '%requestId%')
+ THEN RAISE EXCEPTION 'lost failure, retry or permissions'; END IF;
+END $$;
+ROLLBACK;

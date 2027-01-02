@@ -28,3 +28,6 @@ ALTER TABLE public.petwins_users ADD primary_provider text, ADD email text, ADD 
 CREATE TABLE public.petwins_user_identities(user_id uuid,provider text,phone text,email text,released_at timestamptz);
 ALTER TABLE public.petwins_creation_sessions ADD local_pet_id text;
 CREATE TABLE public.petwins_pets(id uuid primary key DEFAULT gen_random_uuid(),creator_user_id uuid,owner_user_id uuid,first_device_id text,first_device_local_pet_id text,created_at timestamptz,deleted_at timestamptz);
+ALTER TABLE public.petwins_creation_events ADD event_type text,ADD user_id uuid,ADD device_id text;
+ALTER TABLE public.petwins_app_analytics_events ADD occurred_at_ms bigint,ADD app_session_id text;
+CREATE TABLE public.petwins_creation_image_attempts(session_id text,view_key text,attempt_number int,outcome text);
