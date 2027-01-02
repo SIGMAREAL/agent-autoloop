@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, lazy, Suspense } from "react";
-import { PageState, useTheme } from "@maozai/ui";
+import { PageState, useTheme, AnswerRating } from "@maozai/ui";
 import { Document } from "@maozai/templates/document";
 import { resolveDocument } from "@maozai/a2ui/document";
 import { installDesign, pageResolver } from "@maozai/a2ui";
@@ -200,10 +200,12 @@ export function View({ request }) {
       </PageState>
     );
   }
+  const evaluation = <AnswerRating initial={screen.rating} request={request} />;
   if (screen.control)
     return (
       <Suspense fallback={<PageState name="助手" title="正在载入管理页" />}>
         <Controls
+          evaluation={evaluation}
           {...{ screen, theme, logout, busy, load }}
           answer={async (edits) => {
             const n = ++seq.current;
@@ -228,6 +230,7 @@ export function View({ request }) {
   if (screen.document)
     return (
       <Document
+        evaluation={evaluation}
         key={screen.title}
         screen={screen}
         theme={theme}
@@ -265,6 +268,7 @@ export function View({ request }) {
   return (
     <Suspense fallback={<PageState name="助手" title="正在载入报表" />}>
       <Report
+        evaluation={evaluation}
         {...{ screen, theme, logout, busy, load, problem }}
         edits={last.current}
         saveView={(edits) => request("save", edits)}

@@ -242,7 +242,7 @@ const titles = { school: "高校推广分析", channel: "下载渠道分析", sy
 const invite = ["signups", "accounts", "uses", "at_creation", "unverified"],
   drag = ["newUsers", "withDrag", "withoutDrag"];
 const subset = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
-export default function Report({ screen, theme, logout, busy, load, edits, saveView, problem }) {
+export default function Report({ screen, theme, logout, busy, load, edits, saveView, problem, evaluation }) {
   const { dark } = theme;
   const [saved, setSaved] = useState(pick),
     [panel, setPanel] = useState(""),
@@ -257,6 +257,7 @@ export default function Report({ screen, theme, logout, busy, load, edits, saveV
     return (
       <Journey
         data={b.Journey}
+        evaluation={evaluation}
         initialTab={s.onboardingView}
         {...{ theme, logout, asOf, range, busy }}
         days={s.period.days}
@@ -519,6 +520,7 @@ export default function Report({ screen, theme, logout, busy, load, edits, saveV
             </React.Fragment>
           ))}
         </div>
+        {evaluation}
         <footer className="spread">
           <span>每 2 分钟自动更新 · {s.detail ? "仅原群成员可见" : "仅限原会话 · 汇总数据"}</span>
           <div className="flexor">

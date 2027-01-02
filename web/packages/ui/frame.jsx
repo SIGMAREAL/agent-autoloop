@@ -116,3 +116,5 @@ export function Share({ getLink, label = "复制链接", success = "已复制", 
     </div>
   );
 }
+
+export { AnswerRating } from "./answer-rating.jsx";

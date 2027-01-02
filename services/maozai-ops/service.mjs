@@ -1,3 +1,4 @@
+import { rate, ratingFor } from "../feedback/ai/page-rating.mjs";
 import { pullFeed } from "./pull-feed.mjs";
 import { checkGrant, pass } from "../feedback/ai/operation-scope.mjs";
 import { paired, pairBrowser, forgetBrowser } from "../feedback/ai/browser-pair.mjs";
@@ -59,6 +60,11 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       else auth.revoke(session);
       return { status: 200 };
     }
+    const withRating = (subject, response) => {
+      if (op !== "view" || !response?.data) return response;
+      const rating = ratingFor(store, id, subject);
+      return rating ? { ...response, data: { ...response.data, rating } } : response;
+    };
     let plan;
     try {
       plan = loadPlan(store, id);
@@ -72,7 +78,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         plan.source !== "control" ||
         !c.controlFiles ||
         !c.ai?.access ||
-        !["view", "answer", "exchange", "pair", "pair_poll"].includes(op)
+        !["view", "rate", "answer", "exchange", "pair", "pair_poll"].includes(op)
       )
         deny();
       const subject = plan.scope.slice(3);
@@ -108,8 +114,12 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         if (inFlight >= 6) deny(429);
         inFlight++;
         try {
+          if (op === "rate") {
+            checkControl(cfg, r, plan.kind);
+            return await rate(store, id, subject, plan, edits);
+          }
           const item = await controlRequest(cfg, r, id, op === "answer" ? edits : null);
-          return { status: 200, data: controlPage(item) };
+          return withRating(subject, { status: 200, data: controlPage(item) });
         } finally {
           inFlight--;
         }
@@ -144,7 +154,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         if (
           !c.controlFiles ||
           !c.ai?.access ||
-          !["answer", "view"].includes(op) ||
+          !["answer", "rate", "view"].includes(op) ||
           (op === "view" && edits && Object.keys(edits).length)
         )
           deny(400);
@@ -162,15 +172,23 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
         const cfg = read(file),
           r = controlActor(cfg, subject);
         try {
+          if (op === "rate") {
+            if (plan.source === "order") decision(cfg, r, id, undefined);
+            else checkControl(cfg, r, plan.kind);
+            return await rate(store, id, subject, plan, edits);
+          }
           if (plan.source === "order") {
             if (op === "answer" && (!edits || Object.keys(edits).length !== 1 || typeof edits.choice !== "string"))
               deny(400);
-            return { status: 200, data: decision(cfg, r, id, op === "answer" ? edits.choice : undefined) };
+            return withRating(subject, {
+              status: 200,
+              data: decision(cfg, r, id, op === "answer" ? edits.choice : undefined),
+            });
           }
           const item = await controlRequest(cfg, r, id, op === "answer" ? edits : null, {
             patch: await patcher(cfg, file, r),
           });
-          return { status: 200, data: controlPage(item) };
+          return withRating(subject, { status: 200, data: controlPage(item) });
         } catch (e) {
           if (e.message === "access_denied") deny();
           if (e.message.startsWith("stale_")) deny(409);
@@ -178,19 +196,25 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
           throw e;
         }
       }
+      const subject = hash(actor);
+      if (op === "rate") {
+        if (confirmation) openConfirmation(c.bugs, plan, actor, "view");
+        if (plan.source === "library" && c.ai?.viewStore !== store) deny();
+        return await rate(store, id, subject, plan, edits);
+      }
       if (confirmation) {
         const result = openConfirmation(c.bugs, plan, actor, op, edits);
         if (plan.review === true && op === "answer") await globalThis.autoloopPersist?.();
-        return result;
+        return withRating(subject, result);
       }
       if (plan.source === "library") {
         if (op !== "view" || (edits && Object.keys(edits).length) || c.ai?.viewStore !== store) deny(400);
-        return { status: 200, data: libraryPage(c.ai, plan) };
+        return withRating(subject, { status: 200, data: libraryPage(c.ai, plan) });
       }
       if (document) {
         if (op !== "view" || (edits && Object.keys(edits).length)) deny(400);
-        if (plan.feed === "pulls") return pullFeed(c, store, plan, id);
-        return { status: 200, data: { title: plan.title, surface: plan.surface, document: true } };
+        if (plan.feed === "pulls") return withRating(subject, await pullFeed(c, store, plan, id));
+        return withRating(subject, { status: 200, data: { title: plan.title, surface: plan.surface, document: true } });
       }
       let effective;
       try {
@@ -200,7 +224,7 @@ export function service(c, store, { login = deviceLogin(c), member = members(c),
       }
       if (op === "save") return { status: 200, data: { id: savePlan(store, effective) } };
       if (op !== "view") deny(400);
-      return { status: 200, data: await query(c.ai, effective, AbortSignal.timeout(42000)) };
+      return withRating(subject, { status: 200, data: await query(c.ai, effective, AbortSignal.timeout(42000)) });
     } finally {
       inFlight--;
     }
@@ -212,7 +236,7 @@ export function connectOperations(path, key) {
   if (!ai.viewStore || !ai.access?.direct || !ai.mcpGrantFile) throw Error("missing_control_config");
   const run = service({ ai, controlFiles: [path] }, ai.viewStore, { login: {}, member: () => false });
   connector(origin, { key }, (request) => {
-    if (!["locate", "exchange", "view", "answer", "logout", "pair", "pair_poll"].includes(request.op)) deny();
+    if (!["locate", "rate", "exchange", "view", "answer", "logout", "pair", "pair_poll"].includes(request.op)) deny();
     return run({ ...request, session: undefined, pending: undefined });
   });
 }

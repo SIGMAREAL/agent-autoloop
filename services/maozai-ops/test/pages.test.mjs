@@ -109,6 +109,12 @@ test("web and Feishu share the same reporter, expiry and single decision", async
   const session = await login(id);
   const data = (await run({ ...read, session })).data;
   assert.match(JSON.stringify(await resolveDocument(data)), /ops_bug_confirm/);
+  const edits = { rating: "good", tags: ["clear"], note: "很清楚" };
+  await run({ ...read, op: "rate", edits });
+  await assert.rejects(run({ ...read, op: "rate", session, edits: { ...edits, choice: "confirm" } }), { status: 400 });
+  assert.deepEqual((await run(read)).data.rating, edits);
+  assert.equal((await run({ ...read, session })).data.rating, undefined);
+  assert.equal(db.prepare("SELECT outcome FROM bug_drafts WHERE id=?").get(key).outcome, null);
   await assert.rejects(run({ ...answer, session, edits: { choice: "confirm", actor } }), { status: 400 });
   await assert.rejects(run({ ...answer, session, edits: { choice: "confirm", note: "https://unknown" } }), {
     status: 400,
