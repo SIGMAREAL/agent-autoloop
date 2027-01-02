@@ -983,7 +983,7 @@ export async function openTools(path, contextPath, remote) {
     if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
       register(
         "get_pet_creation_history",
-        "查创建通知中的首次、再次、第几只和是否重复。用宠物名和北京时间创建开始分钟 YYYY-MM-DDTHH:mm 定位。先报历史序号、累计、当前拥有与当日新增，再说明同名和同一宠物的区别。歧义时不要猜。",
+        "查创建通知中的桌面接入、失败、重试、重启恢复、首次、再次、第几只和是否重复。用宠物名和北京时间创建开始分钟 YYYY-MM-DDTHH:mm 定位。问经历时先说各次尝试及结果，缺回执不能判失败。问数量时区分历史序号、当前拥有、当日新增和同名会话。歧义时不要猜。",
         { petName: z.string().min(1).max(120), minute: z.string().length(16) },
         (args, extra) => historyReport(config.newUserDrag, args, extra?.signal),
         true,

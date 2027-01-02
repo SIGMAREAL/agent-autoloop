@@ -1,3 +1,4 @@
+import { creationDrafts } from "./creation-actions.mjs";
 import { Catalog, DynamicValueSchema } from "@a2ui/web_core/v1_0";
 import { z } from "zod";
 import { componentLibraryUrl, templateFor, cardModules, cardCatalogId, moduleDefinitions } from "./design.mjs";
@@ -112,6 +113,7 @@ export async function resolveCard(view, form, visit) {
 export const value = (v) => (v instanceof ResolvedBinding ? v.value : v);
 export function destinationOf(node, definition, surfaceId) {
   const url = node.context.dataContext.resolveDynamicValue(definition.action.functionCall.args.url);
+  if (surfaceId === "operations" && Object.values(creationDrafts).includes(url)) return url;
   if (
     surfaceId === "operations" &&
     typeof url === "string" &&

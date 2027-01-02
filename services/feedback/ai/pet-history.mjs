@@ -1,3 +1,4 @@
+import { arrivalSummary } from "./arrival.mjs";
 import { readFileSync } from "node:fs";
 import { local } from "./new-user-drag.mjs";
 import { queryProductionData, validateReadQuery } from "./production-data.mjs";
@@ -24,7 +25,7 @@ export function historySQL({ petName, minute }) {
  AND s.session_id NOT LIKE 'pet-sync:%' AND s.phase IS DISTINCT FROM 'account_pet_local_sync_completed'
  AND NOT EXISTS (SELECT FROM public.petwins_creation_events e WHERE e.session_id=s.session_id AND e.metadata_json->>'skippedForAccountSync'='true')
  LIMIT 2)
- SELECT h.created_total,h.prior_created,h.created_day,h.ordinal,h.owned_total,
+ SELECT h.created_at,h.journey,h.status,h.created_total,h.prior_created,h.created_day,h.ordinal,h.owned_total,
  (SELECT count(*) FROM public.petwins_creation_sessions a WHERE a.user_id=h.user_id
  AND lower(trim(a.pet_name))=lower(trim(h.pet_name))) same_name,
  CASE WHEN h.ordinal IS NOT NULL THEN (SELECT count(*) FROM public.petwins_creation_sessions a WHERE a.user_id=h.user_id
@@ -53,11 +54,21 @@ export async function historyReport(config, args, signal, query = queryProductio
       ? "同设备同一宠物关联 " + row.linked_sessions + " 条会话"
       : "未唯一关联正式宠物，不能判断是否重复创建";
   const { created_total, prior_created, created_day, owned_total, ordinal, same_name, linked_sessions } = row;
+  const { lines, title } = arrivalSummary(row);
   return {
     status: "matched",
     counts: { created_total, prior_created, created_day, owned_total, ordinal, same_name, linked_sessions },
     day: args.minute.slice(0, 10),
-    summary: label + "。本人累计创建 " + row.created_total + " 只。同名会话 " + row.same_name + " 条，" + link + "。",
+    summary:
+      label +
+      "。本人累计创建 " +
+      row.created_total +
+      " 只。同名会话 " +
+      row.same_name +
+      " 条，" +
+      link +
+      "。" +
+      [title, ...lines].filter(Boolean).join("。"),
     basis: "按正式宠物记录排序，含已删除。当前拥有不含已删除，含其他人创建的宠物。会话可含重试与同步。",
   };
 }

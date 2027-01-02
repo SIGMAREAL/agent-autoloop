@@ -54,7 +54,8 @@ await db.query(
 );
 worker = await start();
 await until(() => calls.length >= 3);
-assert.equal(calls[2].tone, "success");
+assert.equal(calls[2].tone, "warning");
+assert.match(JSON.stringify(calls[2].view), /云端曾报告失败/);
 assert.equal(calls[2].ref, "om_first");
 await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
 await db.query("UPDATE creation_push.queue SET rendered=null WHERE session_id='onboarding:new'");
@@ -142,6 +143,41 @@ for (const first of ["local", "formal"]) {
   assert.match(JSON.stringify(calls.at(-1).view), /第 2 只.*当前拥有 3 只.*当日新增 1 只/);
   await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
 }
+// The process restart can arrive after ready. A second request can still say attempt=1.
+const arrivalId = "onboarding:late-formal";
+const ref = calls.at(-1).ref;
+const event = async (req, phase, seconds) =>
+  db.query(
+    `
+ INSERT INTO public.petwins_creation_events(session_id,user_id,device_id,event_type,metadata_json,created_at,status)
+ SELECT session_id,user_id,device_id,'creation_completion_runtime_observed',
+ jsonb_build_object('operationId','same','requestId',$2::text,'attempt',1,'runtimePreparation',jsonb_build_object('phase',$3::text)),
+ created_at+make_interval(secs=>$4),'info' FROM public.petwins_creation_sessions WHERE session_id=$1`,
+    [arrivalId, req, phase, seconds],
+  );
+const seen = (re) => calls.at(-1).ref === ref && re.test(JSON.stringify(calls.at(-1).view));
+await event("first", "await_ack", 10);
+await until(() => seen(/等待桌面确认/));
+await event("first", "await_ack", 11);
+await event("second", "ready", 60);
+await until(() => seen(/第 1 次.*未收到结果.*第 2 次.*就绪/));
+assert.ok(!seen(/重启/));
+const processEvent = (kind, seconds, actor = "user_id") =>
+  db.query(
+    `
+ INSERT INTO public.petwins_app_analytics_events(user_id,device_id,event_type,received_at,occurred_at_ms,app_session_id)
+ SELECT ${actor},device_id,$2,created_at+interval '65 seconds',
+ floor(extract(epoch from created_at)*1000)+$3::bigint*1000,$2 FROM public.petwins_creation_sessions WHERE session_id=$1`,
+    [arrivalId, kind, seconds],
+  );
+await processEvent("app.process_ended", 30);
+await processEvent("app.process_started", 40, "gen_random_uuid()");
+await until(async () => !(await db.query("SELECT 1 FROM creation_push.pending")).rowCount);
+assert.ok(!seen(/重启/));
+await processEvent("app.process_started", 40);
+await until(() => seen(/重启后就绪/));
+assert.equal(calls.at(-1).tone, "warning");
+assert.equal(calls.at(-1).ref, ref);
 await worker.end();
 await db.end();
 console.log("PostgreSQL transaction, scope, LISTEN, in-flight change and restart verified");
