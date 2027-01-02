@@ -1,3 +1,4 @@
+import { reconcile } from "./diagnosis.mjs";
 import { sources } from "./bug-inquiry.mjs";
 import { driver, validId } from "../../../platforms/core/policy.mjs";
 import { z } from "zod/v4";
@@ -25,6 +26,15 @@ const safe = z
   .refine((t) => !privateData(t) && !/[\n\r@]|https?:|\/Users\/|!\[|#\d+|(?:token|password|secret)\s*=/i.test(t))
   .transform((t) => t.replaceAll(">", "＞").replaceAll("<", "＜").replaceAll("\x60", ""));
 const report = z.strictObject({
+  checks: z
+    .strictObject({
+      basis: z.enum(["primary", "secondary", "unknown"]),
+      experiment: z.enum(["target", "partial", "none"]),
+      owner: safe,
+      alternative: safe,
+      discriminator: safe,
+    })
+    .optional(),
   queries: z.array(z.enum(sources)).max(3).optional(),
   impact: z
     .number()
@@ -77,7 +87,7 @@ export function validateAnalysis(input, candidates) {
   const a = result.data;
   a.related = a.related.filter((n) => candidates.includes(n));
   if (!a.next || !a.test || a.gap) a.ready = false;
-  return a;
+  return reconcile(a);
 }
 export async function checkTarget(c) {
   const g = c.bugGovernance;

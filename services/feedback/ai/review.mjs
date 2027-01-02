@@ -283,6 +283,25 @@ export function report(date, stats, cases, total = 0, benchmark) {
   );
   if (benchmark) {
     const { live: x, matrix: m, previous: b } = benchmark;
+    if (x.total && x.evidence) {
+      const e = x.evidence;
+      c.children.push(
+        c.text(
+          "diagnosis",
+          "排查报告自检 · 标注已定位主因 " +
+            e.primary +
+            "，仅次生问题 " +
+            e.secondary +
+            "，仍待查 " +
+            e.unknown +
+            "，证据矛盾或缺失 " +
+            e.conflicts +
+            "，旧报告未评 " +
+            e.legacy +
+            "。",
+        ),
+      );
+    }
     if (benchmark.quality) c.children.push(c.text("quality", benchmark.quality));
     const advice =
       x.failed || m.failed

@@ -39,8 +39,10 @@ export function planView(p, { url, edit = false } = {}) {
     line("followup", "深入排查　" + b.investigation);
     const t = a.runtime?.inquiry;
     if (t) {
+      if (!url && t.comparison) line("comparison", "前后对照　" + t.comparison);
       const stop = {
         resolved: "已定位",
+        secondary: "只定位了次生问题，主因仍待查",
         emergency: "紧急问题",
         exhausted: "现有证据已查完，有新反馈时继续",
         budget: "已达本轮调查上限",
@@ -74,6 +76,11 @@ export function planView(p, { url, edit = false } = {}) {
   }
   if (!url || !b) {
     if (!url) line("experiment", "## 复现实验");
+    if (a.checks) {
+      line("owner", "发生在哪一步　" + a.checks.owner);
+      line("alternative", "另一种解释与反证　" + a.checks.alternative);
+      line("discriminator", "怎么区分　" + a.checks.discriminator);
+    }
     line("reproduction", "复现 · " + (status[a.reproduction] || "未实测") + "\n" + a.steps);
     if (a.runtime) {
       const { host, unit, browser, video, failed, model } = a.runtime;
