@@ -121,3 +121,83 @@ button:focus-visible,
     width: 90%;
   }
 }
+
+.answer-rating {
+  margin: 22px auto;
+  padding: 18px 20px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+.answer-rating .ar-row,
+.answer-rating .ar-picks,
+.answer-rating .ar-tags,
+.answer-rating .ar-thanks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.answer-rating .ar-row {
+  justify-content: space-between;
+  gap: 12px;
+}
+.answer-rating strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.answer-rating .ar-extra {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.answer-rating .ar-tags button {
+  border-radius: 999px;
+  background: var(--color-kumo-canvas);
+  border: 1px solid var(--edge);
+  padding: 5px 12px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.answer-rating button[aria-pressed="true"] {
+  color: var(--text-color-kumo-link);
+  background: color-mix(in srgb, var(--text-color-kumo-link) 8%, var(--sheet));
+  border-color: currentColor;
+  box-shadow: none;
+}
+.answer-rating .ar-tags button:hover {
+  border-color: var(--sub);
+}
+.answer-rating .ar-thanks svg {
+  color: var(--text-color-kumo-success);
+}
+.answer-rating small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.answer-rating [role="alert"] {
+  color: var(--text-color-kumo-danger);
+}
+@media (max-width: 540px) {
+  .answer-rating {
+    padding: 15px;
+  }
+  .answer-rating .ar-picks {
+    gap: 6px;
+  }
+  .answer-rating .ar-picks button {
+    min-height: 34px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .answer-rating .ar-row > .ar-picks:last-child {
+    margin-left: auto;
+  }
+  .answer-rating .ar-row > strong + .ar-picks:last-child {
+    margin-left: 0;
+  }
+}

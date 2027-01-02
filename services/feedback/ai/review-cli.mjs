@@ -1,3 +1,4 @@
+import { ratingSignals, currentRatings } from "./page-rating.mjs";
 import { daily, snapshot, signalsFor, summary } from "./gepa.mjs";
 import { collectPlans } from "./bug-review-benchmark.mjs";
 import { observed, prune, conversation } from "./realtime.mjs";
@@ -94,6 +95,24 @@ async function assessment(path, cfg, db, date, cmd, auth) {
           .filter((e) => e?.id && authorized(cfg, e)),
       )
     : [];
+  const ratings = new Map();
+  const stores = (config) =>
+    new Set(
+      config.inboxes
+        .map(read)
+        .filter((c) => c.access?.file === file && c.viewStore)
+        .map((c) => c.viewStore),
+    );
+  if (run)
+    for (const store of stores(cfg)) {
+      const votes = ratingSignals(store, Date.parse(date + "T00:00:00+08:00") + 86400000);
+      if (votes.length)
+        ratings.set(
+          store,
+          votes.map((v) => v.ref),
+        );
+      signals.push(...votes);
+    }
   const benchmark = collectPlans(cfg, read, date, db, cmd === "review", signals);
   const check = () => {
     const now = read(path);
@@ -101,6 +120,11 @@ async function assessment(path, cfg, db, date, cmd, auth) {
       throw Error("review_revoked");
     auth();
     requireRight(file, policy(file).jobs.review.creator, "audit");
+    if (ratings.size) {
+      const allowed = stores(now);
+      for (const [dir, refs] of ratings)
+        if (!allowed.has(dir) || !currentRatings(dir, refs)) throw Error("review_revoked");
+    }
     for (const s of signals) if (s.source && !authorized(now, s.source)) throw Error("review_revoked");
     for (const s of signals) if (s.revalidate && !s.revalidate(now)) throw Error("review_revoked");
   };

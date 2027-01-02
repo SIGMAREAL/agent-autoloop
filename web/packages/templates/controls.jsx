@@ -450,7 +450,7 @@ function Permissions({ matrix, preview, meta, submit, busy }) {
 function previewModeKey(matrix, p) {
   return Object.keys(matrix.permissions).find((k) => matrix.permissions[k] === p.permission);
 }
-export default function Controls({ screen, theme, logout, busy, load, answer }) {
+export default function Controls({ screen, theme, logout, busy, load, answer, evaluation }) {
   const {
     Notice: meta,
     InvitationDraft: draft,
@@ -524,6 +524,7 @@ export default function Controls({ screen, theme, logout, busy, load, answer }) 
         ) : (
           <InvitationDraft key={meta.rev} {...{ meta, submit, busy, draft }} />
         )}
+        {evaluation}
       </main>
     </>
   );

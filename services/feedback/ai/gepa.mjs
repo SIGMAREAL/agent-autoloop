@@ -83,7 +83,14 @@ export async function evolve(scenario, signals, infer, parents = []) {
   const feedback = signals
     .filter((s) => s.scenario === scenario)
     .slice(0, 12)
-    .map((s) => ({ kind: Object.hasOwn(reasons, s.reason) ? reasons[s.reason][0] : "审核要求复查", trace: s.trace }));
+    .map((s) => ({
+      kind: s.trace?.rating
+        ? "网页评价 · " + s.trace.rating
+        : Object.hasOwn(reasons, s.reason)
+          ? reasons[s.reason][0]
+          : "审核要求复查",
+      trace: s.trace,
+    }));
   const { request, expected } = feedback.some((x) => x.trace)
     ? await infer("distill", { scenario, feedback })
     : domains[scenario];

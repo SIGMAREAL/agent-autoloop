@@ -75,7 +75,7 @@ async function serve(req, env, inspection = false) {
   const body = await req.json().catch(() => null);
   if (
     !body ||
-    !["view", "answer", "save", "start", "poll", "logout", "exchange", "pair", "pair_poll"].includes(body.op) ||
+    !["view", "rate", "answer", "save", "start", "poll", "logout", "exchange", "pair", "pair_poll"].includes(body.op) ||
     typeof body.id !== "string" ||
     !/^[a-f0-9]{64}$/.test(body.id)
   )
@@ -101,7 +101,7 @@ async function serve(req, env, inspection = false) {
   let scoped = Boolean(
     cookie(operationKey) || body.operation === true || ["exchange", "pair", "pair_poll"].includes(body.op),
   );
-  if (!scoped && env.OPERATION_CONNECTOR && ["view", "answer", "logout"].includes(body.op)) {
+  if (!scoped && env.OPERATION_CONNECTOR && ["view", "rate", "answer", "logout"].includes(body.op)) {
     const resolved = await send("operation", { op: "locate", id: body.id });
     scoped = resolved.status === 200;
   }

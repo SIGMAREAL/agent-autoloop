@@ -17,7 +17,7 @@ const families = {
   Report: ["数据摘要", ChartBarIcon],
   Form: ["反馈确认", ClipboardTextIcon],
 };
-export function Document({ embedded, screen, theme, logout, busy, submit, authorizeExport }) {
+export function Document({ embedded, screen, theme, logout, busy, submit, authorizeExport, evaluation }) {
   const { blocks, title, surface, canAnswer } = screen;
   const type = screen.pulls ? "Entity" : templateFor(surface.createSurface.surfaceId).name;
   const summary = type === "Report" && reportSummary(blocks);
@@ -197,6 +197,7 @@ export function Document({ embedded, screen, theme, logout, busy, submit, author
           )}
           {error && <p role="alert">{error}</p>}
         </LayerCard>
+        {evaluation}
         <p className="doc-footer">仅限原会话成员查看 · 复制链接不会改变访问权限</p>
       </main>
     </>

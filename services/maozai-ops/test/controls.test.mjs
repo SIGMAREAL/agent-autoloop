@@ -129,6 +129,9 @@ test("web bridge selects the matching private route after sign-in and refuses a 
   const session = (await run({ op: "poll", id })).session;
   const view = await run({ op: "view", id, session });
   assert.equal(view.data.control, true);
+  const vote = { rating: "partial", tags: ["missing"], note: "" };
+  await run({ op: "rate", id, session, edits: vote });
+  assert.deepEqual((await run({ op: "view", id, session })).data.rating, vote);
   await assert.rejects(run({ op: "view", id, session, edits: { op: "confirm", rev } }));
   who = "ou_other";
   await assert.rejects(run({ op: "poll", id }), (e) => e.status === 403);

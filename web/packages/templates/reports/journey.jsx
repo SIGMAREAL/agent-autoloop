@@ -162,7 +162,7 @@ function Issues({ incidents }) {
   );
 }
 
-export function Journey({ data, initialTab, theme, logout, asOf, range, days, busy, refresh, save }) {
+export function Journey({ data, initialTab, theme, logout, asOf, range, days, busy, refresh, save, evaluation }) {
   const [tab, setTab] = useState(initialTab || "new");
   const { incidents, unassigned } = data;
   const selectedFlow = data.flows[tab] || data.flows.new;
@@ -531,6 +531,7 @@ export function Journey({ data, initialTab, theme, logout, asOf, range, days, bu
             </p>
           </details>
         </div>
+        {evaluation}
       </main>
     </div>
   );
