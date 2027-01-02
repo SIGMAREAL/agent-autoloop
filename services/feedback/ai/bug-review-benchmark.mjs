@@ -3,7 +3,22 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { hash } from "../../../platforms/core/rbac.mjs";
 import { mayRepair, choices, ownerReviewer } from "./bug-review.mjs";
+import { omissions } from "./diagnosis.mjs";
 const version = "bug-review/1";
+function evidenceCounts(rows) {
+  const counts = { legacy: 0, conflicts: 0, primary: 0, secondary: 0, unknown: 0 };
+  for (const { analysis: a } of rows) {
+    if (!a?.checks) counts.legacy++;
+    else if (
+      !["primary", "secondary", "unknown"].includes(a.checks.basis) ||
+      omissions(a).length ||
+      a.runtime?.inquiry?.conflict
+    )
+      counts.conflicts++;
+    else counts[a.checks.basis]++;
+  }
+  return counts;
+}
 function matrix() {
   const failures = [];
   let total = 0;
@@ -42,6 +57,7 @@ export function runBenchmark(rows) {
     matrix: matrix(),
     live: {
       total: cases.length,
+      evidence: evidenceCounts(rows),
       diagnosisTokens: rows.reduce((n, r) => n + (r.diagnosisTokens || 0), 0),
       repairTokens: rows.reduce((n, r) => n + (r.repairTokens || 0), 0),
       metered: rows.filter((r) => r.diagnosisTokens != null || r.repairTokens != null).length,
@@ -91,12 +107,13 @@ export function collectPlans(cfg, read, date, db, persist, signals = []) {
       rows.push(
         ...source
           .prepare(
-            `SELECT p.id,decision,eligible,reviewer,owner,claimed,p.at,invalid,result,
+            `SELECT p.id,p.content,decision,eligible,reviewer,owner,claimed,p.at,invalid,result,
  (SELECT SUM(CAST(note AS INTEGER)) FROM bug_plan_audit WHERE id=p.id AND action='diagnosis_tokens' AND at>=? AND at<?) diagnosisTokens,
  (SELECT SUM(CAST(note AS INTEGER)) FROM bug_plan_audit WHERE id=p.id AND action='repair_tokens' AND at>=? AND at<?) repairTokens
  FROM bug_plans p WHERE p.id IN(SELECT id FROM bug_plan_audit WHERE at>=? AND at<?)`,
           )
-          .all(start, end, start, end, start, end),
+          .all(start, end, start, end, start, end)
+          .map(({ content, ...row }) => ({ ...row, analysis: JSON.parse(content).analysis })),
       );
     } finally {
       source.close();

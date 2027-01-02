@@ -31,7 +31,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
    WHERE pet_name='${petName}' AND created_at BETWEEN to_timestamp(${at}/1000.0)-interval '14 days' AND to_timestamp(${at}/1000.0)+interval '2 minutes' LIMIT 2
  )
  SELECT s.user_id AS subject,s.session_id AS sid,
-   to_char(f.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS at,
+   to_char(f.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS at, floor(extract(epoch FROM f.created_at)*1000)::bigint AS failure_ms,
    to_char(s.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS') AS started,
    (SELECT json_agg(json_build_array(to_char(e.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'), e.event_type, coalesce(e.metadata_json#>>'{runtimePreparation,phase}',e.metadata_json->>'stage',''),coalesce(e.status,'')) ORDER BY e.created_at)
     FROM public.petwins_creation_events e WHERE e.session_id=s.session_id AND e.user_id=s.user_id AND e.device_id=s.device_id
@@ -94,7 +94,7 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       owner: r.subject,
       sid: r.native_sid,
       creation: r.sid,
-      failure: Date.parse(r.at?.replace(" ", "T") + "+08:00"),
+      failure: Number(r.failure_ms) || Date.parse(r.at?.replace(" ", "T") + "+08:00"),
       at,
       started,
     });
@@ -125,8 +125,8 @@ export async function creationEvidence({ petName, at }, reader, query = queryPro
       r.duration > 0 && Math.round(r.duration / 1000) + " 秒",
       typeof r.received === "boolean" && (r.received ? "桌面已接收" : "未见桌面接收记录"),
       typeof r.acknowledged === "boolean" && (r.acknowledged ? "桌面已应答" : "未见桌面应答记录"),
-      r.later_ack && "后续已应答",
-      r.recovered > 0 && "后续就绪 " + (r.recovered / 1000).toFixed(1) + " 秒",
+      r.later_ack && "同一请求后续已应答",
+      r.recovered > 0 && "本次创建后续有就绪记录，具体尝试见交接对照",
     ]
       .filter(Boolean)
       .join(" · ");

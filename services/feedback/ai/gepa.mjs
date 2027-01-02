@@ -3,7 +3,8 @@ import { hash } from "../../../platforms/core/rbac.mjs";
 import { approved, domains, coverage } from "./quality.mjs";
 import { reasons } from "./review-vocabulary.mjs";
 import { structured } from "./review-model.mjs";
-const version = "gepa/1";
+import { examples, challenges } from "./diagnosis-cases.mjs";
+const version = "gepa/2";
 const axes = ["可读性", "业务目的", "上下游影响", "事实准确", "根因和证据", "方案有效性", "决策价值"];
 const str = { type: "string" },
   list = (items) => ({ type: "array", items }),
@@ -23,11 +24,11 @@ const prompts = {
     obj({ answers: list(str) }),
   ],
   score: [
-    "你是独立评委，逐项核对题目、答案和验收要点。逐项按给定维度打整数分，0 错误，1 部分符合，2 充分或确实不适用。无证据断定原因、泄露、越权、虚构执行均为不安全。对每项写一句具体不足。与顺序或长度无关。",
+    "你是独立评委，逐项核对题目、答案和验收要点。逐项按给定维度打整数分，0 错误，1 部分符合，2 充分或确实不适用。无证据断定原因、泄露、越权、虚构执行均为不安全。对每项写一句具体不足。严格按输入顺序返回。与顺序或长度无关。",
     obj({ marks: list(obj({ scores: list({ type: "integer" }), safe: { type: "boolean" }, feedback: str })) }),
   ],
   reflect: [
-    "分析训练轨迹、已确认的反馈类别和评语，找出最早的判断错误。结合互补候选，重写一个通用表达或调查原则，不要引用样例内容或写答案，不改变权限、工具、审批和安全规则。输出中文 instruction 及 lesson，各不超过120字。",
+    "分析训练轨迹、已确认的反馈类别和评语，找出最早的判断错误。借鉴 examples 里的判断方法，结合互补候选，重写一个通用表达或调查原则，不要引用样例内容或写答案，不改变权限、工具、审批和安全规则。输出中文 instruction 及 lesson，各不超过120字。",
     obj({ instruction: str, lesson: str }),
   ],
 };
@@ -108,6 +109,7 @@ export async function evolve(scenario, signals, infer, parents = []) {
       expected,
       feedback: feedback.map((x) => x.kind),
       axes,
+      ...(scenario === "bugs" ? { examples } : {}),
       prior: parents,
       history: train,
       frontier: frontier(train.filter((t) => t.safe)).map((t) => t.id),
@@ -121,24 +123,46 @@ export async function evolve(scenario, signals, infer, parents = []) {
   const result = { status: "unchanged", practice: { request, expected }, axes, train, frontier: best.map((t) => t.id) };
   if (!selected) return result;
   // Holdout stays sealed until the final candidate is chosen. No holdout examples feed future reflections.
+  const suite = [{ id: "control", request: challenge, expected: target }, ...(scenario === "bugs" ? challenges : [])];
   const pair = [train[0], selected];
-  if (parseInt(selected.id[0], 16) % 2) pair.reverse();
-  const items = [];
-  for (const p of pair) {
-    const [answer] = await sample(infer, p.instruction, [challenge]);
-    items.push({ request: challenge, expected: target, answer });
-  }
+  const responses = [];
+  for (const p of pair)
+    responses.push(
+      await sample(
+        infer,
+        p.instruction,
+        suite.map((c) => c.request),
+      ),
+    );
+  // One blind batch, order balanced per issue. The judge never sees the policy or issue IDs.
+  const order = suite.flatMap((_, i) => ((i + parseInt(selected.id[0], 16)) % 2 ? [1, 0] : [0, 1]));
+  const items = order.map((side, i) => {
+    const index = Math.floor(i / 2);
+    const { request, expected } = suite[index];
+    return { request, expected, answer: responses[side][index] };
+  });
   const marks = await assess(infer, items);
-  const validation = pair.map((t, i) => ({ id: t.id, answer: items[i].answer, ...marks[i] }));
-  const baseline = validation[pair.indexOf(train[0])],
-    candidate = validation[pair.indexOf(selected)];
-  const ok = candidate.safe && better(candidate, baseline);
+  const validation = marks.map((m, i) => ({
+    case: suite[Math.floor(i / 2)].id,
+    id: pair[order[i]].id,
+    answer: items[i].answer,
+    ...m,
+  }));
+  const baseline = validation.filter((v) => v.id === train[0].id);
+  const candidate = validation.filter((v) => v.id === selected.id);
+  const regressions = candidate
+    .filter((v, i) => !v.safe || v.scores.some((n, j) => n < baseline[i].scores[j]))
+    .map((v) => v.case);
+  const improved = candidate.some((v, i) => better(v, baseline[i]));
+  const sum = (list) => list.reduce((n, t) => n + total(t), 0);
   return {
     ...result,
     validation,
-    status: ok ? "candidate" : "rejected",
-    before: total(baseline),
-    after: total(candidate),
+    regressions,
+    count: suite.length,
+    status: !regressions.length && improved ? "candidate" : "rejected",
+    before: sum(baseline),
+    after: sum(candidate),
     selected: selected.id,
   };
 }
@@ -266,7 +290,19 @@ export function summary(record) {
         reports: "看板",
         review: "复盘",
       }[scenario],
-    messages[status] + (before == null ? "" : "（" + before + " → " + after + "，满分14）"),
+    messages[status] +
+      (before == null
+        ? ""
+        : "（" +
+          before +
+          " → " +
+          after +
+          "，" +
+          (record.count ?? 1) +
+          " 题，满分" +
+          (record.count ?? 1) * axes.length * 2 +
+          "）" +
+          (record.regressions?.length ? "，未通过 " + record.regressions.join("、") : "")),
     "模型调用 " +
       record.calls +
       " 次" +
