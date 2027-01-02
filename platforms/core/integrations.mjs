@@ -16,6 +16,7 @@ export const integrations = registry({
     invitation_workspace: "invite",
     get_new_user_drag_report: "detail",
     get_operations_stats: "statistics",
+    get_pet_creation_history: "raw",
     query_production_data: "raw",
     business_catalog: "business",
     business_operation: "business",

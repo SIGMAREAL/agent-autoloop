@@ -34,6 +34,7 @@ import { queryNewUserDrag, queryOperationsStats } from "./new-user-drag.mjs";
 import { detailDestination, operationsCards } from "./operations-view.mjs";
 import { schoolLabels } from "./school-labels.mjs";
 import { queryInvitations } from "./invitation-stats.mjs";
+import { historyReport } from "./pet-history.mjs";
 import { queryProductionData } from "./production-data.mjs";
 import { pullRequestViews, saveView } from "@agent-autoloop/a2ui";
 
@@ -187,6 +188,7 @@ export async function openTools(path, contextPath, remote) {
                             "get_operations_stats",
                             "bind_invitation_labels",
                             "get_new_user_drag_report",
+                            "get_pet_creation_history",
                             "read_shared_document",
                             "plan_actions",
                           ].includes(name)
@@ -979,6 +981,13 @@ export async function openTools(path, contextPath, remote) {
       );
     }
     if (config.rawProductionData && config.newUserDrag?.readonlyRole) {
+      register(
+        "get_pet_creation_history",
+        "查创建通知中的首次、再次、第几只和是否重复。用宠物名和北京时间创建开始分钟 YYYY-MM-DDTHH:mm 定位。先报历史序号、累计、当前拥有与当日新增，再说明同名和同一宠物的区别。歧义时不要猜。",
+        { petName: z.string().min(1).max(120), minute: z.string().length(16) },
+        (args, extra) => historyReport(config.newUserDrag, args, extra?.signal),
+        true,
+      );
       register(
         "query_production_data",
         "Query original production PostgreSQL data or information_schema with one SELECT/WITH statement. Ordinary quoted literals and -- comments supported; backslashes, dollar syntax and block comments excluded. Dedicated read-only DB login, no admin session/server shell. Joins, any dates and aggregates supported. At most limit rows(default100,max1000); complete=false means paginate/refine. Contact disclosure follows trusted rules for the configured conversation; never expose credentials.",
